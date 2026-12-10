@@ -165,7 +165,7 @@ jobs:
           command -v perf || echo "perf not installed — energy metric will be n/a"
 
       - name: Ensure Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100
 
       - name: Run fair comparison suite
         id: suite

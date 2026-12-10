@@ -165,7 +165,7 @@ jobs:
           fi
 
       - name: Ensure Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100
 
       - name: Build gatk-rs + gatk-rs-equiv (release)
         env:
