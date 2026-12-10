@@ -17,6 +17,9 @@ ignore = [
     "RUSTSEC-2025-0003",
     # polars 0.38 → smartstring (unmaintained; revisit on polars major)
     "RUSTSEC-2026-0249",
+    # chrono 0.4 is unmaintained and has no patched release. gatk-common
+    # and tracing-subscriber still depend on it.
+    "RUSTSEC-2026-0543",
 ]
 
 [licenses]
