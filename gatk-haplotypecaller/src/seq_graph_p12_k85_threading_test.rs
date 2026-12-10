@@ -38,10 +38,10 @@ mod traces {
         }
     }
 
-    fn unique_dna(len: usize, salt: u64) -> String {
+    fn unique_dna(len: usize, seed: u64) -> String {
         const BASES: &[u8] = b"ACGT";
         let mut s = String::with_capacity(len);
-        let mut x = salt;
+        let mut x = seed;
         for _ in 0..len {
             x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
             s.push(BASES[((x >> 62) as usize) % 4] as char);
@@ -332,9 +332,7 @@ mod traces {
 
     #[test]
     fn six_r11_synthetic_shared_85mer_connects_at_k85() {
-        // codeql[rust/hard-coded-cryptographic-value] salt for synthetic test DNA, not a key
         let left = unique_dna(120, 7);
-        // codeql[rust/hard-coded-cryptographic-value] salt for synthetic test DNA, not a key
         let right = unique_dna(120, 11);
         let ref_seq = format!("{left}TTCA{right}");
         let alt_seq = format!("{left}TATG{right}");
@@ -388,14 +386,10 @@ mod traces {
 
     #[test]
     fn six_r11_synthetic_no_shared_85mer_stays_disconnected() {
-        // codeql[rust/hard-coded-cryptographic-value] salt for synthetic test DNA, not a key
         let left = unique_dna(120, 13);
-        // codeql[rust/hard-coded-cryptographic-value] salt for synthetic test DNA, not a key
         let right = unique_dna(120, 17);
         let ref_seq = format!("{left}TTCA{right}");
-        // codeql[rust/hard-coded-cryptographic-value] salt for synthetic test DNA, not a key
         let alt_left = unique_dna(50, 19);
-        // codeql[rust/hard-coded-cryptographic-value] salt for synthetic test DNA, not a key
         let alt_right = unique_dna(50, 23);
         let alt_seq = format!("{alt_left}TATG{alt_right}");
         assert!(alt_seq.len() >= K);
