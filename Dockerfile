@@ -1,5 +1,5 @@
 # Multi-stage build for GATK-RS (release CLI binary).
-FROM rust:1.85-bookworm AS builder
+FROM rust:1.100-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -27,13 +27,18 @@ RUN cargo build --release -p gatk-cli --bin gatk-rs \
 
 FROM debian:bookworm-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Upgrade before the install so the image carries Debian's security patches.
+# libcurl4 is the library htslib loads. The curl command is not used.
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     ca-certificates \
     libssl3 \
     zlib1g \
     libbz2-1.0 \
     liblzma5 \
-    curl \
+    libcurl4 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -u 1000 gatkrs
