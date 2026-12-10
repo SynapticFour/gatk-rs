@@ -1,3 +1,7 @@
+# The image build does not need its own Dockerfile. Keeping it out of the
+# context means a later Dockerfile edit can reuse the compiled binary layer.
+Dockerfile
+
 # Rust build artifacts
 target/
 **/*.rs.bk
