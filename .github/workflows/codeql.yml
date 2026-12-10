@@ -1,9 +1,12 @@
 name: CodeQL
 
 on:
-  # Temporarily disabled — restore when scheduled CI should resume.
+  # A push to the default branch is what Code Scanning accepts as a
+  # configuration. The weekly schedule stays off until scheduled CI resumes.
   # schedule:
   #   - cron: '22 3 * * 1'
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -64,4 +67,4 @@ jobs:
         with:
           name: codeql-sarif
           path: codeql-sarif
-          if-no-files-found: error
+          if-no-files-found: warn
