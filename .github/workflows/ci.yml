@@ -509,6 +509,11 @@ jobs:
       with:
         targets: ${{ matrix.target }}
 
+    # rust-toolchain.toml selects channel 1.100. The action installs the
+    # cross target on 1.100.1, which Cargo then does not use.
+    - name: Add the cross target to the active toolchain
+      run: rustup target add ${{ matrix.target }}
+
     - name: Cache dependencies
       uses: actions/cache@v6
       with:
