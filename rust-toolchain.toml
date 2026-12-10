@@ -1,3 +1,5 @@
 [toolchain]
-channel = "stable"
+# Same 1.100 line as Ferrum, Solum, and ga4gh-infra. 1.100.1 is the stable
+# compiler published on 2026-11-27. The workspace rust-version stays 1.75.
+channel = "1.100"
 components = ["rustfmt", "clippy"]

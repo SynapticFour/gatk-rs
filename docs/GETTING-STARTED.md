@@ -4,7 +4,7 @@ How to build `gatk-rs` and run one interval. Agreement with GATK is in [CLAIM_MA
 
 ## Prerequisites
 
-- Rust stable with rustfmt and clippy (`rust-toolchain.toml`). The workspace `rust-version` is 1.75.
+- Rust 1.100 with rustfmt and clippy (`rust-toolchain.toml`). That is the current stable line. The workspace `rust-version` is 1.75.
 - A C toolchain. BAM, VCF, and FASTA I/O uses `rust-htslib` / HTSlib, compiled as a crate dependency. CI builds on `ubuntu-latest` and `macos-latest`. Windows is not a CI target (`hts-sys` OpenSSL headers).
 - [samtools](https://www.htslib.org/) to index the BAM and FASTA you pass in, and for parity scripts that stage fixtures. It is not the caller.
 - Java GATK 4.4.0.0 only when you diff against the oracle. The `gatk-rs` binary does not embed it.

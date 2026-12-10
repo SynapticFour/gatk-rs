@@ -71,7 +71,7 @@ jobs:
             zlib1g-dev libbz2-dev liblzma-dev pkg-config build-essential
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100
 
       - name: Cache cargo
         uses: actions/cache@v6
