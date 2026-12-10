@@ -1,3 +1,5 @@
-# zlib1g ships libz.so only. CVE-2023-45853 is in MiniZip (zipOpenNewFileInZip4_64),
-# which this package does not install.
+# The runtime image is scratch and does not install Debian packages.
+# CVE-2023-45853 is MiniZip (zipOpenNewFileInZip4_64), not libz.so.
+# zlib1g is not in this image. The id stays so a scanner that still
+# attributes MiniZip to zlib does not reopen that false positive.
 CVE-2023-45853
