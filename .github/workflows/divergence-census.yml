@@ -47,7 +47,7 @@ jobs:
             shards="$(find . -type d -path "*/${SAMPLE}/hc/shards" | head -1)"
           fi
           test -n "${shards}" && test -d "${shards}" || { echo "::error::no shard VCFs for ${SAMPLE}"; exit 1; }
-          echo "shard VCFs: $(ls "${shards}"/*.vcf | wc -l)"
+          echo "shard VCFs: $(find "${shards}" -name "*.vcf" | wc -l)"
           strat_args=()
           mkdir -p census/strat
           for bedgz in $(find . -name 'GRCh37_*.bed.gz' -path '*stratifications*' | sort); do
