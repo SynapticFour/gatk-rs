@@ -4,6 +4,12 @@ name: Divergence census
 # reports where and how gatk-rs differs from Java GATK: classes, clusters (about one assembly
 # region each), strata, densest windows, examples, and clusters.bed for slicing repro fixtures.
 # Costs nothing beyond a GitHub-hosted runner; the HC run itself is not repeated.
+#
+# With fixtures_per_group > 0, a second job turns picked clusters into small repro fixtures:
+# a BAM slice from the GIAB source BAM, Java GATK 4.4 and gatk-rs run on just that slice, and
+# a verdict whether the slice reproduces the divergence ("reproduced": iterate on it locally
+# with the stage dumps; "gone": the cause needs more context than the slice, such as
+# active-region boundaries, downsampling or neighbouring reads).
 on:
   workflow_dispatch:
     inputs:
@@ -14,10 +20,22 @@ on:
         description: "Sample directory in the run"
         required: true
         default: "HG001"
+      fixtures_per_group:
+        description: "Repro fixtures per group (0 = census only). Groups: ad_only, ad_and_missing, java_only, rust_only, gt, shifted"
+        required: true
+        default: "0"
+      pad_bp:
+        description: "Padding around each fixture cluster in bp"
+        required: true
+        default: "2000"
 
 permissions:
   contents: read
   actions: read
+
+env:
+  GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
+  GIAB_FTP: https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data
 
 jobs:
   census:
@@ -69,4 +87,108 @@ jobs:
         with:
           name: divergence-census-${{ inputs.run_id }}-${{ inputs.sample }}
           path: census/
+          retention-days: 90
+
+  fixtures:
+    if: inputs.fixtures_per_group != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download shard VCFs, binaries and reference of the run
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: giab-*-${{ inputs.run_id }}
+          merge-multiple: true
+          path: .
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends samtools curl >/dev/null
+          docker pull -q "${GATK_DOCKER_IMAGE}"
+          chmod +x giab-bins/gatk-rs
+          test -f parity/realworld/assets/hs37d5.simple.fa
+
+      - name: Census and picks
+        env:
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          set -euo pipefail
+          shards="parity/giab/runs/ci/${SAMPLE}/hc/shards"
+          [[ -d "${shards}" ]] || shards="$(find . -type d -path "*/${SAMPLE}/hc/shards" | head -1)"
+          python3 scripts/parity/giab/divergence_census.py --shards "${shards}" --out census > /dev/null
+          python3 scripts/parity/giab/select_fixture_clusters.py --census census/census.json \
+            --per-group "${{ inputs.fixtures_per_group }}" --pad-bp "${{ inputs.pad_bp }}" > regions.tsv
+          echo "shards=${shards}" >> "$GITHUB_ENV"
+          column -t -s $'\t' regions.tsv | cut -c1-160
+
+      - name: Slice, run both engines, compare
+        env:
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          set -euo pipefail
+          case "${SAMPLE}" in
+            HG001) bam_url="${GIAB_FTP}/NA12878/NIST_NA12878_HG001_HiSeq_300x/RMNISTHS_30xdownsample.bam" ;;
+            *) echo "::error::only HG001 is wired up"; exit 1 ;;
+          esac
+          ref="${PWD}/parity/realworld/assets/hs37d5.simple.fa"
+          curl -fsSL --retry 3 -o source.bai "${bam_url}.bai"
+          mkdir -p fixtures
+          printf 'fixture\tgroup\tverdict\tfixture_classes\tbig_run_classes\tcore\n' > fixtures/verdicts.tsv
+          tail -n +2 regions.tsv | while IFS=$'\t' read -r fx chrom start end core group sig note; do
+            d="fixtures/${fx}"
+            mkdir -p "${d}"
+            region="${chrom}:${start}-${end}"
+            printf 'region\t%s\ncore\t%s\ngroup\t%s (%s)\nbig_run_classes\t%s\nsource_bam\t%s\nreference\ths37d5\nrun\t%s\n' \
+              "${region}" "${core}" "${group}" "${note}" "${sig}" "${bam_url}" "${{ inputs.run_id }}" > "${d}/fixture.tsv"
+            samtools view -b -X "${bam_url}" source.bai "${region}" > "${d}/reads.bam"
+            samtools index "${d}/reads.bam"
+            # The big run's records inside the core, for reference.
+            for eng in java rust; do
+              cat "${shards}"/${eng}.*.vcf | awk -v c="${chrom}" -v lo="${start}" -v hi="${end}" \
+                '$0 !~ /^#/ && $1 == c && $2 >= lo && $2 <= hi' > "${d}/big_run.${eng}.records.vcf" || true
+            done
+            docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk HaplotypeCaller \
+              -R "${ref}" -I "${d}/reads.bam" -O "${d}/java.vcf" -L "${region}" --verbosity ERROR \
+              > "${d}/java.log" 2>&1 || echo "java failed: ${fx}"
+            ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" \
+              > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
+            rm -f "${d}/java.vcf.idx"
+            v="$(python3 scripts/parity/giab/compare_fixture.py --java "${d}/java.vcf" --rust "${d}/rust.vcf" \
+                 --core "${core}" --expected "${sig}")"
+            printf '%s\t%s\t%s\t%s\n' "${fx}" "${group}" "$(cut -f1,2 <<<"${v}")" "${sig}	${core}" >> fixtures/verdicts.tsv
+            echo "${fx}: ${v}"
+          done
+
+      - name: Summary
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import collections, csv
+          rows = list(csv.DictReader(open("fixtures/verdicts.tsv"), delimiter="\t"))
+          by = collections.defaultdict(collections.Counter)
+          for r in rows:
+              by[r["group"]][r["verdict"]] += 1
+          print(f"# Divergence fixtures (run ${{ inputs.run_id }}, ${{ inputs.sample }})\n")
+          print("| Group | reproduced | partial | gone | error |\n|---|---|---|---|---|")
+          for g, c in by.items():
+              print(f"| {g} | {c['reproduced']} | {c['partial']} | {c['gone']} | {c['error']} |")
+          print("\nreproduced: the slice alone shows the divergence; iterate on it locally.")
+          print("gone: Java and Rust agree on the slice; the cause needs more context than the slice.")
+          print("\n| Fixture | Verdict | In fixture | In big run | Core |\n|---|---|---|---|---|")
+          for r in rows:
+              print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
+          PY
+
+      - name: Upload fixtures
+        uses: actions/upload-artifact@v7
+        with:
+          name: divergence-fixtures-${{ inputs.run_id }}-${{ inputs.sample }}
+          path: |
+            fixtures/
+            regions.tsv
+            census/census.md
           retention-days: 90
