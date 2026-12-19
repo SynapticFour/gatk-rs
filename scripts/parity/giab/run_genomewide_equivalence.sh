@@ -449,13 +449,42 @@ for sample in "$@"; do
       strat_args+=(--stratification-bed "${name}=${sdir}/equiv/strat/${base}.bed")
     done
 
+    # Score only where both engines called: the truth BED covers all autosomes, so without this
+    # chr20-21 or ci-subset runs report ~3 % recall for both engines and the F1-delta gate
+    # cannot see a real gap between them.
+    scoped_bed="${sdir}/equiv/confident.scoped.bed"
+    python3 - "${truth_bed}" "${out_root}/intervals.txt" "${scoped_bed}" <<'PY'
+import sys
+truth, intervals, out = sys.argv[1:4]
+want = {}
+for line in open(intervals):
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    chrom, _, span = line.partition(":")
+    start, _, end = span.partition("-") if span else ("1", "", str(1 << 40))
+    want.setdefault(chrom.removeprefix("chr"), []).append((int(start.replace(",", "")) - 1, int(end.replace(",", ""))))
+n = 0
+with open(out, "w") as f:
+    for line in open(truth):
+        if not line.strip() or line.startswith(("#", "track", "browser")):
+            continue
+        c, s, e = line.split("\t")[:3]
+        s, e = int(s), int(e)
+        for ws, we in want.get(c.removeprefix("chr"), []):
+            lo, hi = max(s, ws), min(e, we)
+            if lo < hi:
+                f.write(f"{c}\t{lo}\t{hi}\n")
+                n += 1
+print(f"[giab] confident regions scoped to run intervals: {n} intervals -> {out}")
+PY
     set +e
     "${equiv_bin}" run \
       --rust-binary "${rust_bin}" \
       --reference "${ref}" \
       --bam "${bam}" \
       --truth-vcf "${truth_vcf}" \
-      --confident-regions "${truth_bed}" \
+      --confident-regions "${scoped_bed}" \
       --out "${sdir}/equiv" \
       --reuse-vcfs \
       --threads "${threads}" \
