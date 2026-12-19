@@ -32,7 +32,22 @@ import json
 import re
 from pathlib import Path
 
-FIELD_ORDER = ("GT", "GQ", "PL", "AD", "DP")
+# Read evidence first (AD, DP), then what is derived from it (PL, GQ), so the class names
+# the earliest stage that differs.
+FIELD_ORDER = ("GT", "AD", "DP", "PL", "GQ")
+
+
+def same_number_list(a, b):
+    """True if two VCF values are the same numbers written differently (0.500 vs 0.5)."""
+    if a is None or b is None:
+        return False
+    x, y = a.split(","), b.split(",")
+    if len(x) != len(y):
+        return False
+    try:
+        return all(abs(float(u) - float(v)) <= 1e-9 * max(1.0, abs(float(u))) for u, v in zip(x, y))
+    except ValueError:
+        return False
 
 
 def parse_vcf(path):
@@ -73,7 +88,8 @@ def load(paths):
     return calls
 
 
-def first_field_diff(j, r):
+def first_field_diff(j, r, fmt_only):
+    """First differing field; differences only in number formatting go to fmt_only, not here."""
     (ji, jrec), (ri, rrec) = j, r
     js, rs = jrec["sample"], rrec["sample"]
     for key in FIELD_ORDER:
@@ -92,8 +108,12 @@ def first_field_diff(j, r):
     if jrec["filter"] != rrec["filter"]:
         return "filter", jrec["filter"], rrec["filter"]
     for k in sorted(set(jrec["info"]) | set(rrec["info"])):
-        if jrec["info"].get(k) != rrec["info"].get(k):
-            return f"info_{k}", jrec["info"].get(k), rrec["info"].get(k)
+        a, b = jrec["info"].get(k), rrec["info"].get(k)
+        if a != b:
+            if same_number_list(a, b):
+                fmt_only[f"INFO/{k}"][(a, b)] += 1
+                continue
+            return f"info_{k}", a, b
     return None
 
 
@@ -155,11 +175,17 @@ def main():
     keys = set(java) | set(rust)
     diverged = []
     common = 0
+    fmt_only = collections.defaultdict(collections.Counter)
+    dp_pairs = []
     for key in keys:
         chrom, pos, ref, alt = key
         if key in java and key in rust:
             common += 1
-            d = first_field_diff(java[key], rust[key])
+            d = first_field_diff(java[key], rust[key], fmt_only)
+            try:
+                dp_pairs.append((int(java[key][1]["sample"].get("DP")), int(rust[key][1]["sample"].get("DP"))))
+            except (TypeError, ValueError):
+                pass
             if d:
                 diverged.append({"chrom": chrom, "pos": pos, "ref": ref, "alt": alt, "type": kind(ref, alt),
                                  "class": d[0], "java": d[1], "rust": d[2]})
@@ -221,6 +247,41 @@ def main():
         lines += [f"| {h['shard']} | {h['java']} | {h['rust']} |" for h in bad]
     else:
         lines.append("Every shard has output from both engines with record counts within 20 %.")
+    if fmt_only:
+        lines += ["", "## Same numbers, different formatting", "",
+                  "Not counted as divergent: the values are equal, only the text differs "
+                  "(byte-identical VCF output still needs them fixed).", "",
+                  "| Field | Alleles | Most common (Java vs Rust) |", "|---|---|---|"]
+        for k, c in sorted(fmt_only.items(), key=lambda kv: -sum(kv[1].values())):
+            (a, b), _n = c.most_common(1)[0]
+            lines.append(f"| {k} | {sum(c.values())} | `{a}` vs `{b}` |")
+    if dp_pairs:
+        eq = sum(1 for a, b in dp_pairs if a == b)
+        hi = sum(1 for a, b in dp_pairs if b > a)
+        lo = sum(1 for a, b in dp_pairs if b < a)
+        ratios = sorted(b / a for a, b in dp_pairs if a > 0)
+        med = ratios[len(ratios) // 2] if ratios else float("nan")
+        lines += ["", "## Read evidence at alleles both engines call (FORMAT/DP)", "",
+                  f"Equal: {eq} ({100 * eq / len(dp_pairs):.1f} %). Rust higher: {hi} "
+                  f"({100 * hi / len(dp_pairs):.1f} %). Rust lower: {lo} ({100 * lo / len(dp_pairs):.1f} %). "
+                  f"Median Rust/Java DP: {med:.3f}."]
+    flagged = {h["shard"] for h in bad}
+    if flagged:
+        # Which shard an allele came from is not kept, so use the shard's own VCF positions.
+        spans = {}
+        for h in bad:
+            for eng in ("java", "rust"):
+                p = shard_dir / f"{eng}.{h['shard']}.vcf"
+                if p.exists():
+                    for chrom, pos, *_ in parse_vcf(p):
+                        lo_, hi_ = spans.get((h["shard"], chrom), (pos, pos))
+                        spans[(h["shard"], chrom)] = (min(lo_, pos), max(hi_, pos))
+        def in_flagged(d):
+            return any(c == d["chrom"] and lo_ <= d["pos"] <= hi_ for (sh, c), (lo_, hi_) in spans.items())
+        jo = [d for d in diverged if d["class"] == "java_only"]
+        n = sum(1 for d in jo if in_flagged(d))
+        lines += ["", f"java_only alleles inside the {len(flagged)} flagged shards: {n} of {len(jo)} "
+                  f"({100 * n / max(1, len(jo)):.1f} %)."]
     lines += ["", "## Classes", "", "| Class | SNP | INDEL | Total |", "|---|---|---|---|"]
     for c in sorted({c for c, _ in cls}, key=lambda c: -sum(n for (k, _), n in cls.items() if k == c)):
         s, i = cls.get((c, "SNP"), 0), cls.get((c, "INDEL"), 0)
