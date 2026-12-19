@@ -1,0 +1,72 @@
+name: Divergence census
+
+# Reads the per-shard Java and Rust VCFs of a finished "GIAB genomewide equivalence" run and
+# reports where and how gatk-rs differs from Java GATK: classes, clusters (about one assembly
+# region each), strata, densest windows, examples, and clusters.bed for slicing repro fixtures.
+# Costs nothing beyond a GitHub-hosted runner; the HC run itself is not repeated.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of a giab-genomewide run (its artifacts must still exist, 14 days)"
+        required: true
+      sample:
+        description: "Sample directory in the run"
+        required: true
+        default: "HG001"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download shard VCFs and stratifications of the run
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: giab-*-${{ inputs.run_id }}
+          merge-multiple: true
+          path: .
+
+      - name: Census
+        env:
+          SAMPLE: ${{ inputs.sample }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          shards="parity/giab/runs/ci/${SAMPLE}/hc/shards"
+          if [[ ! -d "${shards}" ]]; then
+            # Older artifacts were uploaded without the path prefix.
+            shards="$(find . -type d -path "*/${SAMPLE}/hc/shards" | head -1)"
+          fi
+          test -n "${shards}" && test -d "${shards}" || { echo "::error::no shard VCFs for ${SAMPLE}"; exit 1; }
+          echo "shard VCFs: $(ls "${shards}"/*.vcf | wc -l)"
+          strat_args=()
+          mkdir -p census/strat
+          for bedgz in $(find . -name 'GRCh37_*.bed.gz' -path '*stratifications*' | sort); do
+            base="$(basename "${bedgz}" .bed.gz)"
+            gunzip -c "${bedgz}" > "census/strat/${base}.bed"
+            strat_args+=(--strat-bed "${base#GRCh37_}=census/strat/${base}.bed")
+          done
+          python3 scripts/parity/giab/divergence_census.py --shards "${shards}" --out census "${strat_args[@]}" \
+            | tee census/stdout.txt
+          {
+            echo "Run ${RUN_ID}, sample ${SAMPLE}."
+            echo
+            cat census/census.md
+          } >> "${GITHUB_STEP_SUMMARY}"
+          rm -rf census/strat
+
+      - name: Upload census
+        uses: actions/upload-artifact@v7
+        with:
+          name: divergence-census-${{ inputs.run_id }}-${{ inputs.sample }}
+          path: census/
+          retention-days: 90
