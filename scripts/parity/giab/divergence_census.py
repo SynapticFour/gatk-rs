@@ -38,14 +38,21 @@ FIELD_ORDER = ("GT", "AD", "DP", "PL", "GQ")
 
 
 def same_number_list(a, b):
-    """True if two VCF values are the same numbers written differently (0.500 vs 0.5)."""
+    """True if two VCF values are the same numbers written differently (0.500 vs 0.5,
+    -3.776 vs -3.775873115669258)."""
     if a is None or b is None:
         return False
     x, y = a.split(","), b.split(",")
     if len(x) != len(y):
         return False
     try:
-        return all(abs(float(u) - float(v)) <= 1e-9 * max(1.0, abs(float(u))) for u, v in zip(x, y))
+        for u, v in zip(x, y):
+            # Java prints a fixed number of decimals (0.500, -3.776); Rust may print full
+            # precision (-3.775873...). Equal when Rust's value rounds to Java's text.
+            d = len(u.split(".", 1)[1]) if "." in u else 0
+            if abs(float(v) - float(u)) > 0.5 * 10 ** -d + 1e-9:
+                return False
+        return True
     except ValueError:
         return False
 
