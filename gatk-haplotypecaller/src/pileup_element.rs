@@ -41,51 +41,19 @@ pub fn pileup_element_flags_at_ref(
 
     for (op_idx, op) in cigar.iter().enumerate() {
         match *op {
-            Cigar::SoftClip(n) | Cigar::HardClip(n) => {
+            // Hard-clipped bases are not in SEQ: they do not move the read index.
+            Cigar::HardClip(_) => {}
+            Cigar::SoftClip(n) => {
                 q += n as usize;
             }
+            // GATK LIBS has no element of its own for an insertion: the bases on either side are
+            // ordinary elements of the neighbouring M ops, flagged isBefore/isAfterInsertion
+            // there. (Earlier this returned a `-` element at the base after the insertion.)
             Cigar::Ins(n) => {
-                // GATK: base before insertion is at r-1 (last ref base before I).
-                if ref_pos0 == r.saturating_sub(1) {
-                    return Some(PileupElementFlags {
-                        read_base: b'-',
-                        qual: 0,
-                        is_deletion: false,
-                        is_before_deletion_start: false,
-                        is_after_deletion_end: false,
-                        is_before_insertion: true,
-                        is_after_insertion: false,
-                        is_next_to_soft_clip: false,
-                    });
-                }
-                if ref_pos0 == r {
-                    return Some(PileupElementFlags {
-                        read_base: b'-',
-                        qual: 0,
-                        is_deletion: false,
-                        is_before_deletion_start: false,
-                        is_after_deletion_end: false,
-                        is_before_insertion: false,
-                        is_after_insertion: true,
-                        is_next_to_soft_clip: false,
-                    });
-                }
                 q += n as usize;
             }
             Cigar::Del(n) => {
                 let dr = n as i64;
-                if ref_pos0 == r.saturating_sub(1) {
-                    return Some(PileupElementFlags {
-                        read_base: b'-',
-                        qual: 0,
-                        is_deletion: false,
-                        is_before_deletion_start: true,
-                        is_after_deletion_end: false,
-                        is_before_insertion: false,
-                        is_after_insertion: false,
-                        is_next_to_soft_clip: false,
-                    });
-                }
                 if ref_pos0 >= r && ref_pos0 < r + dr {
                     return Some(PileupElementFlags {
                         read_base: b'-',
@@ -98,18 +66,8 @@ pub fn pileup_element_flags_at_ref(
                         is_next_to_soft_clip: false,
                     });
                 }
-                if ref_pos0 == r + dr {
-                    return Some(PileupElementFlags {
-                        read_base: b'-',
-                        qual: 0,
-                        is_deletion: false,
-                        is_before_deletion_start: false,
-                        is_after_deletion_end: true,
-                        is_before_insertion: false,
-                        is_after_insertion: false,
-                        is_next_to_soft_clip: false,
-                    });
-                }
+                // The base after the deletion is an ordinary element of the next M op
+                // (isAfterDeletionEnd there), not a `-` element.
                 r += dr;
             }
             Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) => {
@@ -277,5 +235,37 @@ mod tests {
                 .unwrap()
                 .is_after_insertion
         );
+    }
+
+    #[test]
+    fn hard_clips_do_not_move_the_read_index() {
+        // 8H 4M 3H: SEQ holds only the 4 aligned bases.
+        let cigar = [Cigar::HardClip(8), Cigar::Match(4), Cigar::HardClip(3)];
+        let seq = b"ACGT";
+        let qual = [10u8, 20, 30, 40];
+        for (i, pos) in (100i64..104).enumerate() {
+            let f = pileup_element_flags_at_ref(100, &cigar, seq, &qual, pos).unwrap();
+            assert_eq!(f.read_base, seq[i], "pos {pos}");
+            assert_eq!(f.qual, qual[i]);
+        }
+    }
+
+    #[test]
+    fn bases_after_insertion_and_deletion_are_ordinary_elements() {
+        // 2M 2I 3M: ref 5,6 then insertion, then ref 7..9 read from SEQ index 4..
+        let cigar = [Cigar::Match(2), Cigar::Ins(2), Cigar::Match(3)];
+        let seq = b"ACTTGCA";
+        let qual = [30u8; 7];
+        let f = pileup_element_flags_at_ref(5, &cigar, seq, &qual, 7).unwrap();
+        assert_eq!(f.read_base, b'G');
+        assert_eq!(f.qual, 30);
+        assert!(f.is_after_insertion && !f.is_deletion);
+        // 3M 2D 3M at 10: ref 15 is the first base after the deletion, SEQ index 3.
+        let cigar = [Cigar::Match(3), Cigar::Del(2), Cigar::Match(3)];
+        let seq = b"AAAGTT";
+        let qual = [30u8; 6];
+        let f = pileup_element_flags_at_ref(10, &cigar, seq, &qual, 15).unwrap();
+        assert_eq!(f.read_base, b'G');
+        assert!(f.is_after_deletion_end && !f.is_deletion);
     }
 }

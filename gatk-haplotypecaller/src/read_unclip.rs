@@ -62,7 +62,36 @@ pub fn has_well_defined_fragment_size(rec: &bam::Record) -> bool {
     }
     let read_rev = flags & REVERSE != 0;
     let mate_rev = flags & MATE_REVERSE != 0;
-    read_rev != mate_rev
+    if read_rev == mate_rev {
+        return false;
+    }
+    // GATK: reverse `read.getEnd() > read.getMateStart()`; forward
+    // `read.getStart() <= read.getMateStart() + read.getFragmentLength()` (all 1-based, signed TLEN).
+    let mate_start = rec.mpos() + 1;
+    if read_rev {
+        i64::from(alignment_end_1based(rec)) > mate_start
+    } else {
+        rec.pos() + 1 <= mate_start + rec.insert_size()
+    }
+}
+
+/// GATK `ReadUtils.DEFAULT_ADAPTOR_SIZE`.
+const DEFAULT_ADAPTOR_SIZE: i64 = 100;
+
+/// GATK `ReadUtils.isBaseInsideAdaptor`: LIBS leaves such bases out of the pileup.
+/// The size check uses the signed fragment length, as Java does (reverse reads have TLEN < 0).
+pub fn is_base_inside_adaptor(rec: &bam::Record, base_pos_1based: i64) -> bool {
+    let Some(boundary) = adaptor_boundary_1based(rec) else {
+        return false;
+    };
+    if rec.insert_size() > DEFAULT_ADAPTOR_SIZE {
+        return false;
+    }
+    if rec.flags() & 0x10 != 0 {
+        base_pos_1based <= boundary
+    } else {
+        base_pos_1based >= boundary
+    }
 }
 
 pub(crate) fn cigar_len(c: &Cigar) -> u32 {
@@ -831,5 +860,46 @@ mod read_unclip_tests {
             aux_z(&reverted, b"BD").as_deref(),
             Some(phred_to_fastq(&[25, 25, 25, 25]).as_str())
         );
+    }
+
+    fn paired(pos0: i64, cigar: Vec<Cigar>, flags: u16, mpos0: i64, tlen: i64) -> bam::Record {
+        let mut rec = bam::Record::new();
+        let len: u32 = cigar
+            .iter()
+            .filter(|c| !matches!(c, Cigar::Del(_) | Cigar::HardClip(_)))
+            .map(cigar_len)
+            .sum();
+        let seq = vec![b'A'; len as usize];
+        let qual = vec![30u8; len as usize];
+        rec.set(b"q", Some(&CigarString::from(cigar)), &seq, &qual);
+        rec.set_pos(pos0);
+        rec.set_mpos(mpos0);
+        rec.set_flags(flags);
+        rec.set_insert_size(tlen);
+        rec
+    }
+
+    /// GATK `isBaseInsideAdaptor` on a short (50 bp) fragment: the reverse read's bases before
+    /// the mate start and the forward read's bases from start + |TLEN| on are adaptor.
+    #[test]
+    fn short_fragment_adaptor_bases_match_gatk() {
+        // Reverse read at 1-based 1001, mate starts at 1003: boundary 1002.
+        let rev = paired(1000, vec![Cigar::Match(148)], 0x1 | 0x10 | 0x80, 1002, -50);
+        assert!(is_base_inside_adaptor(&rev, 1002));
+        assert!(!is_base_inside_adaptor(&rev, 1003));
+        // Forward read at 1-based 1003, TLEN 50: boundary 1053.
+        let fwd = paired(1002, vec![Cigar::Match(148)], 0x1 | 0x20 | 0x40, 1000, 50);
+        assert!(is_base_inside_adaptor(&fwd, 1053));
+        assert!(!is_base_inside_adaptor(&fwd, 1052));
+    }
+
+    #[test]
+    fn long_fragments_and_undefined_sizes_have_no_adaptor() {
+        let fwd = paired(1000, vec![Cigar::Match(148)], 0x1 | 0x20 | 0x40, 1200, 348);
+        assert!(!is_base_inside_adaptor(&fwd, 1148));
+        let zero = paired(1000, vec![Cigar::Match(148)], 0x1 | 0x20 | 0x40, 1200, 0);
+        assert!(!is_base_inside_adaptor(&zero, 1001));
+        let unpaired = paired(1000, vec![Cigar::Match(148)], 0, 1200, 50);
+        assert!(!is_base_inside_adaptor(&unpaired, 1100));
     }
 }
