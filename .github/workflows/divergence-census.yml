@@ -295,6 +295,14 @@ jobs:
                   print(f"| {r['fixture']} | {r['site']} | {r['java_ad']} | {r['rust_ad']} | {jn} | {m} | {e} |")
           import os, subprocess
           if os.path.exists("fixtures/ad_reads_per_read.tsv"):
+              sub = collections.Counter(l.rstrip("\n").split("\t")[3] for l in open("fixtures/ad_reads_per_read.tsv"))
+              print("\n### Where the missing reads went\n")
+              print("`missing_mate_present`: the other record of the same read name is in gatk-rs's set at the site. "
+                    "`missing_used_elsewhere`: gatk-rs evaluated the read at another site or region. "
+                    "`missing_never_in_rust`: gatk-rs never evaluated it.\n")
+              print("| Kind | Reads |\n|---|---|")
+              for k in ("missing_mate_present", "missing_used_elsewhere", "missing_never_in_rust"):
+                  print(f"| {k} | {sub[k]} |")
               print("\n## Where the differing reads sit\n")
               print("Share of reads in each class with the property; `same` is the baseline.\n")
               print(subprocess.run(["python3", "scripts/parity/giab/read_set_profile.py", "--reads",

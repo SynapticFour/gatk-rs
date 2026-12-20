@@ -60,6 +60,7 @@ def parse_java(path):
 def parse_rust(path):
     """{(contig, pos): [(source, ref, alts, [(qname, allele|None)])]} in file order."""
     groups = collections.defaultdict(list)
+    seen = set()  # every read name gatk-rs evaluated anywhere in this run, REGION rows included
     current = None
     for line in open(path, errors="replace"):
         p = line.rstrip("\n").split("\t")
@@ -67,6 +68,7 @@ def parse_rust(path):
             continue
         site, source, qname, best, _conf, informative, _lls = p[:7]
         contig, pos, ref, alts = site.split(":", 3)
+        seen.add(qname)
         if ref == "REGION":
             current = None
             continue
@@ -79,7 +81,7 @@ def parse_rust(path):
         if informative == "true":
             allele = "REF" if b == 0 else (alts.split(",")[b - 1] if b - 1 < len(alts.split(",")) else f"alt{b}")
         current[1].append((qname, allele))
-    return groups
+    return groups, seen
 
 
 def rust_vcf_ad(path):
@@ -111,7 +113,8 @@ def main():
     args = ap.parse_args()
     if args.header:
         print("\t".join(("fixture", "site", "java_ad", "rust_ad") + CLASSES))
-    java, rust, vcf = parse_java(args.java), parse_rust(args.rust), rust_vcf_ad(args.rust_vcf)
+    java, vcf = parse_java(args.java), rust_vcf_ad(args.rust_vcf)
+    rust, rust_seen = parse_rust(args.rust)
     for site in sorted(set(java) & set(rust)):
         jb = java[site]
         emitted = vcf.get(site, "")
@@ -140,7 +143,15 @@ def main():
                 b = ra[i] if i < len(ra) else "absent"
                 if b == "absent":
                     cls["missing_in_rust"] += 1
-                    diff_reads.append((q, "missing_in_rust"))
+                    # Where did the read go? Its mate's record is here (one of two overlapping
+                    # mates dropped), gatk-rs used it at another site or region, or never saw it.
+                    if ra:
+                        sub = "missing_mate_present"
+                    elif q in rust_seen:
+                        sub = "missing_used_elsewhere"
+                    else:
+                        sub = "missing_never_in_rust"
+                    diff_reads.append((q, sub))
                 elif a == "absent":
                     cls["extra_in_rust"] += 1
                     diff_reads.append((q, "extra_in_rust"))
