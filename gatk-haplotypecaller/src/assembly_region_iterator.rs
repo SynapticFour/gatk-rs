@@ -48,7 +48,10 @@ use std::sync::Arc;
 /// finalize + shard Arc residency then Peak-RSS OOMs a 16 GiB host (measured ~3 GiB spikes
 /// on NA12878 `20:10000000-10100000`). Cap is fail-closed Peak-RSS hygiene — **not** a
 /// genotype-contract downsampler. Was 100 000; tightened after 100 kb overnight jetsam.
-pub const MAX_READS_PER_ASSEMBLY_REGION: usize = 10_000;
+/// Back to 100 000: with full region read sets (#179), chr21:9.8 Mb in the GIAB chr20-21 run has
+/// regions above 10 000 reads that Java calls, and the cap failed the whole shard (01_chr21_w09,
+/// 6 277 Java records). RSS there was ~0.4 GiB at 5 900 reads.
+pub const MAX_READS_PER_ASSEMBLY_REGION: usize = 100_000;
 
 /// Fail closed when an assembly region retains more reads than
 /// [`MAX_READS_PER_ASSEMBLY_REGION`] (after GATK positional DS).
