@@ -771,8 +771,9 @@ impl AssemblyRegionIterator {
         // `callRegion` and re-commits after, so Peak-RSS is not region∪previous during assemble.
         self.previous_region_reads = region.reads.iter().cloned().collect();
         // Release shard pins that can no longer affect activity (locus wavefront), not merely
-        // the region's extended start — matches detach rule above.
-        self.release_records_before_previous_window(locus_wavefront);
+        // the region's extended start — matches detach rule above. Reads that start after this
+        // region's padded end are still waiting in `read_cache` for the next region: keep them.
+        self.release_records_before_previous_window(locus_wavefront, ext_end);
     }
 
     /// Drop the previous-region Arc pin (unique `region.reads` for finalize/`into_unique`).
@@ -798,15 +799,30 @@ impl AssemblyRegionIterator {
 
     /// Drop Arc refs for shard records that can no longer overlap the advancing wavefront.
     /// Previous-region payloads live in `previous_region_reads`, not `all_records`.
-    fn release_records_before_previous_window(&mut self, current_extended_start1: u64) {
-        let wavefront = current_extended_start1;
+    ///
+    /// GATK `AssemblyRegionIterator` never drops a read it has not yet offered to a region: reads
+    /// past the current region stay in `pendingReads` for the next one. A read that starts after
+    /// `filled_extended_end1` (the region just filled) has not been offered yet, so it is kept even
+    /// when it ends before the wavefront. Releasing those lost every read that starts between two
+    /// regions' padded ends and ends before the locus at which the region popped (GIAB stage
+    /// ladder: 28 of 30 fixtures, e.g. 21:10413102-10413187 Java 187 reads, gatk-rs 149).
+    fn release_records_before_previous_window(
+        &mut self,
+        wavefront: u64,
+        filled_extended_end1: u64,
+    ) {
+        let (_s0, filled_end0_exclusive) =
+            crate::read_binding::closed_interval_1based_to_ref_span0(1, filled_extended_end1);
         for (idx, slot) in self.all_records.iter_mut().enumerate() {
             if is_empty_shared_record(slot) {
                 continue;
             }
-            let (_r0, r1) = self.read_ref_span0[idx];
+            let (r0, r1) = self.read_ref_span0[idx];
             if r1 < 0 {
                 *slot = empty_shared_record();
+                continue;
+            }
+            if r0 >= filled_end0_exclusive {
                 continue;
             }
             let end1 = r1 as u64;

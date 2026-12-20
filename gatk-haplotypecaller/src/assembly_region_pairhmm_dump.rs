@@ -88,11 +88,29 @@ pub fn dump_assembly_region_pairhmm_likelihoods_tsv(
 
     writeln!(out, "read_count\t{}", finalized.len())?;
     writeln!(out, "haplotype_count\t{}", haplotypes.len())?;
-    writeln!(out, "read_index\thaplotype_index\tlog10_likelihood")?;
-
+    // Identity lines, so a comparison can key likelihoods by read and haplotype sequence rather
+    // than by index (Java and gatk-rs may list the same haplotypes in another order).
+    for (hi, hap) in haplotypes.iter().enumerate() {
+        writeln!(
+            out,
+            "haplotype\t{hi}\t{}\t{}",
+            hap.len(),
+            String::from_utf8_lossy(hap)
+        )?;
+    }
     const BQ_THRESHOLD: u8 = 18;
     let mut read_records: Vec<_> = finalized.into_iter().collect();
     read_records.sort_by(|a, b| a.qname().cmp(b.qname()).then_with(|| a.pos().cmp(&b.pos())));
+    for (ri, rec) in read_records.iter().enumerate() {
+        writeln!(
+            out,
+            "read\t{ri}\t{}\t{}\t{}",
+            String::from_utf8_lossy(rec.qname()),
+            rec.pos() + 1,
+            rec.flags() & 0xD0
+        )?;
+    }
+    writeln!(out, "read_index\thaplotype_index\tlog10_likelihood")?;
 
     for (ri, rec) in read_records.iter().enumerate() {
         let bases = rec.seq().as_bytes();

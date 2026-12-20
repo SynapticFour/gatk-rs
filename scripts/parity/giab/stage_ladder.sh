@@ -54,8 +54,14 @@ for entry in "${stages[@]}"; do
     status="match"; dn=0
   else
     # Numbers equal to a relative 1e-9 count as equal: the two print floats differently.
-    python3 "${here}/giab/ladder_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 16 \
-      > "${out}/diff_${stage}.txt"
+    # Likelihoods are compared by read and haplotype sequence, not by index.
+    if [[ "${stage}" == assembly-region-pairhmm-likelihoods ]]; then
+      python3 "${here}/giab/pairhmm_compare.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 12 \
+        > "${out}/diff_${stage}.txt"
+    else
+      python3 "${here}/giab/ladder_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 16 \
+        > "${out}/diff_${stage}.txt"
+    fi
     dn=$(head -n 1 "${out}/diff_${stage}.txt")
     status="diff"
     [[ "${dn}" == "0" ]] && status="match~"
@@ -70,7 +76,7 @@ for entry in "${stages[@]}"; do
     fi
   fi
   if [[ "${status}" == error ]]; then
-    { echo "--- ${fx}: ${stage} dump failed ---"; tail -n 3 "${out}/java_${stage}.err" "${out}/rust_${stage}.err" | cut -c1-240; } >&2
+    { echo "--- ${fx}: ${stage} dump failed ---"; for e in "${out}/java_${stage}.err" "${out}/rust_${stage}.err"; do echo "${e##*/}:"; { grep -m 3 -E 'Exception|Error|error' "${e}" || tail -n 3 "${e}"; } | cut -c1-240; done; } >&2
   fi
   cols+=("${stage}=${status}(${jn}/${rn}/${dn})")
 done
