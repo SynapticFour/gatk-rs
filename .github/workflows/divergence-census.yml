@@ -243,6 +243,24 @@ jobs:
               print("| Class | Reads | Share |\n|---|---|---|")
               for k in keys:
                   print(f"| {k} | {tot[k]} | {100 * tot[k] / n:.1f} % |")
+              # Is the gap a few sites losing (almost) everything, or most sites losing a share?
+              buckets = [("0 %", 0, 0), ("< 10 %", 0, 10), ("10-30 %", 10, 30), ("30-60 %", 30, 60),
+                         ("60-90 %", 60, 90), (">= 90 %", 90, 101)]
+              shares = []
+              for r in adr:
+                  jn = sum(int(r[k]) for k in keys if k != "extra_in_rust")
+                  if jn:
+                      shares.append((100 * int(r["missing_in_rust"]) / jn, int(r["missing_in_rust"]), int(r["extra_in_rust"]), jn, r))
+              print("\n### missing_in_rust per site\n")
+              print("Share of Java's reads at a site that gatk-rs does not evaluate there.\n")
+              print("| Share missing | Sites | Missing reads | Extra reads |\n|---|---|---|---|")
+              for name, lo, hi in buckets:
+                  sel = [x for x in shares if (x[0] == 0 if hi == 0 else lo <= x[0] < hi and x[0] > 0)]
+                  print(f"| {name} | {len(sel)} | {sum(x[1] for x in sel)} | {sum(x[2] for x in sel)} |")
+              print("\nTen sites with the most missing reads:\n")
+              print("| Fixture | Site | Java AD | Rust AD | Java reads | Missing | Extra |\n|---|---|---|---|---|---|---|")
+              for sh, m, e, jn, r in sorted(shares, key=lambda x: -x[1])[:10]:
+                  print(f"| {r['fixture']} | {r['site']} | {r['java_ad']} | {r['rust_ad']} | {jn} | {m} | {e} |")
           import os, subprocess
           if os.path.exists("fixtures/ad_reads_per_read.tsv"):
               print("\n## Where the differing reads sit\n")
