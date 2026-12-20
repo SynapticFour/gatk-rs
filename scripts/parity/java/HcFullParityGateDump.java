@@ -183,6 +183,9 @@ public final class HcFullParityGateDump {
             case "locus-pileup":
                 locusPileup(rest);
                 break;
+            case "locus-pileup-reads":
+                locusPileupReads(rest);
+                break;
             case "assembly-region-reads":
                 assemblyRegionReads(rest);
                 break;
@@ -5511,6 +5514,54 @@ public final class HcFullParityGateDump {
                     System.out.printf(
                             "%s\t%d\t%d%n",
                             loc.getContig(), loc.getStart(), pileup.size());
+                }
+            }
+        }
+    }
+
+    /** One line per pileup element, sorted per locus; matches gatk-rs {@code locus-pileup-reads}. */
+    private static void locusPileupReads(final String[] args) throws Exception {
+        if (args.length < 3) {
+            usage();
+        }
+        final String refPath = args[0];
+        final String bamPath = args[1];
+        final String intervalCli = args[2];
+        final int padding = args.length > 3 ? parsePadding(args[3]) : DEFAULT_PADDING;
+        System.out.println("contig\tpos\tqname\tflag\tstart\tcigar\tbase\tqual");
+        try (HcContext ctx = new HcContext(refPath, bamPath, padding)) {
+            final List<SimpleInterval> intervals =
+                    parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
+            final List<List<Locatable>> byContig = groupByContig(intervals);
+            for (final List<Locatable> contigIntervals : byContig) {
+                final List<SimpleInterval> contigSimple =
+                        contigIntervals.stream()
+                                .map(SimpleInterval::new)
+                                .collect(Collectors.toList());
+                final MultiIntervalLocalReadShard shard =
+                        new MultiIntervalLocalReadShard(
+                                contigSimple, padding, ctx.readsSource);
+                final Iterator<AlignmentContext> locusIt = makeLocusIterator(shard, ctx);
+                while (locusIt.hasNext()) {
+                    final AlignmentContext pileup = locusIt.next();
+                    final SimpleInterval loc = new SimpleInterval(pileup);
+                    final List<String> rows = new ArrayList<>();
+                    for (final PileupElement pe : pileup.getBasePileup()) {
+                        final GATKRead r = pe.getRead();
+                        final char base = pe.isDeletion() ? 'D' : (char) pe.getBase();
+                        // Strand and mate bits only (0x10, 0x40, 0x80), as gatk-rs prints them.
+                        final int flag = (r.isReverseStrand() ? 0x10 : 0)
+                                | (r.isPaired() && r.isFirstOfPair() ? 0x40 : 0)
+                                | (r.isPaired() && r.isSecondOfPair() ? 0x80 : 0);
+                        rows.add(String.format(
+                                "%s\t%d\t%s\t%d\t%d\t%s\t%c\t%d",
+                                loc.getContig(), loc.getStart(), r.getName(), flag,
+                                r.getStart(), r.getCigar().toString(), base, pe.isDeletion() ? 0 : (int) pe.getQual()));
+                    }
+                    Collections.sort(rows);
+                    for (final String row : rows) {
+                        System.out.println(row);
+                    }
                 }
             }
         }

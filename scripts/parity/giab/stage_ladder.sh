@@ -89,6 +89,17 @@ for st in locus-pileup genotype-likelihoods raw-activity; do
       done
     done
   } >&2
+  # Which reads make the difference: the pileup's reads at those loci, Java against gatk-rs.
+  for pos in "${loci[@]:0:3}"; do
+    one="${interval%%:*}:${pos}-${pos}"
+    timeout 600 "${rust_dump}" locus-pileup-reads "${ref}" "${bam}" "${one}" > "${out}/rust_reads_${pos}.tsv" 2>/dev/null
+    timeout 600 bash "${java_dump}" locus-pileup-reads "${ref}" "${bam}" "${one}" > "${out}/java_reads_${pos}.tsv" 2>/dev/null
+    {
+      echo "--- ${fx}: pileup reads at ${one} that differ (< java, > rust; qname flag start cigar base qual) ---"
+      python3 "${here}/giab/ladder_diff.py" "${out}/java_reads_${pos}.tsv" "${out}/rust_reads_${pos}.tsv" --head 8 \
+        | tail -n +2
+    } >&2
+  done
   break
 done
 printf '%s\t%s\t%s\n' "${fx}" "${first:-none}" "$(IFS=$'\t'; echo "${cols[*]}")"

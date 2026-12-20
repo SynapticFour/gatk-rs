@@ -554,8 +554,8 @@ pub use assembly_region_stages_dump::{
 pub use assembly_region_trimmer::dump_assembly_region_trim_tsv;
 #[cfg(feature = "dev-dumps")]
 pub use assembly_regions_dump::{
-    dump_active_locus_tsv, dump_genotype_likelihood_activity_tsv, dump_locus_pileup_tsv,
-    dump_locus_pileup_tsv_default_padding, dump_raw_activity_profile_tsv,
+    dump_active_locus_tsv, dump_genotype_likelihood_activity_tsv, dump_locus_pileup_reads_tsv,
+    dump_locus_pileup_tsv, dump_locus_pileup_tsv_default_padding, dump_raw_activity_profile_tsv,
     dump_raw_activity_profile_tsv_with_contamination,
     dump_raw_activity_profile_tsv_with_force_calling, dump_smoothed_activity_profile_tsv,
     format_activity_prob, ForceCallingAllelesDump, GATK_HC_ALLELES_FEATURE_SOURCE,
