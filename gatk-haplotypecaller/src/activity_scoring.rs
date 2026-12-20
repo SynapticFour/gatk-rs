@@ -404,8 +404,11 @@ fn skip_observation(
     qual: u8,
     params: &HaplotypeCallerActivityScoringParams,
 ) -> bool {
-    // Java includes bases at exactly minBaseQualityScore (Q10 when threshold is 10).
-    let qfilt = qual < params.min_base_quality_score;
+    // GATK 4.4 `ReferenceConfidenceModel.calcGenotypeLikelihoodsOfRefVsAny`:
+    // `if ((qual <= minBaseQual) && (flowBasedModel || !p.isDeletion())) continue;` - a base at
+    // exactly the threshold (Q10 for HC's isActive) is skipped. The GIAB stage ladder showed every
+    // locus with a Q10 base off by exactly one Q10 element (log10 0.9 / log10 1/30).
+    let qfilt = qual <= params.min_base_quality_score;
     qfilt && (params.flow_based_reference_model || !obs.is_deletion)
 }
 
