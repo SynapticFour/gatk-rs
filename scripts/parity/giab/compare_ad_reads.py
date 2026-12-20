@@ -68,10 +68,10 @@ def parse_rust(path):
         if len(p) < 7:
             continue
         site, source, qname, best, _conf, informative, _lls = p[:7]
+        contig, pos, ref, alts = site.split(":", 3)
         if len(p) >= 9 and p[7].isdigit() and p[8].isdigit():
             # Both mates can share a name: keep every alignment seen for it at this site.
             coords.setdefault((contig, int(pos), qname), []).append((int(p[7]), int(p[8])))
-        contig, pos, ref, alts = site.split(":", 3)
         seen.add(qname)
         if ref == "REGION":
             current = None
