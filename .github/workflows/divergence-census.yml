@@ -118,7 +118,10 @@ jobs:
           retention-days: 90
 
   fixtures:
-    if: inputs.fixtures_per_group != '0'
+    # After census, so the two jobs do not download the run's artifacts at the same time
+    # (GitHub's secondary rate limit hit even with a retry). Runs whether census passed or not.
+    needs: census
+    if: ${{ !cancelled() && inputs.fixtures_per_group != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
