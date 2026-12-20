@@ -209,7 +209,12 @@ jobs:
             region="${chrom}:${start}-${end}"
             printf 'region\t%s\ncore\t%s\ngroup\t%s (%s)\nbig_run_classes\t%s\nsource_bam\t%s\nreference\ths37d5\nrun\t%s\n' \
               "${region}" "${core}" "${group}" "${note}" "${sig}" "${bam_url}" "${{ inputs.run_id }}" > "${d}/fixture.tsv"
-            samtools view -b -X "${bam_url}" source.bai "${region}" > "${d}/reads.bam"
+            # NCBI sometimes refuses a connection; retry the slice before giving up.
+            for attempt in 1 2 3 4; do
+              samtools view -b -X "${bam_url}" source.bai "${region}" > "${d}/reads.bam" && break
+              [[ "${attempt}" -eq 4 ]] && { echo "::error::could not slice ${region}"; exit 1; }
+              sleep $((attempt * 30))
+            done
             samtools index "${d}/reads.bam"
             # The big run's records inside the core, for reference.
             for eng in java rust; do
