@@ -74,6 +74,14 @@ for entry in "${stages[@]}"; do
   fi
   cols+=("${stage}=${status}(${jn}/${rn}/${dn})")
 done
+# Region read sets: where the reads that only one side has went on the other side.
+if [[ -s "${out}/diff_assembly-region-reads.txt" ]] && [[ "$(head -n 1 "${out}/diff_assembly-region-reads.txt")" != 0 ]]; then
+  {
+    echo "--- ${fx}: region reads that only one side has, and where the other side put them ---"
+    python3 "${here}/giab/region_reads_where.py" "${out}/java_assembly-region-reads.tsv" \
+      "${out}/rust_assembly-region-reads.tsv" --regions 2 --reads 6
+  } >&2
+fi
 # Side by side at the first loci where the per-locus stages differ: depth, likelihoods, activity.
 for st in locus-pileup genotype-likelihoods raw-activity; do
   [[ -s "${out}/diff_${st}.txt" ]] && [[ "$(head -n 1 "${out}/diff_${st}.txt")" != 0 ]] || continue
