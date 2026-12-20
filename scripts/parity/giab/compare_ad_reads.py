@@ -107,6 +107,7 @@ def main():
     ap.add_argument("--rust-vcf", required=True)
     ap.add_argument("--fixture", default="-")
     ap.add_argument("--header", action="store_true")
+    ap.add_argument("--reads-out", help="append one line per read (same, missing_in_rust, extra_in_rust): fixture, site, qname, class")
     args = ap.parse_args()
     if args.header:
         print("\t".join(("fixture", "site", "java_ad", "rust_ad") + CLASSES))
@@ -131,6 +132,7 @@ def main():
         for q, a in rreads:
             rr[q].append(a)
         cls = collections.Counter()
+        diff_reads = []
         for q in set(jr) | set(rr):
             ja, ra = sorted(jr.get(q, []), key=str), sorted(rr.get(q, []), key=str)
             for i in range(max(len(ja), len(ra))):
@@ -138,16 +140,23 @@ def main():
                 b = ra[i] if i < len(ra) else "absent"
                 if b == "absent":
                     cls["missing_in_rust"] += 1
+                    diff_reads.append((q, "missing_in_rust"))
                 elif a == "absent":
                     cls["extra_in_rust"] += 1
+                    diff_reads.append((q, "extra_in_rust"))
                 elif a == b:
                     cls["same"] += 1
+                    diff_reads.append((q, "same"))  # baseline for read_set_profile.py
                 elif b is None:
                     cls["uninformative_rust"] += 1
                 elif a is None:
                     cls["uninformative_java"] += 1
                 else:
                     cls["other_allele"] += 1
+        if args.reads_out and diff_reads:
+            with open(args.reads_out, "a") as f:
+                for q, c in diff_reads:
+                    f.write(f"{args.fixture}\t{site[0]}:{site[1]}\t{q}\t{c}\n")
         print("\t".join([args.fixture, f"{site[0]}:{site[1]}", jb.get("ad_after", "?"), emitted or "?"]
                         + [str(cls[c]) for c in CLASSES]))
 

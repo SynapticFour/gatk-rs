@@ -188,6 +188,7 @@ jobs:
                 > "${d}/java_ad_reads.txt" 2> "${d}/java_ad_reads.log" || echo "java ad dump failed: ${fx}"
               python3 scripts/parity/giab/compare_ad_reads.py --java "${d}/java_ad_reads.txt" \
                 --rust "${d}/rust_ad_reads.tsv" --rust-vcf "${d}/rust.vcf" --fixture "${fx}" \
+                --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
             fi
             rm -f "${d}/java.vcf.idx"
@@ -242,6 +243,13 @@ jobs:
               print("| Class | Reads | Share |\n|---|---|---|")
               for k in keys:
                   print(f"| {k} | {tot[k]} | {100 * tot[k] / n:.1f} % |")
+          import os, subprocess
+          if os.path.exists("fixtures/ad_reads_per_read.tsv"):
+              print("\n## Where the differing reads sit\n")
+              print("Share of reads in each class with the property; `same` is the baseline.\n")
+              print(subprocess.run(["python3", "scripts/parity/giab/read_set_profile.py", "--reads",
+                                    "fixtures/ad_reads_per_read.tsv", "--fixtures", "fixtures"],
+                                   capture_output=True, text=True).stdout)
           print("\n| Fixture | Verdict | In fixture | In big run | Core |\n|---|---|---|---|---|")
           for r in rows:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
