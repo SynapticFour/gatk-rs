@@ -63,9 +63,25 @@ use rust_htslib::bam;
 /// Inactive regions model hom-ref confidence from pileup alt probability, not assembly genotypes.
 /// # Java equivalence
 /// GATK `ReferenceConfidenceModel` activity scoring + ploidy from HC args.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ReferenceConfidenceConfig {
     pub scoring: HaplotypeCallerActivityScoringParams,
+}
+
+/// GATK `ReferenceConfidenceModel.BASE_QUAL_THRESHOLD`: the reference-confidence (gVCF) path calls
+/// `calcGenotypeLikelihoodsOfRefVsAny` with 6, not with HC's `--min-base-quality-score` (10),
+/// which only `isActive` uses. Bases at or below the threshold are skipped (`qual <= minBaseQual`).
+pub const RCM_BASE_QUAL_THRESHOLD: u8 = 6;
+
+impl Default for ReferenceConfidenceConfig {
+    fn default() -> Self {
+        Self {
+            scoring: HaplotypeCallerActivityScoringParams {
+                min_base_quality_score: RCM_BASE_QUAL_THRESHOLD,
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// Per-locus RCM output used for gVCF block building.

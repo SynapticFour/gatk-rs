@@ -389,6 +389,11 @@ pub(crate) fn pileup_observation_from_record_with_hq(
     reads_were_realigned: bool,
     read_hq_soft_clip_base_count: u32,
 ) -> GatkResult<Option<PileupObservation>> {
+    // GATK `LocusIteratorByState.dontIncludeReadInPileup`: bases inside the adaptor of a
+    // short fragment are not pileup elements.
+    if crate::read_unclip::is_base_inside_adaptor(rec, ref_pos0 + 1) {
+        return Ok(None);
+    }
     let cigar: Vec<_> = rec.cigar().iter().copied().collect();
     let seq = rec.seq();
     let qual = rec.qual();
