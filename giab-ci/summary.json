@@ -1,12 +1,12 @@
 {
   "run_dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci",
-  "scope": "CI-SUBSET (default \u201cgenome-wide\u201d in this repo): FULL chr20 + FULL chr21 + one 50kb probe on each other autosome. Not all bases of chr1\u201319/22.\n",
+  "scope": "CHR20-21: full chromosomes 20 and 21 only.\n",
   "samples": [
     {
       "sample": "HG001",
-      "mode": "ci-subset",
-      "equiv_exit": 0,
-      "gate_passed": true,
+      "mode": "chr20-21",
+      "equiv_exit": 1,
+      "gate_passed": false,
       "java_perf": {
         "wall_sec": null,
         "max_rss_kb": null
@@ -18,13 +18,13 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-11-04T12:42:38.453074002+00:00",
+          "created_utc": "2026-12-20T20:25:23.718897297+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
-          "bam": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/hc/HG001.ci-subset.bam",
+          "bam": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/hc/HG001.chr20-21.bam",
           "truth_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/truth/HG001_GRCh37_1_22_v4.2.1_benchmark.vcf.gz",
-          "confident_regions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/truth/HG001_GRCh37_1_22_v4.2.1_benchmark.bed",
+          "confident_regions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/confident.scoped.bed",
           "interval": null,
           "f1_delta_threshold": 0.02,
           "java_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/java.vcf",
@@ -42,19 +42,19 @@
             "query_label": "java",
             "stratum": "*",
             "snp": {
-              "precision": 0.965161,
-              "recall": 0.03539,
-              "f1": 0.068276,
-              "truth_tp": 115082,
-              "truth_fn": 3136741,
-              "query_fp": 4155
+              "precision": 0.964986,
+              "recall": 0.995517,
+              "f1": 0.980014,
+              "truth_tp": 114153,
+              "truth_fn": 514,
+              "query_fp": 4143
             },
             "indel": {
-              "precision": 0.973582,
-              "recall": 0.036302,
-              "f1": 0.069993,
-              "truth_tp": 16948,
-              "truth_fn": 449918,
+              "precision": 0.973398,
+              "recall": 0.987096,
+              "f1": 0.980199,
+              "truth_tp": 16829,
+              "truth_fn": 220,
               "query_fp": 475
             },
             "all": null
@@ -65,20 +65,20 @@
             "query_label": "rust",
             "stratum": "*",
             "snp": {
-              "precision": 0.970207,
-              "recall": 0.031938,
-              "f1": 0.061841,
-              "truth_tp": 103858,
-              "truth_fn": 3147965,
-              "query_fp": 3190
+              "precision": 0.97039,
+              "recall": 0.99318,
+              "f1": 0.981653,
+              "truth_tp": 113885,
+              "truth_fn": 782,
+              "query_fp": 3476
             },
             "indel": {
-              "precision": 0.923398,
-              "recall": 0.031626,
-              "f1": 0.061157,
-              "truth_tp": 14765,
-              "truth_fn": 452101,
-              "query_fp": 1246
+              "precision": 0.935702,
+              "recall": 0.916828,
+              "f1": 0.926169,
+              "truth_tp": 15631,
+              "truth_fn": 1418,
+              "query_fp": 1093
             },
             "all": null
           }
@@ -87,36 +87,37 @@
           {
             "stratum": "*",
             "class": "SNP",
-            "java_f1": 0.068276,
-            "rust_f1": 0.061841,
-            "delta": -0.006435000000000003,
-            "abs_delta": 0.006435000000000003,
+            "java_f1": 0.980014,
+            "rust_f1": 0.981653,
+            "delta": 0.001638999999999946,
+            "abs_delta": 0.001638999999999946,
             "within_threshold": true
           },
           {
             "stratum": "*",
             "class": "INDEL",
-            "java_f1": 0.069993,
-            "rust_f1": 0.061157,
-            "delta": -0.008835999999999997,
-            "abs_delta": 0.008835999999999997,
-            "within_threshold": true
+            "java_f1": 0.980199,
+            "rust_f1": 0.926169,
+            "delta": -0.05403000000000002,
+            "abs_delta": 0.05403000000000002,
+            "within_threshold": false
           }
         ],
         "direct_compare": {
-          "java_sites": 203108,
-          "rust_sites": 174963,
+          "java_sites": 201509,
+          "rust_sites": 186338,
           "identical_sites": 0,
-          "allele_match_gt_mismatch": 3746,
-          "format_mismatch_same_gt": 166576,
-          "java_only": 32786,
-          "rust_only": 4641
+          "allele_match_gt_mismatch": 3578,
+          "format_mismatch_same_gt": 178585,
+          "java_only": 19346,
+          "rust_only": 4175
         },
-        "gate_passed": true,
-        "max_abs_delta": 0.008835999999999997,
+        "gate_passed": false,
+        "max_abs_delta": 0.05403000000000002,
         "notes": [
           "Primary equivalence metric is Rust\u2212Java F1 delta (not absolute F1).",
-          "Evaluation uses community engines (hap.py or RTG vcfeval), not in-house VCF heuristics."
+          "Evaluation uses community engines (hap.py or RTG vcfeval), not in-house VCF heuristics.",
+          "Gate FAILED: max |\u0394F1|=0.0540 exceeds threshold 0.02"
         ]
       }
     }

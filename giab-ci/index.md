@@ -1,14 +1,14 @@
 # GIAB genome-wide equivalence dashboard
 
 - **Run dir:** `/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci`
-- **Generated (UTC):** 2026-11-04T12:42:39Z
-- **Scope:** CI-SUBSET (default “genome-wide” in this repo): FULL chr20 + FULL chr21 + one 50kb probe on each other autosome. Not all bases of chr1–19/22.
+- **Generated (UTC):** 2026-12-20T20:25:24Z
+- **Scope:** CHR20-21: full chromosomes 20 and 21 only.
 
 ## Samples
 
 | Sample | Mode | Gate | Max\|ΔF1\| | Java wall | Java RSS | Rust wall | Rust RSS |
 |--------|------|:----:|----------:|----------:|---------:|----------:|---------:|
-| HG001 | ci-subset | PASS | 0.0088 | — | — | — | — |
+| HG001 | chr20-21 | FAIL | 0.0540 | — | — | — | — |
 
 ## Notes
 
