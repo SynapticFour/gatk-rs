@@ -481,6 +481,25 @@ fn run() -> Result<(), String> {
             )
             .map_err(|e| format!("locus-pileup: {e}"))?;
         }
+        "locus-pileup-reads" => {
+            let ref_path = next_arg(&mut it, "ref.fa");
+            let ref_fa = Path::new(&ref_path);
+            let bam_path = next_arg(&mut it, "bam");
+            let bam = resolve_alignment_for_parity(Path::new(&bam_path))?;
+            let interval_cli = next_arg(&mut it, "interval_cli");
+            let padding = parse_padding(&mut it)?;
+            let filters = ReadFilterParams::gatk_standard_hc();
+            let mut stdout = io::stdout().lock();
+            gatk_haplotypecaller::dump_locus_pileup_reads_tsv(
+                ref_fa,
+                &bam,
+                interval_cli.as_str(),
+                padding,
+                &mut stdout,
+                &filters,
+            )
+            .map_err(|e| format!("locus-pileup-reads: {e}"))?;
+        }
         "locus-pileup-detail" => {
             let ref_path = next_arg(&mut it, "ref.fa");
             let ref_fa = Path::new(&ref_path);

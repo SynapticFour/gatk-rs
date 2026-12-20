@@ -566,8 +566,53 @@ pub fn dump_locus_pileup_tsv(
     out: &mut impl Write,
     read_filters: &ReadFilterParams,
 ) -> GatkResult<()> {
-    writeln!(out, "contig\tpos\tpileup_depth")
-        .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
+    dump_locus_pileup_impl(
+        reference_fasta,
+        bam_path,
+        intervals_cli,
+        assembly_region_padding,
+        out,
+        read_filters,
+        false,
+    )
+}
+
+/// Parity harness: one line per pileup element (`HcFullParityGateDump locus-pileup-reads`):
+/// contig, pos, read name, flag, alignment start, CIGAR, base, base quality. Observe-only.
+pub fn dump_locus_pileup_reads_tsv(
+    reference_fasta: &Path,
+    bam_path: &Path,
+    intervals_cli: &str,
+    assembly_region_padding: u64,
+    out: &mut impl Write,
+    read_filters: &ReadFilterParams,
+) -> GatkResult<()> {
+    dump_locus_pileup_impl(
+        reference_fasta,
+        bam_path,
+        intervals_cli,
+        assembly_region_padding,
+        out,
+        read_filters,
+        true,
+    )
+}
+
+fn dump_locus_pileup_impl(
+    reference_fasta: &Path,
+    bam_path: &Path,
+    intervals_cli: &str,
+    assembly_region_padding: u64,
+    out: &mut impl Write,
+    read_filters: &ReadFilterParams,
+    with_reads: bool,
+) -> GatkResult<()> {
+    let header_line = if with_reads {
+        "contig\tpos\tqname\tflag\tstart\tcigar\tbase\tqual"
+    } else {
+        "contig\tpos\tpileup_depth"
+    };
+    writeln!(out, "{header_line}").map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
 
     let dict = SequenceDictionary::from_fasta_path(reference_fasta)?;
     let specs = parse_intervals_cli_string(&dict, intervals_cli)?;
@@ -619,8 +664,45 @@ pub fn dump_locus_pileup_tsv(
                 let depth = pileup_state
                     .pileup_at(&filtered, read_filters, pos1, ref_base)?
                     .len();
-                writeln!(out, "{}\t{}\t{}", shard.contig, pos1, depth)
-                    .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
+                if !with_reads {
+                    writeln!(out, "{}\t{}\t{}", shard.contig, pos1, depth)
+                        .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
+                    continue;
+                }
+                let mut rows: Vec<String> = Vec::new();
+                for &idx in &pileup_state.active {
+                    let rec: &rust_htslib::bam::Record = &filtered[idx];
+                    let Some(obs) = crate::locus_iterator::pileup_observation_from_record(
+                        rec,
+                        pos1 as i64 - 1,
+                        ref_base,
+                        false,
+                    )?
+                    else {
+                        continue;
+                    };
+                    let base = if obs.is_deletion {
+                        'D'
+                    } else {
+                        obs.read_base as char
+                    };
+                    rows.push(format!(
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        shard.contig,
+                        pos1,
+                        String::from_utf8_lossy(rec.qname()),
+                        rec.flags() & 0xD0, // strand and mate bits, as the Java dump prints them
+                        rec.pos() + 1,
+                        rec.cigar(),
+                        base,
+                        if obs.is_deletion { 0 } else { obs.qual }
+                    ));
+                }
+                rows.sort();
+                for r in rows {
+                    writeln!(out, "{r}")
+                        .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
+                }
             }
         }
     }

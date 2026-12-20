@@ -18,11 +18,13 @@ bam="$(cd "$(dirname "${d}/reads.bam")" && pwd)/reads.bam"
 out="${d}/ladder"
 mkdir -p "${out}"
 
-# Pipeline order: read filters/transforms/downsampling, per-locus activity (raw, then band-pass
-# smoothed), active regions, reads per region, reads after region finalize (clipping/trimming),
+# Pipeline order: read filters/transforms/downsampling, per-locus pileup depth, per-locus
+# ref-vs-any genotype likelihoods, per-locus activity (raw, then band-pass smoothed), active regions, reads per region, reads after region finalize (clipping/trimming),
 # per-read haplotype likelihoods.
 stages=(
   "read-shard-pipeline|bam"
+  "locus-pileup|ref bam interval"
+  "genotype-likelihoods|ref bam interval"
   "raw-activity|ref bam interval"
   "smoothed-activity|ref bam interval"
   "assembly-regions|ref bam interval"
@@ -71,5 +73,33 @@ for entry in "${stages[@]}"; do
     { echo "--- ${fx}: ${stage} dump failed ---"; tail -n 3 "${out}/java_${stage}.err" "${out}/rust_${stage}.err" | cut -c1-240; } >&2
   fi
   cols+=("${stage}=${status}(${jn}/${rn}/${dn})")
+done
+# Side by side at the first loci where the per-locus stages differ: depth, likelihoods, activity.
+for st in locus-pileup genotype-likelihoods raw-activity; do
+  [[ -s "${out}/diff_${st}.txt" ]] && [[ "$(head -n 1 "${out}/diff_${st}.txt")" != 0 ]] || continue
+  mapfile -t loci < <(tail -n +2 "${out}/diff_${st}.txt" | awk -F'\t' '{print $2}' | awk '!seen[$0]++' | head -n 4)
+  {
+    echo "--- ${fx}: per-locus stages at the first loci where ${st} differs ---"
+    for pos in "${loci[@]}"; do
+      for s2 in locus-pileup genotype-likelihoods raw-activity; do
+        for side in java rust; do
+          awk -F'\t' -v p="${pos}" -v tag="${s2} ${side}" '$2 == p {print tag ": " $0; exit}' \
+            "${out}/${side}_${s2}.tsv" | cut -c1-200
+        done
+      done
+    done
+  } >&2
+  # Which reads make the difference: the pileup's reads at those loci, Java against gatk-rs.
+  for pos in "${loci[@]:0:3}"; do
+    one="${interval%%:*}:${pos}-${pos}"
+    timeout 600 "${rust_dump}" locus-pileup-reads "${ref}" "${bam}" "${one}" > "${out}/rust_reads_${pos}.tsv" 2>/dev/null
+    timeout 600 bash "${java_dump}" locus-pileup-reads "${ref}" "${bam}" "${one}" > "${out}/java_reads_${pos}.tsv" 2>/dev/null
+    {
+      echo "--- ${fx}: pileup reads at ${one} that differ (< java, > rust; qname flag start cigar base qual) ---"
+      python3 "${here}/giab/ladder_diff.py" "${out}/java_reads_${pos}.tsv" "${out}/rust_reads_${pos}.tsv" --head 8 \
+        | tail -n +2
+    } >&2
+  done
+  break
 done
 printf '%s\t%s\t%s\n' "${fx}" "${first:-none}" "$(IFS=$'\t'; echo "${cols[*]}")"
