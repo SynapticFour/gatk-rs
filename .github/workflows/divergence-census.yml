@@ -57,29 +57,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Download shard VCFs and stratifications of the run
-        id: dl1
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-          pattern: giab-*-${{ inputs.run_id }}
-          merge-multiple: true
-          path: .
-
-      - name: Wait before retrying the download
-        if: steps.dl1.outcome == 'failure'
-        run: sleep 120
-
-      - name: Download shard VCFs and stratifications of the run (retry after a rate limit)
-        if: steps.dl1.outcome == 'failure'
-        uses: actions/download-artifact@v8
-        with:
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-          pattern: giab-*-${{ inputs.run_id }}
-          merge-multiple: true
-          path: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/parity/giab/download_run_artifacts.sh "${{ inputs.run_id }}" 'giab-*-${{ inputs.run_id }}'
 
       - name: Census
         env:
@@ -128,29 +108,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Download shard VCFs, binaries and reference of the run
-        id: dl2
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-          pattern: giab-*-${{ inputs.run_id }}
-          merge-multiple: true
-          path: .
-
-      - name: Wait before retrying the download
-        if: steps.dl2.outcome == 'failure'
-        run: sleep 120
-
-      - name: Download shard VCFs, binaries and reference of the run (retry after a rate limit)
-        if: steps.dl2.outcome == 'failure'
-        uses: actions/download-artifact@v8
-        with:
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-          pattern: giab-*-${{ inputs.run_id }}
-          merge-multiple: true
-          path: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/parity/giab/download_run_artifacts.sh "${{ inputs.run_id }}" 'giab-*-${{ inputs.run_id }}'
 
       - name: Tools
         run: |
