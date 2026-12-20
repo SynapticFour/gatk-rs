@@ -36,6 +36,10 @@ on:
         description: "Also compare FORMAT AD read by read (Java ad-annotation-call vs GATK_RS_AD_READ_DUMP; needs rust_from=checkout)"
         type: boolean
         default: false
+      stage_ladder:
+        description: "Per fixture, find the first HaplotypeCaller stage where Java and gatk-rs differ (needs rust_from=checkout)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +57,22 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Download shard VCFs and stratifications of the run
+        id: dl1
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: giab-*-${{ inputs.run_id }}
+          merge-multiple: true
+          path: .
+
+      - name: Wait before retrying the download
+        if: steps.dl1.outcome == 'failure'
+        run: sleep 120
+
+      - name: Download shard VCFs and stratifications of the run (retry after a rate limit)
+        if: steps.dl1.outcome == 'failure'
         uses: actions/download-artifact@v8
         with:
           run-id: ${{ inputs.run_id }}
@@ -98,13 +118,32 @@ jobs:
           retention-days: 90
 
   fixtures:
-    if: inputs.fixtures_per_group != '0'
+    # After census, so the two jobs do not download the run's artifacts at the same time
+    # (GitHub's secondary rate limit hit even with a retry). Runs whether census passed or not.
+    needs: census
+    if: ${{ !cancelled() && inputs.fixtures_per_group != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v6
 
       - name: Download shard VCFs, binaries and reference of the run
+        id: dl2
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: giab-*-${{ inputs.run_id }}
+          merge-multiple: true
+          path: .
+
+      - name: Wait before retrying the download
+        if: steps.dl2.outcome == 'failure'
+        run: sleep 120
+
+      - name: Download shard VCFs, binaries and reference of the run (retry after a rate limit)
+        if: steps.dl2.outcome == 'failure'
         uses: actions/download-artifact@v8
         with:
           run-id: ${{ inputs.run_id }}
@@ -127,8 +166,12 @@ jobs:
           cargo build --release -p gatk-cli --bin gatk-rs
           cp target/release/gatk-rs giab-bins/gatk-rs
 
+      - name: Build the Rust stage dump
+        if: inputs.stage_ladder
+        run: cargo build --release -p gatk-haplotypecaller --features parity_harness --example hc_full_parity_gate_dump
+
       - name: Compile the Java dump harness
-        if: inputs.ad_reads
+        if: inputs.ad_reads || inputs.stage_ladder
         run: bash scripts/parity/run_hc_full_parity_java_compile.sh
 
       - name: Census and picks
@@ -148,6 +191,7 @@ jobs:
         env:
           SAMPLE: ${{ inputs.sample }}
           AD_READS: ${{ inputs.ad_reads }}
+          STAGE_LADDER: ${{ inputs.stage_ladder }}
         run: |
           set -euo pipefail
           case "${SAMPLE}" in
@@ -168,7 +212,12 @@ jobs:
             region="${chrom}:${start}-${end}"
             printf 'region\t%s\ncore\t%s\ngroup\t%s (%s)\nbig_run_classes\t%s\nsource_bam\t%s\nreference\ths37d5\nrun\t%s\n' \
               "${region}" "${core}" "${group}" "${note}" "${sig}" "${bam_url}" "${{ inputs.run_id }}" > "${d}/fixture.tsv"
-            samtools view -b -X "${bam_url}" source.bai "${region}" > "${d}/reads.bam"
+            # NCBI sometimes refuses a connection; retry the slice before giving up.
+            for attempt in 1 2 3 4; do
+              samtools view -b -X "${bam_url}" source.bai "${region}" > "${d}/reads.bam" && break
+              [[ "${attempt}" -eq 4 ]] && { echo "::error::could not slice ${region}"; exit 1; }
+              sleep $((attempt * 30))
+            done
             samtools index "${d}/reads.bam"
             # The big run's records inside the core, for reference.
             for eng in java rust; do
@@ -190,6 +239,11 @@ jobs:
                 --rust "${d}/rust_ad_reads.tsv" --rust-vcf "${d}/rust.vcf" --fixture "${fx}" \
                 --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
+            fi
+            if [[ "${STAGE_LADDER}" == "true" ]]; then
+              bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
+                "${PWD}/target/release/examples/hc_full_parity_gate_dump" >> fixtures/stage_ladder.tsv \
+                || echo "stage ladder failed: ${fx}"
             fi
             rm -f "${d}/java.vcf.idx"
             v="$(python3 scripts/parity/giab/compare_fixture.py --java "${d}/java.vcf" --rust "${d}/rust.vcf" \
@@ -243,13 +297,50 @@ jobs:
               print("| Class | Reads | Share |\n|---|---|---|")
               for k in keys:
                   print(f"| {k} | {tot[k]} | {100 * tot[k] / n:.1f} % |")
+              # Is the gap a few sites losing (almost) everything, or most sites losing a share?
+              buckets = [("0 %", 0, 0), ("< 10 %", 0, 10), ("10-30 %", 10, 30), ("30-60 %", 30, 60),
+                         ("60-90 %", 60, 90), (">= 90 %", 90, 101)]
+              shares = []
+              for r in adr:
+                  jn = sum(int(r[k]) for k in keys if k != "extra_in_rust")
+                  if jn:
+                      shares.append((100 * int(r["missing_in_rust"]) / jn, int(r["missing_in_rust"]), int(r["extra_in_rust"]), jn, r))
+              print("\n### missing_in_rust per site\n")
+              print("Share of Java's reads at a site that gatk-rs does not evaluate there.\n")
+              print("| Share missing | Sites | Missing reads | Extra reads |\n|---|---|---|---|")
+              for name, lo, hi in buckets:
+                  sel = [x for x in shares if (x[0] == 0 if hi == 0 else lo <= x[0] < hi and x[0] > 0)]
+                  print(f"| {name} | {len(sel)} | {sum(x[1] for x in sel)} | {sum(x[2] for x in sel)} |")
+              print("\nTen sites with the most missing reads:\n")
+              print("| Fixture | Site | Java AD | Rust AD | Java reads | Missing | Extra |\n|---|---|---|---|---|---|---|")
+              for sh, m, e, jn, r in sorted(shares, key=lambda x: -x[1])[:10]:
+                  print(f"| {r['fixture']} | {r['site']} | {r['java_ad']} | {r['rust_ad']} | {jn} | {m} | {e} |")
           import os, subprocess
           if os.path.exists("fixtures/ad_reads_per_read.tsv"):
+              sub = collections.Counter(l.rstrip("\n").split("\t")[3] for l in open("fixtures/ad_reads_per_read.tsv"))
+              print("\n### Where the missing reads went\n")
+              print("`missing_mate_present`: the other record of the same read name is in gatk-rs's set at the site. "
+                    "`missing_used_elsewhere`: gatk-rs evaluated the read at another site or region. "
+                    "`missing_never_in_rust`: gatk-rs never evaluated it.\n")
+              print("| Kind | Reads |\n|---|---|")
+              for k in ("missing_mate_present", "missing_used_elsewhere", "missing_never_in_rust"):
+                  print(f"| {k} | {sub[k]} |")
               print("\n## Where the differing reads sit\n")
               print("Share of reads in each class with the property; `same` is the baseline.\n")
               print(subprocess.run(["python3", "scripts/parity/giab/read_set_profile.py", "--reads",
                                     "fixtures/ad_reads_per_read.tsv", "--fixtures", "fixtures"],
                                    capture_output=True, text=True).stdout)
+          if os.path.exists("fixtures/stage_ladder.tsv"):
+              lad = [l.rstrip("\n").split("\t") for l in open("fixtures/stage_ladder.tsv") if l.strip()]
+              print("\n## First stage where Java and gatk-rs differ\n")
+              print("Stages in pipeline order; a fix at the first differing stage may resolve the later ones.\n")
+              print("| First differing stage | Fixtures |\n|---|---|")
+              for k, v in collections.Counter(r[1] for r in lad).most_common():
+                  print(f"| {k} | {v} |")
+              print("\nPer fixture: status(java lines/rust lines/differing lines) per stage.\n")
+              print("| Fixture | First diff | Stages |\n|---|---|---|")
+              for r in lad:
+                  print(f"| {r[0]} | {r[1]} | {' '.join(c.replace('assembly-region-', 'ar-') for c in r[2:])} |")
           print("\n| Fixture | Verdict | In fixture | In big run | Core |\n|---|---|---|---|---|")
           for r in rows:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")

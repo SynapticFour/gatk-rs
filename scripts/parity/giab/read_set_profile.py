@@ -91,12 +91,23 @@ def main():
             n[cls] += 1
             for k, v in props(rec, pos).items():
                 tally[cls][k] += v
+    # GATK HaplotypeCaller downsamples to 50 reads per alignment start. If no start in a
+    # slice reaches that, downsampling cannot explain differing read sets there.
+    max_start = {}
+    for fx in by_fx:
+        sam = subprocess.run(["samtools", "view", "-F", "0xF04", f"{args.fixtures}/{fx}/reads.bam"],
+                             capture_output=True, text=True).stdout
+        starts = collections.Counter(tuple(l.split("\t", 4)[2:4]) for l in sam.splitlines())
+        max_start[fx] = max(starts.values()) if starts else 0
     keys = sorted({k for c in tally.values() for k in c})
     classes = sorted(n)
     print("| Property | " + " | ".join(f"{c} (n={n[c]})" for c in classes) + " |")
     print("|---|" + "---|" * len(classes))
     for k in keys:
         print(f"| {k} | " + " | ".join(f"{100 * tally[c][k] / max(1, n[c]):.1f} %" for c in classes) + " |")
+    over = sorted(fx for fx, v in max_start.items() if v > 50)
+    print(f"\nMost reads sharing one alignment start in any fixture: {max(max_start.values(), default=0)} "
+          f"(GATK downsamples above 50; fixtures above that: {', '.join(over) or 'none'}).")
 
 
 if __name__ == "__main__":
