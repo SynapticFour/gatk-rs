@@ -8,7 +8,8 @@
 # Runs the same subcommand of hc_full_parity_gate_dump (Rust) and HcFullParityGateDump (Java)
 # per stage, writes both outputs and a diff into <fixture_dir>/ladder/, and prints one TSV line:
 #   fixture  first_diff  stage=status(java_lines/rust_lines/diff_lines) ...
-# status is match, diff, or error (a dump failed or wrote nothing).
+# status is match, match~ (equal up to float formatting), diff, or error (a dump failed or wrote
+# nothing).
 set -uo pipefail
 fx="$1"; d="$2"; ref="$3"; interval="$4"; rust_dump="$5"
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,10 +18,13 @@ bam="$(cd "$(dirname "${d}/reads.bam")" && pwd)/reads.bam"
 out="${d}/ladder"
 mkdir -p "${out}"
 
-# Pipeline order: read filters/transforms/downsampling, active regions, reads per region,
-# reads after region finalize (clipping/trimming), per-read haplotype likelihoods.
+# Pipeline order: read filters/transforms/downsampling, per-locus activity (raw, then band-pass
+# smoothed), active regions, reads per region, reads after region finalize (clipping/trimming),
+# per-read haplotype likelihoods.
 stages=(
   "read-shard-pipeline|bam"
+  "raw-activity|ref bam interval"
+  "smoothed-activity|ref bam interval"
   "assembly-regions|ref bam interval"
   "assembly-region-reads|ref bam interval"
   "assembly-region-finalize-reads|ref bam interval"
@@ -47,14 +51,19 @@ for entry in "${stages[@]}"; do
   elif cmp -s "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv"; then
     status="match"; dn=0
   else
-    diff "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" > "${out}/diff_${stage}.txt"
-    dn=$(grep -c '^[<>]' "${out}/diff_${stage}.txt")
+    # Numbers equal to a relative 1e-9 count as equal: the two print floats differently.
+    python3 "${here}/giab/ladder_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 16 \
+      > "${out}/diff_${stage}.txt"
+    dn=$(head -n 1 "${out}/diff_${stage}.txt")
     status="diff"
+    [[ "${dn}" == "0" ]] && status="match~"
+  fi
+  if [[ "${status}" == "diff" ]]; then
     if [[ -z "${first}" ]]; then
       first="${stage}"
       {
         echo "--- ${fx}: first difference at ${stage} (< java, > rust; ${dn} lines differ) ---"
-        head -n 16 "${out}/diff_${stage}.txt" | cut -c1-240
+        tail -n +2 "${out}/diff_${stage}.txt"
       } >&2
     fi
   fi
