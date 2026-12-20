@@ -508,6 +508,10 @@ fn apply_java_marginal_normalize_n(marg: &mut [ReadLikelihoodRow]) {
 
 fn informative_ad_n_alleles(rows: &[ReadLikelihoodRow], n_alleles: usize) -> Vec<i32> {
     use crate::read_realignment::LOG_10_INFORMATIVE_THRESHOLD;
+    if crate::ad_read_dump::enabled() {
+        let cols: Vec<usize> = (0..n_alleles).collect();
+        crate::ad_read_dump::record("n_alleles", rows, &cols, LOG_10_INFORMATIVE_THRESHOLD);
+    }
     let mut depths = vec![0i32; n_alleles];
     for row in rows {
         if row.haplotype_log10_likelihoods.len() < n_alleles {
@@ -816,6 +820,7 @@ impl InformativeAd {
     ) -> Self {
         use crate::read_realignment::LOG_10_INFORMATIVE_THRESHOLD;
         let threshold = min_conf_log10.unwrap_or(LOG_10_INFORMATIVE_THRESHOLD);
+        crate::ad_read_dump::record("biallelic", rows, &[ref_idx, alt_idx], threshold);
         let mut ref_d = 0i32;
         let mut alt_d = 0i32;
         for row in rows {

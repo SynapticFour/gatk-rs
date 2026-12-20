@@ -28,6 +28,14 @@ on:
         description: "Padding around each fixture cluster in bp"
         required: true
         default: "2000"
+      rust_from:
+        description: "gatk-rs for the fixtures: 'run' (binary of the GIAB run) or 'checkout' (build this ref)"
+        required: true
+        default: "run"
+      ad_reads:
+        description: "Also compare FORMAT AD read by read (Java ad-annotation-call vs GATK_RS_AD_READ_DUMP; needs rust_from=checkout)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -113,6 +121,16 @@ jobs:
           chmod +x giab-bins/gatk-rs
           test -f parity/realworld/assets/hs37d5.simple.fa
 
+      - name: Build gatk-rs from this ref
+        if: inputs.rust_from == 'checkout'
+        run: |
+          cargo build --release -p gatk-cli --bin gatk-rs
+          cp target/release/gatk-rs giab-bins/gatk-rs
+
+      - name: Compile the Java dump harness
+        if: inputs.ad_reads
+        run: bash scripts/parity/run_hc_full_parity_java_compile.sh
+
       - name: Census and picks
         env:
           SAMPLE: ${{ inputs.sample }}
@@ -129,6 +147,7 @@ jobs:
       - name: Slice, run both engines, compare
         env:
           SAMPLE: ${{ inputs.sample }}
+          AD_READS: ${{ inputs.ad_reads }}
         run: |
           set -euo pipefail
           case "${SAMPLE}" in
@@ -139,6 +158,8 @@ jobs:
           curl -fsSL --retry 3 -o source.bai "${bam_url}.bai"
           mkdir -p fixtures
           printf 'fixture\tgroup\tverdict\tfixture_classes\tbig_run_classes\tcore\n' > fixtures/verdicts.tsv
+          python3 scripts/parity/giab/compare_ad_reads.py --header --java /dev/null --rust /dev/null \
+            --rust-vcf /dev/null > fixtures/ad_reads.tsv
           python3 scripts/parity/giab/read_balance.py --header --bam /dev/null --java /dev/null --rust /dev/null \
             --core 1:1-1 > fixtures/read_balance.tsv
           tail -n +2 regions.tsv | while IFS=$'\t' read -r fx chrom start end core group sig note; do
@@ -158,8 +179,17 @@ jobs:
               -R "${ref}" -I "${d}/reads.bam" -O "${d}/java.vcf" -L "${region}" --verbosity ERROR \
               -bamout "${d}/java.bamout.bam" \
               > "${d}/java.log" 2>&1 || echo "java failed: ${fx}"
-            ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" \
+            rust_env=()
+            [[ "${AD_READS}" == "true" ]] && rust_env=(env "GATK_RS_AD_READ_DUMP=${PWD}/${d}/rust_ad_reads.tsv")
+            "${rust_env[@]}" ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" \
               > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
+            if [[ "${AD_READS}" == "true" ]]; then
+              bash scripts/parity/run_hc_full_parity_java_dump.sh ad-annotation-call "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
+                > "${d}/java_ad_reads.txt" 2> "${d}/java_ad_reads.log" || echo "java ad dump failed: ${fx}"
+              python3 scripts/parity/giab/compare_ad_reads.py --java "${d}/java_ad_reads.txt" \
+                --rust "${d}/rust_ad_reads.tsv" --rust-vcf "${d}/rust.vcf" --fixture "${fx}" \
+                >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
+            fi
             rm -f "${d}/java.vcf.idx"
             v="$(python3 scripts/parity/giab/compare_fixture.py --java "${d}/java.vcf" --rust "${d}/rust.vcf" \
                  --core "${core}" --expected "${sig}")"
@@ -202,6 +232,16 @@ jobs:
                       continue
                   hits = sum(1 for r in bal if r[k] not in ("", None) and int(r[k]) == int(r["gap"]) and int(r["gap"]) != 0)
                   print(f"| {k} | {hits} | {sorted(vals)[len(vals) // 2]} |")
+          adr = list(csv.DictReader(open("fixtures/ad_reads.tsv"), delimiter="\t"))
+          if adr:
+              keys = ["same", "missing_in_rust", "uninformative_rust", "uninformative_java", "other_allele", "extra_in_rust"]
+              tot = {k: sum(int(r[k]) for r in adr) for k in keys}
+              n = sum(tot.values()) or 1
+              print(f"\n## FORMAT AD read by read at {len(adr)} sites\n")
+              print("Every read Java's DepthPerAlleleBySample saw, against gatk-rs's AD computation for the same site.\n")
+              print("| Class | Reads | Share |\n|---|---|---|")
+              for k in keys:
+                  print(f"| {k} | {tot[k]} | {100 * tot[k] / n:.1f} % |")
           print("\n| Fixture | Verdict | In fixture | In big run | Core |\n|---|---|---|---|---|")
           for r in rows:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
