@@ -25,7 +25,6 @@ use crate::read_assembly_filter::{filter_non_passing_reads, AssemblyReadFilterCo
 use crate::read_event_discovery::{
     active_region_has_read_variation, supplement_assembly_events_from_reads,
     supplement_assembly_snps_from_reads, supplement_genotype_emit_events_from_reads,
-    P12_CLUSTER_UPSTREAM_END, P12_CLUSTER_UPSTREAM_START,
 };
 use crate::read_model::ReadFilterParams;
 use crate::read_pre_len::unclipped_read_length;
@@ -2227,53 +2226,16 @@ fn apply_java_order_normalize_and_filter(
     normalize_region_read_likelihoods(read_likelihoods, &norm_haps);
     capture_likelihood_pipeline_stage("normalize", read_likelihoods, haplotypes);
     observe_poorly_modeled_haplotypes(haplotypes);
-    let filtered =
+    // Java drops poorly modeled reads even when that leaves none.
+    *read_likelihoods =
         filter_normalized_region_read_likelihoods(read_likelihoods, reads, Some(active_span));
-    if !filtered.is_empty() {
-        *read_likelihoods = filtered;
-        capture_likelihood_pipeline_stage("filter", read_likelihoods, haplotypes);
-    }
+    capture_likelihood_pipeline_stage("filter", read_likelihoods, haplotypes);
 }
 
 /// GATK `--phred-scaled-global-read-mismapping-rate` default 45 → log10 error prob.
 const LOG10_GLOBAL_READ_MISMATCHING_RATE: f64 = -4.5;
 const EXPECTED_ERROR_RATE_PER_BASE: f64 = 0.02;
 const READ_DISQUALIFICATION_LOG10_PER_ERROR: f64 = -4.0;
-/// P12 cluster upstream: Java retains long marginal reads (92305716 class, max LL ~−13).
-const P12_CLUSTER_UPSTREAM_MARGINAL_READ_KEEP_LOG10: f64 = -13.5;
-
-fn retain_marginal_p12_cluster_upstream_read(
-    best: f64,
-    qual_len: usize,
-    rec: &rust_htslib::bam::Record,
-) -> bool {
-    qual_len >= 100
-        && best >= P12_CLUSTER_UPSTREAM_MARGINAL_READ_KEEP_LOG10
-        && read_overlaps_variant(rec, P12_CLUSTER_UPSTREAM_START, P12_CLUSTER_UPSTREAM_END, 0)
-}
-
-/// P12 sparse BAM: retain soft-unclipped reads in active span when LL is marginal (92318227).
-fn retain_marginal_sparse_softclip_read(
-    best: f64,
-    qual_len: usize,
-    rec: &rust_htslib::bam::Record,
-    active_start: u64,
-    active_end: u64,
-) -> bool {
-    use crate::hc_genotyping_engine::{
-        java_alignment_read_overlaps_interval, soft_unclipped_read_overlaps_interval,
-    };
-    let soft_overlaps = soft_unclipped_read_overlaps_interval(rec, active_start, active_end, 2);
-    let align_overlaps = java_alignment_read_overlaps_interval(rec, active_start, active_end, 2);
-    if !soft_overlaps {
-        return false;
-    }
-    // Java retains marginal soft-clip reads that fail the static threshold (92318227/92318325).
-    if !align_overlaps && qual_len >= 20 && best >= P12_CLUSTER_UPSTREAM_MARGINAL_READ_KEEP_LOG10 {
-        return true;
-    }
-    qual_len >= 50 && best >= P12_CLUSTER_UPSTREAM_MARGINAL_READ_KEEP_LOG10 && !align_overlaps
-}
 
 /// Per-read max log10 likelihood in one pass (O(|LL|), not O(R²H)).
 fn best_ll_per_read(ll: &[RegionReadLikelihood]) -> Vec<f64> {
@@ -2296,36 +2258,6 @@ fn compact_likelihoods_for_kept_reads(
         .filter(|e| keep.get(e.read_index.get()).copied().unwrap_or(false))
         .cloned()
         .collect()
-}
-
-/// When static filter drops every read, retain all marginal soft-clip reads in the active span.
-fn retain_marginal_sparse_softclip_likelihoods<R: std::borrow::Borrow<rust_htslib::bam::Record>>(
-    ll: &[RegionReadLikelihood],
-    reads: &[R],
-    active_span: Option<(u64, u64)>,
-) -> Vec<RegionReadLikelihood> {
-    let Some((active_start, active_end)) = active_span else {
-        return Vec::new();
-    };
-    if ll.is_empty() {
-        return Vec::new();
-    }
-    let best = best_ll_per_read(ll);
-    let mut keep = vec![false; best.len()];
-    for (read_idx, &best_ll) in best.iter().enumerate() {
-        let Some(rec) = reads.get(read_idx) else {
-            continue;
-        };
-        if !best_ll.is_finite() {
-            continue;
-        }
-        let rec = rec.borrow();
-        let qual_len = rec.qual().len().max(1);
-        if retain_marginal_sparse_softclip_read(best_ll, qual_len, rec, active_start, active_end) {
-            keep[read_idx] = true;
-        }
-    }
-    compact_likelihoods_for_kept_reads(ll, &keep)
 }
 
 /// Java `ReadLikelihoodCalculationEngine.log10MinTrueLikelihood` (capLikelihoods=true).
@@ -2410,7 +2342,7 @@ fn filter_poorly_modeled_region_read_likelihoods<
 >(
     ll: &[RegionReadLikelihood],
     reads: &[R],
-    active_span: Option<(u64, u64)>,
+    _active_span: Option<(u64, u64)>,
 ) -> Vec<RegionReadLikelihood> {
     if ll.is_empty() {
         return Vec::new();
@@ -2427,22 +2359,9 @@ fn filter_poorly_modeled_region_read_likelihoods<
         let qual_len = rec.qual().len().max(1);
         let threshold = log10_min_true_likelihood_for_read(qual_len);
         let java_equiv_keep = best_ll.is_finite() && best_ll >= threshold;
-        let mut retain = java_equiv_keep
-            || (best_ll.is_finite()
-                && retain_marginal_p12_cluster_upstream_read(best_ll, qual_len, rec));
-        if !retain {
-            if let Some((active_start, active_end)) = active_span {
-                if best_ll.is_finite() {
-                    retain = retain_marginal_sparse_softclip_read(
-                        best_ll,
-                        qual_len,
-                        rec,
-                        active_start,
-                        active_end,
-                    );
-                }
-            }
-        }
+        // Java keeps exactly the reads that pass the static threshold. (The marginal P12
+        // upstream / sparse soft-clip retains that used to sit here kept reads Java drops.)
+        let retain = java_equiv_keep;
         record_poorly_modeled_filter_read(
             observe_pass,
             ll,
@@ -2460,53 +2379,13 @@ fn filter_poorly_modeled_region_read_likelihoods<
     compact_likelihoods_for_kept_reads(ll, &keep)
 }
 
-/// When every read fails the static threshold, Java may still keep P12 upstream marginal evidence.
-fn retain_marginal_cluster_upstream_likelihoods<
-    R: std::borrow::Borrow<rust_htslib::bam::Record>,
->(
-    ll: &[RegionReadLikelihood],
-    reads: &[R],
-) -> Vec<RegionReadLikelihood> {
-    if ll.is_empty() {
-        return Vec::new();
-    }
-    let best = best_ll_per_read(ll);
-    let mut keep = vec![false; best.len()];
-    for (read_idx, &best_ll) in best.iter().enumerate() {
-        let Some(rec) = reads.get(read_idx) else {
-            continue;
-        };
-        if !best_ll.is_finite() {
-            continue;
-        }
-        let rec = rec.borrow();
-        let qual_len = rec.qual().len().max(1);
-        if retain_marginal_p12_cluster_upstream_read(best_ll, qual_len, rec) {
-            keep[read_idx] = true;
-        }
-    }
-    compact_likelihoods_for_kept_reads(ll, &keep)
-}
-
 fn filter_normalized_region_read_likelihoods<R: std::borrow::Borrow<rust_htslib::bam::Record>>(
     ll: &[RegionReadLikelihood],
     reads: &[R],
     active_span: Option<(u64, u64)>,
 ) -> Vec<RegionReadLikelihood> {
-    let filtered = filter_poorly_modeled_region_read_likelihoods(ll, reads, active_span);
-    if !filtered.is_empty() {
-        return filtered;
-    }
-    let sparse_softclip = retain_marginal_sparse_softclip_likelihoods(ll, reads, active_span);
-    if !sparse_softclip.is_empty() {
-        return sparse_softclip;
-    }
-    let marginal = retain_marginal_cluster_upstream_likelihoods(ll, reads);
-    if !marginal.is_empty() {
-        return marginal;
-    }
-    // Java `filterPoorlyModeledEvidence`: do not retain the full matrix when no read passes.
-    Vec::new()
+    // Java `filterPoorlyModeledEvidence`: the reads that pass, nothing more (no fallbacks).
+    filter_poorly_modeled_region_read_likelihoods(ll, reads, active_span)
 }
 
 fn post_process_pairhmm_likelihoods<R: std::borrow::Borrow<rust_htslib::bam::Record>>(
