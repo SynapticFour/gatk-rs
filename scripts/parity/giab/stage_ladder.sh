@@ -54,8 +54,14 @@ for entry in "${stages[@]}"; do
     status="match"; dn=0
   else
     # Numbers equal to a relative 1e-9 count as equal: the two print floats differently.
-    python3 "${here}/giab/ladder_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 16 \
-      > "${out}/diff_${stage}.txt"
+    # Likelihoods are compared by read and haplotype sequence, not by index.
+    if [[ "${stage}" == assembly-region-pairhmm-likelihoods ]]; then
+      python3 "${here}/giab/pairhmm_compare.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 12 \
+        > "${out}/diff_${stage}.txt"
+    else
+      python3 "${here}/giab/ladder_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 16 \
+        > "${out}/diff_${stage}.txt"
+    fi
     dn=$(head -n 1 "${out}/diff_${stage}.txt")
     status="diff"
     [[ "${dn}" == "0" ]] && status="match~"

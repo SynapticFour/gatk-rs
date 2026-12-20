@@ -5999,6 +5999,19 @@ public final class HcFullParityGateDump {
                     final List<Haplotype> haps = new ArrayList<>(ars.getHaplotypeList());
                     System.out.println("read_count\t" + reads.size());
                     System.out.println("haplotype_count\t" + haps.size());
+                    // Identity lines, as gatk-rs prints them: compare by sequence, not index.
+                    for (int hi = 0; hi < haps.size(); hi++) {
+                        final byte[] hb = haps.get(hi).getBases();
+                        System.out.println("haplotype\t" + hi + "\t" + hb.length + "\t"
+                                + new String(hb, StandardCharsets.US_ASCII));
+                    }
+                    for (int ri = 0; ri < reads.size(); ri++) {
+                        final org.broadinstitute.hellbender.utils.read.GATKRead rd = reads.get(ri);
+                        final int fl = (rd.isReverseStrand() ? 0x10 : 0)
+                                | (rd.isPaired() && rd.isFirstOfPair() ? 0x40 : 0)
+                                | (rd.isPaired() && rd.isSecondOfPair() ? 0x80 : 0);
+                        System.out.println("read\t" + ri + "\t" + rd.getName() + "\t" + rd.getStart() + "\t" + fl);
+                    }
                     System.out.println("read_index\thaplotype_index\tlog10_likelihood");
                     for (int ri = 0; ri < reads.size(); ri++) {
                         final org.broadinstitute.hellbender.utils.read.GATKRead read = reads.get(ri);
