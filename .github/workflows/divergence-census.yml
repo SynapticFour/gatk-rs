@@ -36,6 +36,10 @@ on:
         description: "Also compare FORMAT AD read by read (Java ad-annotation-call vs GATK_RS_AD_READ_DUMP; needs rust_from=checkout)"
         type: boolean
         default: false
+      stage_ladder:
+        description: "Per fixture, find the first HaplotypeCaller stage where Java and gatk-rs differ (needs rust_from=checkout)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -159,8 +163,12 @@ jobs:
           cargo build --release -p gatk-cli --bin gatk-rs
           cp target/release/gatk-rs giab-bins/gatk-rs
 
+      - name: Build the Rust stage dump
+        if: inputs.stage_ladder
+        run: cargo build --release -p gatk-haplotypecaller --features parity_harness --example hc_full_parity_gate_dump
+
       - name: Compile the Java dump harness
-        if: inputs.ad_reads
+        if: inputs.ad_reads || inputs.stage_ladder
         run: bash scripts/parity/run_hc_full_parity_java_compile.sh
 
       - name: Census and picks
@@ -180,6 +188,7 @@ jobs:
         env:
           SAMPLE: ${{ inputs.sample }}
           AD_READS: ${{ inputs.ad_reads }}
+          STAGE_LADDER: ${{ inputs.stage_ladder }}
         run: |
           set -euo pipefail
           case "${SAMPLE}" in
@@ -222,6 +231,11 @@ jobs:
                 --rust "${d}/rust_ad_reads.tsv" --rust-vcf "${d}/rust.vcf" --fixture "${fx}" \
                 --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
+            fi
+            if [[ "${STAGE_LADDER}" == "true" ]]; then
+              bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
+                "${PWD}/target/release/examples/hc_full_parity_gate_dump" >> fixtures/stage_ladder.tsv \
+                || echo "stage ladder failed: ${fx}"
             fi
             rm -f "${d}/java.vcf.idx"
             v="$(python3 scripts/parity/giab/compare_fixture.py --java "${d}/java.vcf" --rust "${d}/rust.vcf" \
@@ -308,6 +322,17 @@ jobs:
               print(subprocess.run(["python3", "scripts/parity/giab/read_set_profile.py", "--reads",
                                     "fixtures/ad_reads_per_read.tsv", "--fixtures", "fixtures"],
                                    capture_output=True, text=True).stdout)
+          if os.path.exists("fixtures/stage_ladder.tsv"):
+              lad = [l.rstrip("\n").split("\t") for l in open("fixtures/stage_ladder.tsv") if l.strip()]
+              print("\n## First stage where Java and gatk-rs differ\n")
+              print("Stages in pipeline order; a fix at the first differing stage may resolve the later ones.\n")
+              print("| First differing stage | Fixtures |\n|---|---|")
+              for k, v in collections.Counter(r[1] for r in lad).most_common():
+                  print(f"| {k} | {v} |")
+              print("\nPer fixture: status(java lines/rust lines/differing lines) per stage.\n")
+              print("| Fixture | First diff | Stages |\n|---|---|---|")
+              for r in lad:
+                  print(f"| {r[0]} | {r[1]} | {' '.join(c.replace('assembly-region-', 'ar-') for c in r[2:])} |")
           print("\n| Fixture | Verdict | In fixture | In big run | Core |\n|---|---|---|---|---|")
           for r in rows:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")

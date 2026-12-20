@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Walks one fixture through the HaplotypeCaller stages in pipeline order and finds the first
+# stage where gatk-rs and Java GATK 4.4 disagree. A mismatch is best fixed where it starts:
+# later stages often agree again once an earlier one does.
+#
+#   stage_ladder.sh <fixture> <fixture_dir> <ref.fa> <interval> <rust_dump_bin>
+#
+# Runs the same subcommand of hc_full_parity_gate_dump (Rust) and HcFullParityGateDump (Java)
+# per stage, writes both outputs and a diff into <fixture_dir>/ladder/, and prints one TSV line:
+#   fixture  first_diff  stage=status(java_lines/rust_lines/diff_lines) ...
+# status is match, diff, or error (a dump failed or wrote nothing).
+set -uo pipefail
+fx="$1"; d="$2"; ref="$3"; interval="$4"; rust_dump="$5"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+java_dump="${here}/run_hc_full_parity_java_dump.sh"
+bam="$(cd "$(dirname "${d}/reads.bam")" && pwd)/reads.bam"
+out="${d}/ladder"
+mkdir -p "${out}"
+
+# Pipeline order: read filters/transforms/downsampling, active regions, reads per region,
+# reads after region finalize (clipping/trimming), per-read haplotype likelihoods.
+stages=(
+  "read-shard-pipeline|bam"
+  "assembly-regions|ref bam interval"
+  "assembly-region-reads|ref bam interval"
+  "assembly-region-finalize-reads|ref bam interval"
+  "assembly-region-pairhmm-likelihoods|ref bam interval"
+)
+
+first=""
+cols=()
+for entry in "${stages[@]}"; do
+  stage="${entry%%|*}"
+  args=()
+  for a in ${entry#*|}; do
+    case "$a" in
+      ref) args+=("${ref}") ;;
+      bam) args+=("${bam}") ;;
+      interval) args+=("${interval}") ;;
+    esac
+  done
+  timeout 900 "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
+  timeout 900 bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
+  jn=$(wc -l < "${out}/java_${stage}.tsv"); rn=$(wc -l < "${out}/rust_${stage}.tsv")
+  if [[ "${jn}" -eq 0 || "${rn}" -eq 0 ]]; then
+    status="error"; dn=0
+  elif cmp -s "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv"; then
+    status="match"; dn=0
+  else
+    diff "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" > "${out}/diff_${stage}.txt"
+    dn=$(grep -c '^[<>]' "${out}/diff_${stage}.txt")
+    status="diff"
+    if [[ -z "${first}" ]]; then
+      first="${stage}"
+      {
+        echo "--- ${fx}: first difference at ${stage} (< java, > rust; ${dn} lines differ) ---"
+        head -n 16 "${out}/diff_${stage}.txt" | cut -c1-240
+      } >&2
+    fi
+  fi
+  if [[ "${status}" == error ]]; then
+    { echo "--- ${fx}: ${stage} dump failed ---"; tail -n 3 "${out}/java_${stage}.err" "${out}/rust_${stage}.err" | cut -c1-240; } >&2
+  fi
+  cols+=("${stage}=${status}(${jn}/${rn}/${dn})")
+done
+printf '%s\t%s\t%s\n' "${fx}" "${first:-none}" "$(IFS=$'\t'; echo "${cols[*]}")"
