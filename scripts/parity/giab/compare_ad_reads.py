@@ -61,7 +61,7 @@ def parse_rust(path):
     """{(contig, pos): [(source, ref, alts, [(qname, allele|None)])]} in file order."""
     groups = collections.defaultdict(list)
     seen = set()  # every read name gatk-rs evaluated anywhere in this run, REGION rows included
-    coords = {}  # qname -> (start, end) of the alignment the AD computation saw
+    coords = {}  # (contig, pos, qname) -> [(start, end)] as the AD computation saw them
     current = None
     for line in open(path, errors="replace"):
         p = line.rstrip("\n").split("\t")
@@ -69,7 +69,8 @@ def parse_rust(path):
             continue
         site, source, qname, best, _conf, informative, _lls = p[:7]
         if len(p) >= 9 and p[7].isdigit() and p[8].isdigit():
-            coords[qname] = (int(p[7]), int(p[8]))
+            # Both mates can share a name: keep every alignment seen for it at this site.
+            coords.setdefault((contig, int(pos), qname), []).append((int(p[7]), int(p[8])))
         contig, pos, ref, alts = site.split(":", 3)
         seen.add(qname)
         if ref == "REGION":
@@ -160,11 +161,12 @@ def main():
                     # Java keeps reads whose (realigned) alignment overlaps the variant
                     # +-ALLELE_EXTENSION (2). Does gatk-rs's read pass that test?
                     sub = "extra_in_rust"
-                    if q in rust_coords:
+                    spans = rust_coords.get((site[0], site[1], q))
+                    if spans:
                         lo = site[1] - 2
                         hi = site[1] + max(1, len(pick[1])) - 1 + 2
-                        s0, e0 = rust_coords[q]
-                        sub = "extra_overlaps_site" if s0 <= hi and e0 >= lo else "extra_outside_site"
+                        ok = any(s0 <= hi and e0 >= lo for s0, e0 in spans)
+                        sub = "extra_overlaps_site" if ok else "extra_outside_site"
                     diff_reads.append((q, sub))
                 elif a == b:
                     cls["same"] += 1
