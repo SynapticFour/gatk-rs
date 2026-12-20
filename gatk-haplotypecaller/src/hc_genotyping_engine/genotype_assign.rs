@@ -52,6 +52,9 @@ pub fn assign_genotype_likelihoods_for_region(
     }
     // Multi-pass pileup AD in try_genotype reuses CIGAR/seq decode across events.
     crate::read_event_discovery::clear_ad_decode_cache();
+    // Region summary AD below is not a site; label it so the dump does not attach it to the
+    // previous region's last event.
+    crate::ad_read_dump::set_site(contig, 0, "REGION", &[], likelihood_reads);
     let rows = region_likelihoods_to_rows(likelihoods, haplotypes.len());
     let region_summary = if rows.is_empty() {
         sparse_snp_genotype_from_read_depths(0, 0, config)?
@@ -1098,6 +1101,10 @@ fn try_genotype_colocated_snp_indel_merge(
         apply_java_marginal_normalize_n(&mut marg);
     }
     let n_alleles = 1 + alts.len();
+    if crate::ad_read_dump::enabled() {
+        let alt_refs: Vec<&str> = alts.iter().map(String::as_str).collect();
+        crate::ad_read_dump::set_site(contig, loc, &long_ref, &alt_refs, likelihood_reads);
+    }
     let gls = diploid_genotype_log10_likelihoods_from_allele_rows(&marg, n_alleles);
     let depths = informative_ad_n_alleles(&marg, n_alleles);
     let merged_format = emit_genotype_format_fields(&gls, &depths)?;

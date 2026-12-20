@@ -368,6 +368,13 @@ fn try_genotype_variation_event(
     hap_events: Option<&crate::event_map::PerHaplotypeVariationEvents>,
 ) -> GatkResult<Option<GenotypedSiteCall>> {
     let loc = event.start_1based.get();
+    crate::ad_read_dump::set_site(
+        &event.contig,
+        loc,
+        &event.ref_allele,
+        &[event.alt_allele.as_str()],
+        likelihood_reads,
+    );
     // L13-B: allele map owned by [`SiteMap`] (behavior-neutral extract).
     let mapping = SiteMap::build_mapping(
         &event,

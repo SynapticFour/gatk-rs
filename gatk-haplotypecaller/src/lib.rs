@@ -15,6 +15,7 @@
 pub mod active_region;
 pub mod activity_profile;
 pub mod activity_scoring;
+pub mod ad_read_dump;
 pub mod alignment;
 pub mod allele_filter_options;
 pub mod allele_filtering;
