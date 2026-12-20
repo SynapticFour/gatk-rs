@@ -139,6 +139,8 @@ jobs:
           curl -fsSL --retry 3 -o source.bai "${bam_url}.bai"
           mkdir -p fixtures
           printf 'fixture\tgroup\tverdict\tfixture_classes\tbig_run_classes\tcore\n' > fixtures/verdicts.tsv
+          python3 scripts/parity/giab/read_balance.py --header --bam /dev/null --java /dev/null --rust /dev/null \
+            --core 1:1-1 > fixtures/read_balance.tsv
           tail -n +2 regions.tsv | while IFS=$'\t' read -r fx chrom start end core group sig note; do
             d="fixtures/${fx}"
             mkdir -p "${d}"
@@ -154,6 +156,7 @@ jobs:
             done
             docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk HaplotypeCaller \
               -R "${ref}" -I "${d}/reads.bam" -O "${d}/java.vcf" -L "${region}" --verbosity ERROR \
+              -bamout "${d}/java.bamout.bam" \
               > "${d}/java.log" 2>&1 || echo "java failed: ${fx}"
             ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" \
               > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
@@ -162,6 +165,11 @@ jobs:
                  --core "${core}" --expected "${sig}")"
             printf '%s\t%s\t%s\t%s\n' "${fx}" "${group}" "$(cut -f1,2 <<<"${v}")" "${sig}	${core}" >> fixtures/verdicts.tsv
             echo "${fx}: ${v}"
+            bamout=()
+            [[ -s "${d}/java.bamout.bam" ]] && samtools index "${d}/java.bamout.bam" && bamout=(--bamout "${d}/java.bamout.bam")
+            python3 scripts/parity/giab/read_balance.py --bam "${d}/reads.bam" "${bamout[@]}" \
+              --java "${d}/java.vcf" --rust "${d}/rust.vcf" --core "${core}" --fixture "${fx}" \
+              >> fixtures/read_balance.tsv || echo "read balance failed: ${fx}"
           done
 
       - name: Summary
@@ -178,6 +186,22 @@ jobs:
               print(f"| {g} | {c['reproduced']} | {c['partial']} | {c['gone']} | {c['error']} |")
           print("\nreproduced: the slice alone shows the divergence; iterate on it locally.")
           print("gone: Java and Rust agree on the slice; the cause needs more context than the slice.")
+          bal = list(csv.DictReader(open("fixtures/read_balance.tsv"), delimiter="\t"))
+          if bal:
+              cats = [k for k in bal[0] if k not in ("fixture", "pos", "ref", "alt", "java_ad", "rust_ad", "gap")]
+              gaps = [int(r["gap"]) for r in bal]
+              print(f"\n## Read balance at {len(bal)} alleles with an AD gap\n")
+              print(f"Java AD sum higher at {sum(g > 0 for g in gaps)}, lower at {sum(g < 0 for g in gaps)}; "
+                    f"median gap {sorted(gaps)[len(gaps) // 2]} reads.\n")
+              print("A category that matches the gap exactly at many alleles is the likely cause. "
+                    "kept_by_java: reads at the position in Java's --bamout.\n")
+              print("| Category | sites where count == gap | median count |\n|---|---|---|")
+              for k in cats:
+                  vals = [int(r[k]) for r in bal if r[k] not in ("", None)]
+                  if not vals:
+                      continue
+                  hits = sum(1 for r in bal if r[k] not in ("", None) and int(r[k]) == int(r["gap"]) and int(r["gap"]) != 0)
+                  print(f"| {k} | {hits} | {sorted(vals)[len(vals) // 2]} |")
           print("\n| Fixture | Verdict | In fixture | In big run | Core |\n|---|---|---|---|---|")
           for r in rows:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
