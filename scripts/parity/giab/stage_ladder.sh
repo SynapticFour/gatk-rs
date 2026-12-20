@@ -70,7 +70,7 @@ for entry in "${stages[@]}"; do
     fi
   fi
   if [[ "${status}" == error ]]; then
-    { echo "--- ${fx}: ${stage} dump failed ---"; tail -n 3 "${out}/java_${stage}.err" "${out}/rust_${stage}.err" | cut -c1-240; } >&2
+    { echo "--- ${fx}: ${stage} dump failed ---"; for e in "${out}/java_${stage}.err" "${out}/rust_${stage}.err"; do echo "${e##*/}:"; { grep -m 3 -E 'Exception|Error|error' "${e}" || tail -n 3 "${e}"; } | cut -c1-240; done; } >&2
   fi
   cols+=("${stage}=${status}(${jn}/${rn}/${dn})")
 done

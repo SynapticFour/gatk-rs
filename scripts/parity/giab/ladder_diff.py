@@ -35,6 +35,11 @@ def main():
     a = ap.parse_args()
     j = open(a.java, errors="replace").readlines()
     r = open(a.rust, errors="replace").readlines()
+    if sorted(j) == sorted(r):
+        # Same lines, other order (e.g. reads with the same start): not a difference in content.
+        print(0)
+        print("(same lines, different order)")
+        return
     out, n = [], 0
     for tag, i1, i2, k1, k2 in difflib.SequenceMatcher(None, j, r, autojunk=False).get_opcodes():
         if tag == "equal":
