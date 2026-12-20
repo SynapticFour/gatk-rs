@@ -71,7 +71,7 @@ pub fn has_well_defined_fragment_size(rec: &bam::Record) -> bool {
     if read_rev {
         i64::from(alignment_end_1based(rec)) > mate_start
     } else {
-        rec.pos() + 1 <= mate_start + rec.insert_size()
+        rec.pos() < mate_start + rec.insert_size() // 0-based pos: start_1based <= mate_start + TLEN
     }
 }
 
