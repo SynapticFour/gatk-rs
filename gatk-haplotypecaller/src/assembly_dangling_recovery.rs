@@ -719,7 +719,43 @@ pub(crate) fn eprintln_path_bases_holdout(row: &PathBasesHoldoutRow) {
     );
 }
 
-#[cfg(test)]
+/// Parity trace (`GATK_RS_DANGLING_TRACE=1`): one stdout line per dangling-end attempt,
+/// `dangling_trace  tail|head  vertex_kmer  merged(0/1)  cigar|-`, matching
+/// `HcFullParityGateDump assembly-region-assembly-stages-finalize`. Observe-only. The merge CIGAR
+/// is printed for merged tails; heads print `-` (the Java side has no head CIGAR either).
+fn dangling_trace<T: DanglingTraceCigar>(kind: &str, kmer: &[u8], planned: &Result<T, &str>) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("GATK_RS_DANGLING_TRACE").is_some()) {
+        return;
+    }
+    // `edge_exists` counts as recovered in recover_dangling_* (the edge is already there).
+    let (merged, cigar) = match planned {
+        Ok(p) => (1, p.trace_cigar()),
+        Err("edge_exists") => (1, "-".to_string()),
+        Err(_) => (0, "-".to_string()),
+    };
+    println!(
+        "dangling_trace\t{kind}\t{}\t{merged}\t{cigar}",
+        String::from_utf8_lossy(kmer)
+    );
+}
+
+trait DanglingTraceCigar {
+    fn trace_cigar(&self) -> String;
+}
+
+impl DanglingTraceCigar for &Cigar {
+    fn trace_cigar(&self) -> String {
+        format_cigar_elements(self)
+    }
+}
+
+impl DanglingTraceCigar for () {
+    fn trace_cigar(&self) -> String {
+        "-".to_string()
+    }
+}
+
 fn format_cigar_elements(cigar: &Cigar) -> String {
     if cigar.elements.is_empty() {
         return String::new();
@@ -1791,7 +1827,13 @@ impl AssemblyGraph {
     }
 
     fn recover_dangling_tail(&mut self, sink: usize, params: &DanglingRecoveryParams) -> bool {
-        match self.plan_dangling_tail_merge(sink, params) {
+        let planned = self.plan_dangling_tail_merge(sink, params);
+        dangling_trace(
+            "tail",
+            self.kmer_at(sink),
+            &planned.as_ref().map(|p| &p.cigar).map_err(|e| *e),
+        );
+        match planned {
             Ok(plan) => {
                 if !self.has_edge(plan.from, plan.to) {
                     self.add_dangling_recovery_edge(plan.from, plan.to, params.dangling_java_exact);
@@ -2003,7 +2045,13 @@ impl AssemblyGraph {
     }
 
     fn recover_dangling_head(&mut self, source: usize, params: &DanglingRecoveryParams) -> bool {
-        match self.plan_dangling_head_merge(source, params) {
+        let planned = self.plan_dangling_head_merge(source, params);
+        dangling_trace(
+            "head",
+            self.kmer_at(source),
+            &planned.as_ref().map(|_| ()).map_err(|e| *e),
+        );
+        match planned {
             Ok((from, to)) => {
                 if !self.has_edge(from, to) {
                     self.add_dangling_recovery_edge(from, to, params.dangling_java_exact);

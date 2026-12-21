@@ -61,8 +61,11 @@ for entry in "${stages[@]}"; do
         fi ;;
     esac
   done
-  timeout 900 "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
-  timeout 900 bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
+  # The assembly-stages dumps also print one line per dangling-end recovery attempt.
+  trace=()
+  [[ "${stage}" == assembly-region-assembly-stages-finalize ]] && trace=(env GATK_RS_DANGLING_TRACE=1)
+  timeout 900 "${trace[@]}" "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
+  timeout 900 "${trace[@]}" bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
   jn=$(wc -l < "${out}/java_${stage}.tsv"); rn=$(wc -l < "${out}/rust_${stage}.tsv")
   if [[ "${jn}" -eq 0 || "${rn}" -eq 0 ]]; then
     status="error"; dn=0
