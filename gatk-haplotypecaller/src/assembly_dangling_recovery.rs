@@ -998,7 +998,7 @@ impl AssemblyGraph {
                         return None;
                     }
                     let p = preds[0];
-                    Some((p, self.edge_support(p, v).unwrap_or(0)))
+                    Some((p, self.edge_pruning_support(p, v).unwrap_or(0)))
                 },
             )
         } else {
@@ -1008,8 +1008,8 @@ impl AssemblyGraph {
                 |v| self.has_incident_ref_in(v) || self.incoming_count(v) == 0,
                 |v| self.outgoing_nodes(v).len() > 1 && self.has_incident_ref_in(v),
                 |v| {
-                    let (p, w) = self.heaviest_incoming(v)?;
-                    Some((p, w))
+                    let (p, _) = self.heaviest_incoming(v)?;
+                    Some((p, self.edge_pruning_support(p, v).unwrap_or(0)))
                 },
             )
         }
@@ -1037,7 +1037,7 @@ impl AssemblyGraph {
                     } else {
                         self.heaviest_outgoing(v).map(|(t, _)| t)?
                     };
-                    Some((t, self.edge_support(v, t).unwrap_or(0)))
+                    Some((t, self.edge_pruning_support(v, t).unwrap_or(0)))
                 },
             )
         } else {
@@ -1047,8 +1047,8 @@ impl AssemblyGraph {
                 |v| self.is_ref_node(v) || self.outgoing_nodes(v).is_empty(),
                 |v| self.is_ref_node(v),
                 |v| {
-                    let (t, w) = self.heaviest_outgoing(v)?;
-                    Some((t, w))
+                    let (t, _) = self.heaviest_outgoing(v)?;
+                    Some((t, self.edge_pruning_support(v, t).unwrap_or(0)))
                 },
             )
         }
@@ -1938,8 +1938,11 @@ impl AssemblyGraph {
             if start + k > seq.len() {
                 return false;
             }
-            let new_v = self.ensure_node(&seq[start..start + k]);
-            self.add_edge_support(new_v, prev_v, edge_weight);
+            // GATK adds a new vertex (not looked up or registered by k-mer) and an edge
+            // created with multiplicity 1, then setMultiplicity(source edge total): its pruning
+            // multiplicity stays 1.
+            let new_v = self.add_unindexed_node(&seq[start..start + k]);
+            self.add_edge_with_pruning(new_v, prev_v, edge_weight, 1);
             alt_path.push(new_v);
             prev_v = new_v;
         }
