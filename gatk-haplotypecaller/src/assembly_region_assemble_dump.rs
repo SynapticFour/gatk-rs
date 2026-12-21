@@ -172,7 +172,11 @@ pub fn dump_assembly_region_kmer_probe_tsv(
     writeln!(out, "read_count\t{}", reads.len())
         .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
 
-    let rows = probe_seq_graph_kmer_attempts(&reference, &reads, &assemble_args.assembler)?;
+    // Production assembles with Java-exact dangling-end recovery (assemble_reads with
+    // strict_java_assembly); the default assembler args do not.
+    let mut probe_assembler = assemble_args.assembler.clone();
+    probe_assembler.dangling_java_exact = true;
+    let rows = probe_seq_graph_kmer_attempts(&reference, &reads, &probe_assembler)?;
     writeln!(
         out,
         "phase\tkmer\tallow_low_complexity\tallow_non_unique\toutcome\tthread_nodes\tthread_edges\tcleanup_status\thas_ref_source\thas_ref_sink\tref_path_matches\tkbest_paths\textracted_haps\tnon_ref_haps\tpath_bases_len\tpath_eq_ref"
