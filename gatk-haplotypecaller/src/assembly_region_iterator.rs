@@ -671,6 +671,17 @@ impl AssemblyRegionIterator {
     }
 
     /// GATK `ReadCachingIterator` + LIBS: ingest alignments with start ≤ current locus into `read_cache`.
+    /// At the end of a span the loci stop, but the regions still pending own padded spans that
+    /// reach past it. GATK's region fill takes every read of the padded shard that overlaps the
+    /// region's padded span, including reads that start after the last locus (up to +padding).
+    /// gatk-rs only ingested reads through the last locus, so those reads were missing from the
+    /// last region(s) of every interval/shard (GIAB ladder: e.g. Java 971 vs gatk-rs 808 reads).
+    fn ingest_reads_for_pending_regions(&mut self) {
+        if let Some(max_ext_end) = self.pending.iter().map(|r| r.extended_end.get()).max() {
+            self.ingest_reads_through_locus(max_ext_end);
+        }
+    }
+
     fn ingest_reads_through_locus(&mut self, pos1: u64) {
         let ref_pos0 = pos1.saturating_sub(1) as i64;
         while self.ingest_cursor < self.sorted_record_indices.len() {
@@ -921,6 +932,7 @@ impl AssemblyRegionIterator {
         loop {
             if self.span_idx >= self.spans.len() {
                 self.finalize_profile_at_shard_end()?;
+                self.ingest_reads_for_pending_regions();
                 if let Some(region) = self.take_pending_without_after_check()? {
                     return Ok(Some(region));
                 }
@@ -932,12 +944,14 @@ impl AssemblyRegionIterator {
                 if !self.profile.is_empty() {
                     self.flush_profile_to_pending(true)?;
                 }
+                self.ingest_reads_for_pending_regions();
                 if let Some(region) = self.try_poll_pending_after_locus(self.span_end)? {
                     return Ok(Some(region));
                 }
                 self.span_idx += 1;
                 if self.span_idx >= self.spans.len() {
                     self.finalize_profile_at_shard_end()?;
+                    self.ingest_reads_for_pending_regions();
                     if let Some(region) = self.take_pending_without_after_check()? {
                         return Ok(Some(region));
                     }
