@@ -7974,14 +7974,14 @@ public final class HcFullParityGateDump {
                         }
                         final StringBuilder multi = new StringBuilder();
                         for (int i = 0; i < refPath.size(); i++) {
-                            int c = 0;
+                            int preds = 0;
                             for (final MultiSampleEdge e : graph.incomingEdgesOf(refPath.get(i))) {
                                 if (graph.isReferenceNode(graph.getEdgeSource(e))) {
-                                    c++;
+                                    preds++;
                                 }
                             }
-                            if (c > 1) {
-                                multi.append(multi.length() > 0 ? "," : "").append(i).append(':').append(c);
+                            if (preds > 1) {
+                                multi.append(multi.length() > 0 ? "," : "").append(i).append(':').append(preds);
                             }
                         }
                         System.err.println("dangling_detail_walk\thead\t" + v.getSequenceString() + "\t" + walk
