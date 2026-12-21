@@ -2014,6 +2014,29 @@ impl AssemblyGraph {
                     (c > 1).then(|| format!("{i}:{c}"))
                 })
                 .collect();
+            // Reference path steps 80-92 upward from the LCA: vertex, its candidate predecessors
+            // (kmer tail, reference-node?, reference edge?).
+            for (i, &rv) in ref_path.iter().enumerate().skip(80).take(13) {
+                let cands: Vec<String> = self
+                    .incoming_nodes(rv)
+                    .into_iter()
+                    .map(|p| {
+                        let k = self.kmer_at(p);
+                        format!(
+                            "{}:{}{}",
+                            String::from_utf8_lossy(&k[k.len().saturating_sub(12)..]),
+                            u8::from(self.is_ref_node(p)),
+                            u8::from(self.edge_is_ref(p, rv))
+                        )
+                    })
+                    .collect();
+                let k = self.kmer_at(rv);
+                eprintln!(
+                    "dangling_detail_ref\thead\t{i}\t{}\t{}",
+                    String::from_utf8_lossy(&k[k.len().saturating_sub(12)..]),
+                    cands.join(",")
+                );
+            }
             eprintln!(
                 "dangling_detail_walk\thead\t{}\t{}\t{}",
                 String::from_utf8_lossy(self.kmer_at(source)),

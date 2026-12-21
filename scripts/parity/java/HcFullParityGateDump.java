@@ -7984,6 +7984,21 @@ public final class HcFullParityGateDump {
                                 multi.append(multi.length() > 0 ? "," : "").append(i).append(':').append(preds);
                             }
                         }
+                        for (int i = 80; i < Math.min(refPath.size(), 93); i++) {
+                            final MultiDeBruijnVertex rv = refPath.get(i);
+                            final StringBuilder cands = new StringBuilder();
+                            for (final MultiSampleEdge e : graph.incomingEdgesOf(rv)) {
+                                final MultiDeBruijnVertex src = graph.getEdgeSource(e);
+                                final String ks = src.getSequenceString();
+                                cands.append(cands.length() > 0 ? "," : "")
+                                        .append(ks.substring(Math.max(0, ks.length() - 12)))
+                                        .append(':').append(graph.isReferenceNode(src) ? 1 : 0)
+                                        .append(e.isRef() ? 1 : 0);
+                            }
+                            final String rk = rv.getSequenceString();
+                            System.err.println("dangling_detail_ref\thead\t" + i + "\t"
+                                    + rk.substring(Math.max(0, rk.length() - 12)) + "\t" + cands);
+                        }
                         System.err.println("dangling_detail_walk\thead\t" + v.getSequenceString() + "\t" + walk
                                 + "\t" + (multi.length() > 0 ? multi.toString() : "-"));
                     }
