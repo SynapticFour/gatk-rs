@@ -36,6 +36,8 @@ stages=(
   "assembly-regions|ref bam interval"
   "assembly-region-reads|ref bam interval"
   "assembly-region-finalize-reads|ref bam interval"
+  "assembly-region-kmer-probe|ref bam interval"
+  "assembly-region-haplotypes|ref bam interval"
   "assembly-region-pairhmm-likelihoods|ref bam interval"
 )
 
@@ -49,7 +51,9 @@ for entry in "${stages[@]}"; do
       ref) args+=("${ref}") ;;
       bam) args+=("${bam}") ;;
       interval)
-        if [[ "${stage}" == assembly-region-pairhmm-likelihoods ]]; then
+        # Stages that work on the first active region of their interval run at the core.
+        if [[ "${stage}" == assembly-region-pairhmm-likelihoods || "${stage}" == assembly-region-kmer-probe \
+              || "${stage}" == assembly-region-haplotypes ]]; then
           args+=("${pairhmm_interval}")
         else
           args+=("${interval}")
