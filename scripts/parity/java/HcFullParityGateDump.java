@@ -7886,6 +7886,12 @@ public final class HcFullParityGateDump {
      * {@code dangling_trace  tail|head  vertex_kmer  merged(0/1)  cigar|-}. The CIGAR is the
      * merge helper's, printed for merged tails only (as gatk-rs does).
      */
+    private static Object helperField(final Object helper, final String name) throws Exception {
+        final Field f = helper.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(helper);
+    }
+
     private static void recoverDanglingTraced(
             final ReadThreadingGraph graph,
             final int pruneFactor,
@@ -7902,9 +7908,13 @@ public final class HcFullParityGateDump {
         final Method tailCigar = c.getDeclaredMethod("generateCigarAgainstDownwardsReferencePath",
                 MultiDeBruijnVertex.class, int.class, int.class, boolean.class,
                 SmithWatermanAligner.class, SWParameters.class);
+        final Method headCigar = c.getDeclaredMethod("generateCigarAgainstUpwardsReferencePath",
+                MultiDeBruijnVertex.class, int.class, int.class, boolean.class,
+                SmithWatermanAligner.class, SWParameters.class);
         tail.setAccessible(true);
         head.setAccessible(true);
         tailCigar.setAccessible(true);
+        headCigar.setAccessible(true);
         for (final MultiDeBruijnVertex v : graph.vertexSet()) {
             if (graph.outDegreeOf(v) == 0 && !graph.isRefSink(v)) {
                 String cigar = "-";
@@ -7932,6 +7942,17 @@ public final class HcFullParityGateDump {
             }
             for (final MultiDeBruijnVertex v : heads) {
                 final boolean isolated = graph.outDegreeOf(v) == 0;
+                if (!isolated) {
+                    // Same inputs gatk-rs prints: CIGAR, reference and dangling path strings (stderr).
+                    final Object helper = headCigar.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);
+                    if (helper != null) {
+                        final Object cg = helperField(helper, "cigar");
+                        final byte[] refStr = (byte[]) helperField(helper, "referencePathString");
+                        final byte[] altStr = (byte[]) helperField(helper, "danglingPathString");
+                        System.err.println("dangling_detail\thead\t" + v.getSequenceString() + "\t" + cg
+                                + "\t" + new String(refStr) + "\t" + new String(altStr));
+                    }
+                }
                 final int n = (Integer) head.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);
                 // gatk-rs skips isolated vertices (they cannot merge); leave them out of the trace.
                 if (!isolated) {

@@ -723,9 +723,13 @@ pub(crate) fn eprintln_path_bases_holdout(row: &PathBasesHoldoutRow) {
 /// `dangling_trace  tail|head  vertex_kmer  merged(0/1)  cigar|-`, matching
 /// `HcFullParityGateDump assembly-region-assembly-stages-finalize`. Observe-only. The merge CIGAR
 /// is printed for merged tails; heads print `-` (the Java side has no head CIGAR either).
-fn dangling_trace<T: DanglingTraceCigar>(kind: &str, kmer: &[u8], planned: &Result<T, &str>) {
+fn dangling_trace_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("GATK_RS_DANGLING_TRACE").is_some()) {
+    *ON.get_or_init(|| std::env::var_os("GATK_RS_DANGLING_TRACE").is_some())
+}
+
+fn dangling_trace<T: DanglingTraceCigar>(kind: &str, kmer: &[u8], planned: &Result<T, &str>) {
+    if !dangling_trace_on() {
         return;
     }
     // `edge_exists` counts as recovered in recover_dangling_* (the edge is already there).
@@ -1972,6 +1976,15 @@ impl AssemblyGraph {
         let ref_bases = path_bases(self, &ref_path, true);
         let alt_bases = path_bases(self, &alt_path, true);
         let cigar = align_dangling(&ref_bases, &alt_bases, &params.sw);
+        if dangling_trace_on() {
+            eprintln!(
+                "dangling_detail\thead\t{}\t{}\t{}\t{}",
+                String::from_utf8_lossy(self.kmer_at(source)),
+                format_cigar_elements(&cigar),
+                String::from_utf8_lossy(&ref_bases),
+                String::from_utf8_lossy(&alt_bases)
+            );
+        }
         if !cigar_ok_to_merge_head(&cigar) {
             return Err("cigar_not_ok");
         }
