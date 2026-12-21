@@ -1086,10 +1086,18 @@ impl AssemblyGraph {
     }
 
     /// GATK `BaseGraph.getPrevReferenceVertex`.
+    /// GATK 4.4 `BaseGraph.getPrevReferenceVertex`: the source of the first incoming edge (in
+    /// edge insertion order) whose source is a reference node. GATK threads the reference before
+    /// the reads, so a reference edge into `v` is always inserted before read edges; incoming
+    /// nodes here are ordered by id, not insertion, so take the reference edge first. Without
+    /// it, a read edge from another reference vertex (e.g. in a poly-A run) could be taken.
     fn prev_reference_vertex(&self, v: usize) -> Option<usize> {
-        self.incoming_nodes(v)
-            .into_iter()
-            .find(|&p| self.is_ref_node(p))
+        let incoming = self.incoming_nodes(v);
+        incoming
+            .iter()
+            .copied()
+            .find(|&p| self.is_ref_node(p) && self.edge_is_ref(p, v))
+            .or_else(|| incoming.into_iter().find(|&p| self.is_ref_node(p)))
     }
 
     fn reference_path_from(
