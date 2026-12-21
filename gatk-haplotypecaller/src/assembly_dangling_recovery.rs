@@ -1984,6 +1984,46 @@ impl AssemblyGraph {
                 String::from_utf8_lossy(&ref_bases),
                 String::from_utf8_lossy(&alt_bases)
             );
+            // Edge weights walking down from the head (as findPath sees them) and reference-path
+            // steps with more than one reference-node predecessor (where GATK's edge order decides).
+            let mut walk = Vec::new();
+            let mut v = source;
+            for _ in 0..512 {
+                if self.is_ref_node(v) {
+                    break;
+                }
+                let outs = self.outgoing_nodes(v);
+                let Some(&n) = outs.first() else { break };
+                let n = if outs.len() == 1 {
+                    n
+                } else {
+                    self.heaviest_outgoing(v).map(|(t, _)| t).unwrap_or(n)
+                };
+                walk.push(format!("{}", self.edge_support(v, n).unwrap_or(0)));
+                v = n;
+            }
+            let multi: Vec<String> = ref_path
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &rv)| {
+                    let c = self
+                        .incoming_nodes(rv)
+                        .into_iter()
+                        .filter(|&p| self.is_ref_node(p))
+                        .count();
+                    (c > 1).then(|| format!("{i}:{c}"))
+                })
+                .collect();
+            eprintln!(
+                "dangling_detail_walk\thead\t{}\t{}\t{}",
+                String::from_utf8_lossy(self.kmer_at(source)),
+                walk.join(","),
+                if multi.is_empty() {
+                    "-".to_string()
+                } else {
+                    multi.join(",")
+                }
+            );
         }
         if !cigar_ok_to_merge_head(&cigar) {
             return Err("cigar_not_ok");
