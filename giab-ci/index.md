@@ -1,7 +1,7 @@
 # GIAB genome-wide equivalence dashboard
 
 - **Run dir:** `/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci`
-- **Generated (UTC):** 2026-12-20T20:25:24Z
+- **Generated (UTC):** 2026-12-21T00:12:05Z
 - **Scope:** CHR20-21: full chromosomes 20 and 21 only.
 
 ## Samples
