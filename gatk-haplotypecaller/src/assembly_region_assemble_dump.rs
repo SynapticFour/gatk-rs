@@ -158,7 +158,7 @@ pub fn dump_assembly_region_kmer_probe_tsv(
     }
 
     let reference = assembly_reference_read(&dict, &mut ref_cache, region)?;
-    let assemble_args = AssembleReadsArgs::default();
+    let mut assemble_args = AssembleReadsArgs::default();
     let reads = assembly_reads_for_java_materialize_dump(&region.reads);
 
     writeln!(out, "region_contig\t{}", region.contig)
@@ -172,6 +172,9 @@ pub fn dump_assembly_region_kmer_probe_tsv(
     writeln!(out, "read_count\t{}", reads.len())
         .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
 
+    // Production assembles with Java-exact dangling-end recovery (assemble_reads with
+    // strict_java_assembly); the default assembler args do not.
+    assemble_args.assembler.dangling_java_exact = true;
     let rows = probe_seq_graph_kmer_attempts(&reference, &reads, &assemble_args.assembler)?;
     writeln!(
         out,

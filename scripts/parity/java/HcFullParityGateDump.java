@@ -7879,6 +7879,89 @@ public final class HcFullParityGateDump {
         throw new IllegalArgumentException("no active assembly region in interval");
     }
 
+    /**
+     * Same loops as GATK 4.4 {@code AbstractReadThreadingGraph.recoverDanglingTails/Heads}
+     * (live {@code vertexSet()} order, same vertex conditions), calling the per-vertex
+     * {@code recoverDanglingTail/Head} by reflection and printing one line per attempt:
+     * {@code dangling_trace  tail|head  vertex_kmer  merged(0/1)  cigar|-}. The CIGAR is the
+     * merge helper's, printed for merged tails only (as gatk-rs does).
+     */
+    private static Object helperField(final Object helper, final String name) throws Exception {
+        final Field f = helper.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(helper);
+    }
+
+    private static void recoverDanglingTraced(
+            final ReadThreadingGraph graph,
+            final int pruneFactor,
+            final int minDangling,
+            final boolean recoverHeads,
+            final SmithWatermanAligner aligner,
+            final SWParameters swParams)
+            throws Exception {
+        final Class<?> c = AbstractReadThreadingGraph.class;
+        final Method tail = c.getDeclaredMethod("recoverDanglingTail", MultiDeBruijnVertex.class,
+                int.class, int.class, boolean.class, SmithWatermanAligner.class, SWParameters.class);
+        final Method head = c.getDeclaredMethod("recoverDanglingHead", MultiDeBruijnVertex.class,
+                int.class, int.class, boolean.class, SmithWatermanAligner.class, SWParameters.class);
+        final Method tailCigar = c.getDeclaredMethod("generateCigarAgainstDownwardsReferencePath",
+                MultiDeBruijnVertex.class, int.class, int.class, boolean.class,
+                SmithWatermanAligner.class, SWParameters.class);
+        final Method headCigar = c.getDeclaredMethod("generateCigarAgainstUpwardsReferencePath",
+                MultiDeBruijnVertex.class, int.class, int.class, boolean.class,
+                SmithWatermanAligner.class, SWParameters.class);
+        tail.setAccessible(true);
+        head.setAccessible(true);
+        tailCigar.setAccessible(true);
+        headCigar.setAccessible(true);
+        for (final MultiDeBruijnVertex v : graph.vertexSet()) {
+            if (graph.outDegreeOf(v) == 0 && !graph.isRefSink(v)) {
+                String cigar = "-";
+                final Object helper = tailCigar.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);
+                if (helper != null) {
+                    final Field f = helper.getClass().getDeclaredField("cigar");
+                    f.setAccessible(true);
+                    final Object cg = f.get(helper);
+                    if (cg != null) {
+                        cigar = cg.toString();
+                    }
+                }
+                final int n = (Integer) tail.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);
+                System.out.println("dangling_trace\ttail\t" + v.getSequenceString() + "\t" + (n > 0 ? 1 : 0)
+                        + "\t" + (n > 0 ? cigar : "-"));
+            }
+        }
+        if (recoverHeads) {
+            // GATK collects the heads first: head recovery adds vertices.
+            final List<MultiDeBruijnVertex> heads = new ArrayList<>();
+            for (final MultiDeBruijnVertex v : graph.vertexSet()) {
+                if (graph.inDegreeOf(v) == 0 && !graph.isRefSource(v)) {
+                    heads.add(v);
+                }
+            }
+            for (final MultiDeBruijnVertex v : heads) {
+                final boolean isolated = graph.outDegreeOf(v) == 0;
+                if (!isolated) {
+                    // Same inputs gatk-rs prints: CIGAR, reference and dangling path strings (stderr).
+                    final Object helper = headCigar.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);
+                    if (helper != null) {
+                        final Object cg = helperField(helper, "cigar");
+                        final byte[] refStr = (byte[]) helperField(helper, "referencePathString");
+                        final byte[] altStr = (byte[]) helperField(helper, "danglingPathString");
+                        System.err.println("dangling_detail\thead\t" + v.getSequenceString() + "\t" + cg
+                                + "\t" + new String(refStr) + "\t" + new String(altStr));
+                    }
+                }
+                final int n = (Integer) head.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);
+                // gatk-rs skips isolated vertices (they cannot merge); leave them out of the trace.
+                if (!isolated) {
+                    System.out.println("dangling_trace\thead\t" + v.getSequenceString() + "\t" + (n > 0 ? 1 : 0) + "\t-");
+                }
+            }
+        }
+    }
+
     private static void emitAssemblyRegionAssemblyStages(
             final RegionAssemblyMaterial material,
             final HcContext ctx,
@@ -7930,9 +8013,13 @@ public final class HcFullParityGateDump {
                     SmithWatermanAligner.getAligner(SmithWatermanAligner.Implementation.JAVA);
             final SWParameters swParams = danglingEndSwParameters();
             if (graph.getReferenceSourceVertex() != null) {
-                graph.recoverDanglingTails(minPrune, minDangling, false, aligner, swParams);
-                if (recoverHeads) {
-                    graph.recoverDanglingHeads(minPrune, minDangling, false, aligner, swParams);
+                if (System.getenv("GATK_RS_DANGLING_TRACE") != null) {
+                    recoverDanglingTraced(graph, minPrune, minDangling, recoverHeads, aligner, swParams);
+                } else {
+                    graph.recoverDanglingTails(minPrune, minDangling, false, aligner, swParams);
+                    if (recoverHeads) {
+                        graph.recoverDanglingHeads(minPrune, minDangling, false, aligner, swParams);
+                    }
                 }
             }
             final int edgesAfter = graph.edgeSet().size();

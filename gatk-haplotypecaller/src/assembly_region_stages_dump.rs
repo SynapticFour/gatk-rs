@@ -523,6 +523,9 @@ fn probe_k85_stages(
         dangling.recover_dangling_heads = args.recover_dangling_heads;
         dangling.recover_all_dangling_branches = args.recover_all_dangling_branches;
         dangling.sw = args.dangling_end_sw;
+        // Production (`assemble_reads` with strict_java_assembly) recovers Java-exact; without
+        // this the dump took the non-GATK P12/ASM-1 walk retries and differed from production.
+        dangling.dangling_java_exact = true;
         dangling_tail_probes = graph.probe_dangling_tail_failures(&dangling);
         let tails_attempted_parity = graph.count_dangling_tail_candidates_parity_dump();
         let heads_attempted_parity = if args.recover_dangling_heads {
