@@ -738,6 +738,13 @@ fn dangling_trace<T: DanglingTraceCigar>(kind: &str, kmer: &[u8], planned: &Resu
         "dangling_trace\t{kind}\t{}\t{merged}\t{cigar}",
         String::from_utf8_lossy(kmer)
     );
+    // Why an attempt was rejected (stderr, so the dump stays comparable with GATK's).
+    if let Err(reason) = planned {
+        eprintln!(
+            "dangling_reason\t{kind}\t{}\t{reason}",
+            String::from_utf8_lossy(kmer)
+        );
+    }
 }
 
 trait DanglingTraceCigar {

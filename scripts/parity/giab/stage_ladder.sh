@@ -91,6 +91,7 @@ for entry in "${stages[@]}"; do
       {
         echo "--- ${fx}: first difference at ${stage} (< java, > rust; ${dn} lines differ) ---"
         tail -n +2 "${out}/diff_${stage}.txt"
+        grep -h '^dangling_reason' "${out}/rust_${stage}.err" 2>/dev/null | cut -c1-200 | head -n 8
       } >&2
     fi
   fi
