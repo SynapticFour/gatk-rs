@@ -25,6 +25,10 @@ if command -v docker >/dev/null 2>&1 && [[ -n "${GATK_DOCKER_IMAGE:-}" ]]; then
   if [[ -n "${GATK_DOCKER_PLATFORM:-}" ]]; then
     docker_args+=(--platform "${GATK_DOCKER_PLATFORM}")
   fi
+  # Pass parity trace switches into the container.
+  if [[ -n "${GATK_RS_DANGLING_TRACE:-}" ]]; then
+    docker_args+=(-e GATK_RS_DANGLING_TRACE)
+  fi
   docker "${docker_args[@]}" \
     -v "${docker_repo}:${docker_repo}" \
     -w "${docker_repo}" \
