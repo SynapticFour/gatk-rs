@@ -11,7 +11,13 @@
 # status is match, match~ (equal up to float formatting), diff, or error (a dump failed or wrote
 # nothing).
 set -uo pipefail
-fx="$1"; d="$2"; ref="$3"; interval="$4"; rust_dump="$5"
+fx="$1"; d="$2"; ref="$3"; interval="$4"; rust_dump="$5"; core="${6:-}"
+# The PairHMM dumps take the first active region of their interval. Given the fixture's core
+# (the divergent cluster), they get the core +-150 bp, so that region is the one compared.
+pairhmm_interval="${interval}"
+if [[ "${core}" =~ ^([^:]+):([0-9]+)-([0-9]+)$ ]]; then
+  pairhmm_interval="${BASH_REMATCH[1]}:$(( BASH_REMATCH[2] > 150 ? BASH_REMATCH[2] - 150 : 1 ))-$(( BASH_REMATCH[3] + 150 ))"
+fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
 java_dump="${here}/run_hc_full_parity_java_dump.sh"
 bam="$(cd "$(dirname "${d}/reads.bam")" && pwd)/reads.bam"
@@ -42,7 +48,12 @@ for entry in "${stages[@]}"; do
     case "$a" in
       ref) args+=("${ref}") ;;
       bam) args+=("${bam}") ;;
-      interval) args+=("${interval}") ;;
+      interval)
+        if [[ "${stage}" == assembly-region-pairhmm-likelihoods ]]; then
+          args+=("${pairhmm_interval}")
+        else
+          args+=("${interval}")
+        fi ;;
     esac
   done
   timeout 900 "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"

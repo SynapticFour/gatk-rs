@@ -202,7 +202,7 @@ jobs:
             fi
             if [[ "${STAGE_LADDER}" == "true" ]]; then
               bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
-                "${PWD}/target/release/examples/hc_full_parity_gate_dump" >> fixtures/stage_ladder.tsv \
+                "${PWD}/target/release/examples/hc_full_parity_gate_dump" "${core}" >> fixtures/stage_ladder.tsv \
                 || echo "stage ladder failed: ${fx}"
             fi
             rm -f "${d}/java.vcf.idx"
