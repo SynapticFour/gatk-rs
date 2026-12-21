@@ -327,9 +327,9 @@ fn forensic_6r183_source_contracts_no_production_change() {
     let ann = include_str!("../src/variant_site_hc_annotations.rs");
     assert!(
         engine.contains("fn filter_poorly_modeled_region_read_likelihoods")
-            && engine.contains("retain_marginal_p12_cluster_upstream_read")
-            && engine.contains("retain_marginal_sparse_softclip_read"),
-        "Rust extras KEEP still inside poorly-modeled filter"
+            && !engine.contains("fn retain_marginal_p12_cluster_upstream_read")
+            && !engine.contains("fn retain_marginal_sparse_softclip_read"),
+        "poorly-modeled filter is Java-exact: the extras KEEP helpers were removed (#180)"
     );
     assert!(
         engine.contains("let ll_normalize = !args.is_strict_java();"),

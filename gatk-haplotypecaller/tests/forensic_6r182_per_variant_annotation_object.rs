@@ -484,9 +484,9 @@ fn forensic_6r182_source_contracts_no_production_change() {
         "6R.180 helper still exists on the later SiteScore path only"
     );
     assert!(
-        engine.contains("retain_marginal_p12_cluster_upstream_read")
-            && engine.contains("retain_marginal_sparse_softclip_read"),
-        "poorly-modeled extras KEEP helpers still present (not this round's production target)"
+        !engine.contains("fn retain_marginal_p12_cluster_upstream_read")
+            && !engine.contains("fn retain_marginal_sparse_softclip_read"),
+        "poorly-modeled filter is Java-exact: the marginal KEEP helpers were removed (#180)"
     );
     assert!(
         ann.contains("6R.174: INFO DP is Java `Coverage.evidenceCount`")
