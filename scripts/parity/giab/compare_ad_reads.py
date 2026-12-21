@@ -61,6 +61,7 @@ def parse_rust(path):
     """{(contig, pos): [(source, ref, alts, [(qname, allele|None)])]} in file order."""
     groups = collections.defaultdict(list)
     seen = set()  # every read name gatk-rs evaluated anywhere in this run, REGION rows included
+    coords = {}  # (contig, pos, qname) -> [(start, end)] as the AD computation saw them
     current = None
     for line in open(path, errors="replace"):
         p = line.rstrip("\n").split("\t")
@@ -68,6 +69,9 @@ def parse_rust(path):
             continue
         site, source, qname, best, _conf, informative, _lls = p[:7]
         contig, pos, ref, alts = site.split(":", 3)
+        if len(p) >= 9 and p[7].isdigit() and p[8].isdigit():
+            # Both mates can share a name: keep every alignment seen for it at this site.
+            coords.setdefault((contig, int(pos), qname), []).append((int(p[7]), int(p[8])))
         seen.add(qname)
         if ref == "REGION":
             current = None
@@ -81,7 +85,7 @@ def parse_rust(path):
         if informative == "true":
             allele = "REF" if b == 0 else (alts.split(",")[b - 1] if b - 1 < len(alts.split(",")) else f"alt{b}")
         current[1].append((qname, allele))
-    return groups, seen
+    return groups, seen, coords
 
 
 def rust_vcf_ad(path):
@@ -114,7 +118,7 @@ def main():
     if args.header:
         print("\t".join(("fixture", "site", "java_ad", "rust_ad") + CLASSES))
     java, vcf = parse_java(args.java), rust_vcf_ad(args.rust_vcf)
-    rust, rust_seen = parse_rust(args.rust)
+    rust, rust_seen, rust_coords = parse_rust(args.rust)
     for site in sorted(set(java) & set(rust)):
         jb = java[site]
         emitted = vcf.get(site, "")
@@ -154,7 +158,16 @@ def main():
                     diff_reads.append((q, sub))
                 elif a == "absent":
                     cls["extra_in_rust"] += 1
-                    diff_reads.append((q, "extra_in_rust"))
+                    # Java keeps reads whose (realigned) alignment overlaps the variant
+                    # +-ALLELE_EXTENSION (2). Does gatk-rs's read pass that test?
+                    sub = "extra_in_rust"
+                    spans = rust_coords.get((site[0], site[1], q))
+                    if spans:
+                        lo = site[1] - 2
+                        hi = site[1] + max(1, len(pick[1])) - 1 + 2
+                        ok = any(s0 <= hi and e0 >= lo for s0, e0 in spans)
+                        sub = "extra_overlaps_site" if ok else "extra_outside_site"
+                    diff_reads.append((q, sub))
                 elif a == b:
                     cls["same"] += 1
                     diff_reads.append((q, "same"))  # baseline for read_set_profile.py

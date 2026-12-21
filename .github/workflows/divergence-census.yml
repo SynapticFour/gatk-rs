@@ -202,7 +202,7 @@ jobs:
             fi
             if [[ "${STAGE_LADDER}" == "true" ]]; then
               bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
-                "${PWD}/target/release/examples/hc_full_parity_gate_dump" >> fixtures/stage_ladder.tsv \
+                "${PWD}/target/release/examples/hc_full_parity_gate_dump" "${core}" >> fixtures/stage_ladder.tsv \
                 || echo "stage ladder failed: ${fx}"
             fi
             rm -f "${d}/java.vcf.idx"
@@ -283,8 +283,11 @@ jobs:
                     "`missing_used_elsewhere`: gatk-rs evaluated the read at another site or region. "
                     "`missing_never_in_rust`: gatk-rs never evaluated it.\n")
               print("| Kind | Reads |\n|---|---|")
-              for k in ("missing_mate_present", "missing_used_elsewhere", "missing_never_in_rust"):
+              for k in ("missing_mate_present", "missing_used_elsewhere", "missing_never_in_rust",
+                        "extra_overlaps_site", "extra_outside_site", "extra_in_rust"):
                   print(f"| {k} | {sub[k]} |")
+              print("\n`extra_outside_site`: gatk-rs counted a read whose alignment, as its AD computation saw it, "
+                    "does not overlap the variant +-2 bp; Java keeps only overlapping reads.")
               print("\n## Where the differing reads sit\n")
               print("Share of reads in each class with the property; `same` is the baseline.\n")
               print(subprocess.run(["python3", "scripts/parity/giab/read_set_profile.py", "--reads",

@@ -9,9 +9,12 @@
 //! Never changes a result. When the variable is unset every entry point returns after one
 //! cached check.
 //!
-//! Line format (tab separated): `site  source  qname  best  confidence  informative  lls`
+//! Line format (tab separated):
+//! `site  source  qname  best  confidence  informative  lls  start  end  cigar`
 //! where `site` is `contig:pos:ref:alt[,alt...]` of the event being genotyped, `source` names
 //! the function that computed the AD, and `lls` is the comma-separated allele log10 likelihoods.
+//! `start end cigar` are the read's alignment (1-based, after any realignment) as the AD
+//! computation saw it; empty when the read index has no record.
 
 use crate::genotyping::ReadLikelihoodRow;
 use crate::shared_bam::SharedBamRecord;
@@ -23,7 +26,8 @@ use std::sync::{Mutex, OnceLock};
 static SINK: OnceLock<Option<Mutex<BufWriter<File>>>> = OnceLock::new();
 
 thread_local! {
-    static SITE: RefCell<(String, Vec<String>)> = const { RefCell::new((String::new(), Vec::new())) };
+    static SITE: RefCell<(String, Vec<String>, Vec<String>)> =
+        const { RefCell::new((String::new(), Vec::new(), Vec::new())) };
 }
 
 fn sink() -> Option<&'static Mutex<BufWriter<File>>> {
@@ -62,6 +66,10 @@ pub fn set_site(
         s.1 = reads
             .iter()
             .map(|r| String::from_utf8_lossy(r.qname()).into_owned())
+            .collect();
+        s.2 = reads
+            .iter()
+            .map(|r| format!("{}\t{}\t{}", r.pos() + 1, r.cigar().end_pos(), r.cigar()))
             .collect();
     });
 }
@@ -103,8 +111,12 @@ pub fn record(source: &str, rows: &[ReadLikelihoodRow], allele_columns: &[usize]
                     .filter(|q| !q.is_empty())
                     .unwrap_or(row.read_id.as_str());
             let lls_txt: Vec<String> = lls.iter().map(|v| format!("{v:.6}")).collect();
+            let coords =
+                s.2.get(row.read_index)
+                    .map(String::as_str)
+                    .unwrap_or("\t\t");
             out.push_str(&format!(
-                "{}\t{source}\t{qname}\t{best}\t{conf:.6}\t{}\t{}\n",
+                "{}\t{source}\t{qname}\t{best}\t{conf:.6}\t{}\t{}\t{coords}\n",
                 s.0,
                 conf > threshold,
                 lls_txt.join(",")
