@@ -63,6 +63,11 @@ def main():
         lens_j = [len(s) for s in jseqs]
         print(f"java order by length: {lens_j[:20]}; rust: {[len(s) for s in rseqs][:20]}")
     print(f"reads: java {len(jr)}, rust {len(rr)}; likelihoods differing (same read, same haplotype): {len(diffs)}")
+    jset, rset = set(jr.values()), set(rr.values())
+    for side, names in (("java", sorted(jset - rset, key=lambda x: int(x[1]))),
+                        ("rust", sorted(rset - jset, key=lambda x: int(x[1])))):
+        for q, st, fl in names[:8]:
+            print(f"  read only {side}: {q} start {st} flags {fl}")
     for k in diffs[: a.head]:
         print(f"  {k[0][0]} start {k[0][1]} hap len {len(k[1])}: java {jk[k]} rust {rk[k]}")
     for s in only_j[:3]:

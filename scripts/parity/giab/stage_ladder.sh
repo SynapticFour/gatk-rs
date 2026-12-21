@@ -67,6 +67,7 @@ for entry in "${stages[@]}"; do
     # Numbers equal to a relative 1e-9 count as equal: the two print floats differently.
     # Likelihoods are compared by read and haplotype sequence, not by index.
     if [[ "${stage}" == assembly-region-pairhmm-likelihoods ]]; then
+      echo "pairhmm interval: ${pairhmm_interval}" >&2
       python3 "${here}/giab/pairhmm_compare.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --head 12 \
         > "${out}/diff_${stage}.txt"
     else
