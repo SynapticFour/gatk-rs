@@ -259,6 +259,17 @@ pub fn find_best_haplotypes_seq_graph_with_policy(
         .reference_sink_vertex()
         .ok_or_else(|| GatkError::algorithm("seq kbest: no reference sink vertex"))?;
     let sinks: HashSet<usize> = HashSet::from([sink]);
+    // GATK `KBestHaplotypeFinder.removeCyclesIfNecessary`: on a graph with a cycle, search a
+    // copy without the edges and vertices `removeCyclesAndVerticesThatDontLeadToSinks` drops.
+    let cut = gatk_cycle_cut(graph, source, &sinks);
+    let allowed = |from: usize, to: usize| -> bool {
+        match &cut {
+            None => true,
+            Some((edges, vertices)) => {
+                !edges.contains(&(from, to)) && !vertices.contains(&from) && !vertices.contains(&to)
+            }
+        }
+    };
 
     let mut result = Vec::new();
     let mut heap: BinaryHeap<HeapItem> = BinaryHeap::new();
@@ -332,7 +343,8 @@ pub fn find_best_haplotypes_seq_graph_with_policy(
         if vertex_counts[path.last] < max_number_of_haplotypes {
             vertex_counts[path.last] += 1;
             expansions += 1;
-            let outs = graph.outgoing_nodes(path.last);
+            let mut outs = graph.outgoing_nodes(path.last);
+            outs.retain(|&t| allowed(path.last, t));
             let total: u32 = outs
                 .iter()
                 .filter_map(|&t| graph.edge_support(path.last, t))
@@ -386,6 +398,87 @@ pub fn find_best_haplotypes_seq_graph_with_policy(
             accounting: "copied_pathstate_experimental",
         },
     }))
+}
+
+/// True if the graph has a directed cycle (jgrapht `CycleDetector.detectCycles`, whole graph).
+fn seq_graph_has_cycle(graph: &SeqGraph) -> bool {
+    let n = graph.node_count();
+    let mut indeg = vec![0usize; n];
+    for v in 0..n {
+        for t in graph.outgoing_nodes(v) {
+            if t < n {
+                indeg[t] += 1;
+            }
+        }
+    }
+    let mut stack: Vec<usize> = (0..n).filter(|&v| indeg[v] == 0).collect();
+    let mut seen = 0usize;
+    while let Some(v) = stack.pop() {
+        seen += 1;
+        for t in graph.outgoing_nodes(v) {
+            if t < n {
+                indeg[t] -= 1;
+                if indeg[t] == 0 {
+                    stack.push(t);
+                }
+            }
+        }
+    }
+    seen < n
+}
+
+/// GATK `removeCyclesAndVerticesThatDontLeadToSinks` for one source: `None` when the graph
+/// is acyclic (GATK searches the graph as is), otherwise the edges and vertices GATK removes.
+///
+/// GATK's `parentVertices` is never popped, so it is a visited set: every edge to an already
+/// visited vertex is cut (back edges and cross edges alike), and a vertex whose first visit
+/// reaches no sink is removed. Sinks are checked before they are marked visited.
+pub(crate) fn gatk_cycle_cut(
+    graph: &SeqGraph,
+    source: usize,
+    sinks: &HashSet<usize>,
+) -> Option<(HashSet<(usize, usize)>, HashSet<usize>)> {
+    if !seq_graph_has_cycle(graph) {
+        return None;
+    }
+    fn walk(
+        graph: &SeqGraph,
+        v: usize,
+        sinks: &HashSet<usize>,
+        edges: &mut HashSet<(usize, usize)>,
+        vertices: &mut HashSet<usize>,
+        visited: &mut HashSet<usize>,
+    ) -> bool {
+        if sinks.contains(&v) {
+            return true;
+        }
+        visited.insert(v);
+        let mut reaches = false;
+        for child in graph.outgoing_nodes(v) {
+            if visited.contains(&child) {
+                edges.insert((v, child));
+            } else {
+                let r = walk(graph, child, sinks, edges, vertices, visited);
+                reaches = reaches || r;
+            }
+        }
+        if !reaches {
+            vertices.insert(v);
+        }
+        reaches
+    }
+    let mut edges = HashSet::new();
+    let mut vertices = HashSet::new();
+    let mut visited = HashSet::new();
+    walk(
+        graph,
+        source,
+        sinks,
+        &mut edges,
+        &mut vertices,
+        &mut visited,
+    );
+    Some((edges, vertices))
 }
 
 /// Production Peak-RSS caps on SeqGraph k-best (absent from Java
@@ -720,6 +813,17 @@ pub fn find_best_haplotypes_seq_graph_forensic(
         .reference_sink_vertex()
         .ok_or_else(|| GatkError::algorithm("seq kbest forensic: no reference sink vertex"))?;
     let sinks: HashSet<usize> = HashSet::from([sink]);
+    // GATK `KBestHaplotypeFinder.removeCyclesIfNecessary`: on a graph with a cycle, search a
+    // copy without the edges and vertices `removeCyclesAndVerticesThatDontLeadToSinks` drops.
+    let cut = gatk_cycle_cut(graph, source, &sinks);
+    let allowed = |from: usize, to: usize| -> bool {
+        match &cut {
+            None => true,
+            Some((edges, vertices)) => {
+                !edges.contains(&(from, to)) && !vertices.contains(&from) && !vertices.contains(&to)
+            }
+        }
+    };
 
     let mut result = Vec::new();
     let mut heap: BinaryHeap<HeapItem> = BinaryHeap::new();
@@ -804,7 +908,8 @@ pub fn find_best_haplotypes_seq_graph_forensic(
         if vertex_counts[path.last] < vertex_visit_limit {
             vertex_counts[path.last] += 1;
             expansions += 1;
-            let outs = graph.outgoing_nodes(path.last);
+            let mut outs = graph.outgoing_nodes(path.last);
+            outs.retain(|&t| allowed(path.last, t));
             let total: u32 = outs
                 .iter()
                 .filter_map(|&t| graph.edge_support(path.last, t))
@@ -941,6 +1046,28 @@ pub fn find_best_haplotypes_seq_graph_forensic(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cyclic_graph_is_searched_without_gatk_cycle_cut_edges() {
+        // rust_only_05 after the first simplify: ref 637 -> G75 -> 638, alt 637 -> A75 -> 638
+        // with a self-loop A75 -> A75. GATK cuts the self-loop and finds exactly two paths.
+        let mut g = crate::seq_graph::SeqGraph::empty_for_test(10);
+        let src = g.add_seq_vertex(b"AAAA".to_vec());
+        let refm = g.add_seq_vertex(b"GCCC".to_vec());
+        let alt = g.add_seq_vertex(b"ACCC".to_vec());
+        let snk = g.add_seq_vertex(b"TTTT".to_vec());
+        g.add_or_update_edge(src, refm, 1, true);
+        g.add_or_update_edge(src, alt, 24, false);
+        g.add_or_update_edge(alt, snk, 8, false);
+        g.add_or_update_edge(alt, alt, 2, false);
+        g.add_or_update_edge(refm, snk, 1, true);
+        let sinks = std::collections::HashSet::from([snk]);
+        let (edges, vertices) = super::gatk_cycle_cut(&g, src, &sinks).expect("cyclic");
+        assert_eq!(edges, std::collections::HashSet::from([(alt, alt)]));
+        assert!(vertices.is_empty());
+        let paths = super::find_best_haplotypes_seq_graph(&g, 128).unwrap();
+        assert_eq!(paths.len(), 2);
+    }
+
     use super::*;
     use crate::assembly::AssemblyGraph;
 
