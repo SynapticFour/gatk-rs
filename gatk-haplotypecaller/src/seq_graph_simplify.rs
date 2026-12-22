@@ -316,13 +316,26 @@ fn try_merge_common_suffices(graph: &mut SeqGraph, bottom: usize) -> bool {
     for &p in &prevs {
         in_copies.extend(graph.edges_into(p));
     }
-    let out_copies = graph.edges_from(bottom);
     let new_v = graph.add_seq_vertex(merged_seq);
+    // Java `SharedSequenceMerger.merge` uses jgrapht `addEdge` on a graph without multi-edges:
+    // an edge that already exists is left as it is (first copy wins, no summing).
+    let mut added: HashSet<(usize, usize)> = HashSet::new();
+    let mut out_copies = graph.edges_from(bottom);
     for (from, sup, is_ref) in in_copies {
-        graph.add_or_update_edge(from, new_v, sup, is_ref);
+        if added.insert((from, new_v)) {
+            graph.add_or_update_edge(from, new_v, sup, is_ref);
+            // Java reads `outgoingEdgesOf(v)` after this loop, so an edge bottom -> new_v added
+            // here (a prev fed by bottom: a cycle) is copied too and becomes the self-loop
+            // new_v -> new_v.
+            if from == bottom {
+                out_copies.push((new_v, sup, is_ref));
+            }
+        }
     }
     for (to, sup, is_ref) in out_copies {
-        graph.add_or_update_edge(new_v, to, sup, is_ref);
+        if added.insert((new_v, to)) {
+            graph.add_or_update_edge(new_v, to, sup, is_ref);
+        }
     }
 
     let mut remove: HashSet<usize> = prevs.iter().copied().collect();
@@ -638,6 +651,43 @@ mod tests {
         let n = g.node_count();
         let _ = simplify_graph_full(&mut g);
         assert!(g.node_count() > 0 && g.node_count() <= n + 5);
+    }
+
+    #[test]
+    fn merge_common_suffices_keeps_cycle_as_self_loop_like_gatk() {
+        // rust_only_05 (chr21:46808884): top -> a -> mid, mid -> b -> mid (a, b same sequence),
+        // mid -> out. GATK's SharedSequenceMerger copies mid's out-edges after adding
+        // mid -> new, so the cycle survives as new -> new with b's in-edge weight.
+        let mut g = SeqGraph::empty_for_test(10);
+        let top = g.add_seq_vertex(b"TTTTT".to_vec());
+        let a = g.add_seq_vertex(b"ACGT".to_vec());
+        let b = g.add_seq_vertex(b"ACGT".to_vec());
+        let mid = g.add_seq_vertex(b"GGGG".to_vec());
+        let out = g.add_seq_vertex(b"CCCC".to_vec());
+        g.add_or_update_edge(top, a, 24, false);
+        g.add_or_update_edge(a, mid, 22, false);
+        g.add_or_update_edge(b, mid, 3, false);
+        g.add_or_update_edge(mid, b, 2, false);
+        g.add_or_update_edge(mid, out, 8, false);
+        assert!(try_merge_common_suffices(&mut g, mid));
+        let edges: Vec<(Vec<u8>, Vec<u8>, u32)> = g
+            .edges_pub()
+            .iter()
+            .map(|e| {
+                (
+                    g.vertex_sequence(e.from).to_vec(),
+                    g.vertex_sequence(e.to).to_vec(),
+                    e.support,
+                )
+            })
+            .collect();
+        assert!(
+            edges.contains(&(b"ACGTGGGG".to_vec(), b"ACGTGGGG".to_vec(), 2)),
+            "{edges:?}"
+        );
+        assert!(edges.contains(&(b"TTTTT".to_vec(), b"ACGTGGGG".to_vec(), 24)));
+        assert!(edges.contains(&(b"ACGTGGGG".to_vec(), b"CCCC".to_vec(), 8)));
+        assert_eq!(edges.len(), 3);
     }
 
     #[test]

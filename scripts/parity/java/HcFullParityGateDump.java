@@ -6875,12 +6875,31 @@ public final class HcFullParityGateDump {
         return fromSource;
     }
 
+    private static String seqLabel(final String t) {
+        return t.length() <= 24 ? t.length() + ":" + t
+                : t.length() + ":" + t.substring(0, 12) + ".." + t.substring(t.length() - 12);
+    }
+
+    /** Edge list of a small sequence graph on stderr, matching gatk-rs dump_seq_struct. */
+    private static void dumpSeqStruct(final String stage, final SeqGraph graph) {
+        if (System.getenv("GATK_RS_DANGLING_TRACE") == null || graph.vertexSet().size() > 16) {
+            return;
+        }
+        for (final BaseEdge e : graph.edgeSet()) {
+            System.err.println("seq_struct\t" + stage + "\t"
+                    + seqLabel(graph.getEdgeSource(e).getSequenceString()) + "\t"
+                    + seqLabel(graph.getEdgeTarget(e).getSequenceString()) + "\t"
+                    + e.getMultiplicity() + "\t" + e.isRef());
+        }
+    }
+
     private static AssemblyStageRow seqStageRow(
             final String stage,
             final SeqGraph graph,
             final byte[] refBases,
             final int maxHaps)
             throws Exception {
+        dumpSeqStruct(stage, graph);
         final Set<SeqVertex> spine = seqRefSpineVertices(graph);
         int branchSpine = 0;
         int branchAll = 0;

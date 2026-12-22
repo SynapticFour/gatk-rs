@@ -93,8 +93,12 @@ for entry in "${stages[@]}"; do
         tail -n +2 "${out}/diff_${stage}.txt"
         grep -h '^dangling_reason' "${out}/rust_${stage}.err" 2>/dev/null | cut -c1-200 | head -n 8
         # Head-merge inputs on both sides, where they differ.
-        diff <(grep -h '^dangling_detail' "${out}/java_${stage}.err" 2>/dev/null | sort) \
-             <(grep -h '^dangling_detail' "${out}/rust_${stage}.err" 2>/dev/null | sort) | grep '^[<>]' | cut -c1-900 | head -n 40
+        diff <(grep -hE '^(dangling_detail|seq_struct)' "${out}/java_${stage}.err" 2>/dev/null | sort) \
+             <(grep -hE '^(dangling_detail|seq_struct)' "${out}/rust_${stage}.err" 2>/dev/null | sort) | grep '^[<>]' | cut -c1-900 | head -n 40
+        # The small graph both sides agree on before simplification (context for seq_struct diffs).
+        grep -h $'^seq_struct\tafter_zip_orphans_prune' "${out}/java_${stage}.err" 2>/dev/null | sed 's/^/= /' | cut -c1-300 | head -n 20
+        # Rust's first simplify, step by step (GATK has no per-step dump).
+        grep -h $'^seq_struct\tsimplify[0-9]' "${out}/rust_${stage}.err" 2>/dev/null | sed 's/^/R /' | cut -c1-300 | head -n 120
       } >&2
     fi
   fi

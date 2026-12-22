@@ -243,6 +243,33 @@ fn seq_whole_graph_metrics(graph: &SeqGraph) -> (usize, usize) {
     (branch, non_ref_edges)
 }
 
+/// Short vertex label: length, first and last 12 bases.
+fn seq_label(b: &[u8]) -> String {
+    let t = String::from_utf8_lossy(b);
+    if b.len() <= 24 {
+        format!("{}:{t}", b.len())
+    } else {
+        format!("{}:{}..{}", b.len(), &t[..12], &t[t.len() - 12..])
+    }
+}
+
+/// Edge list of a small sequence graph on stderr (with GATK_RS_DANGLING_TRACE), for the ladder
+/// to diff against GATK's.
+fn dump_seq_struct(stage: &str, graph: &SeqGraph) {
+    if std::env::var_os("GATK_RS_DANGLING_TRACE").is_none() || graph.node_count() > 16 {
+        return;
+    }
+    for e in graph.edges_pub() {
+        eprintln!(
+            "seq_struct\t{stage}\t{}\t{}\t{}\t{}",
+            seq_label(graph.vertex_sequence(e.from)),
+            seq_label(graph.vertex_sequence(e.to)),
+            e.support,
+            e.is_ref
+        );
+    }
+}
+
 fn record_seq_stage(
     rows: &mut Vec<AssemblyStageRow>,
     stage: &'static str,
@@ -250,6 +277,7 @@ fn record_seq_stage(
     ref_bytes: &[u8],
     paths: &[crate::kbest_haplotype::KBestPath],
 ) {
+    dump_seq_struct(stage, graph);
     let spine = seq_ref_spine_vertices(graph);
     let (spine_n, branch, non_ref_e) = seq_spine_metrics(graph, &spine);
     let (branch_all, non_ref_all) = seq_whole_graph_metrics(graph);
@@ -617,7 +645,12 @@ fn probe_k85_stages(
         &paths1,
     );
 
-    seq.simplify_graph();
+    // Same steps as `simplify_graph`; per-substep edge lists for the ladder (trace env only).
+    let mut sub = 0usize;
+    crate::seq_graph_simplify::traced_simplify_graph_full(&mut seq, |stage, g| {
+        sub += 1;
+        dump_seq_struct(&format!("simplify{sub:02}_{stage}"), g);
+    });
     let paths2 = find_best_haplotypes_seq_graph(&seq, args.num_best_haplotypes_per_graph)
         .unwrap_or_default();
     record_seq_stage(&mut rows, "after_first_simplify", &seq, ref_bytes, &paths2);

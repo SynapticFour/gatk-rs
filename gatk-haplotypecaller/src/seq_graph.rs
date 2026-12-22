@@ -88,6 +88,17 @@ pub struct SeqGraph {
 }
 
 impl SeqGraph {
+    #[cfg(test)]
+    pub(crate) fn empty_for_test(kmer_size: usize) -> Self {
+        SeqGraph {
+            kmer_size,
+            vertices: Vec::new(),
+            edges: Vec::new(),
+            outgoing: HashMap::new(),
+            incoming: HashMap::new(),
+        }
+    }
+
     pub fn from_assembly_graph(graph: &AssemblyGraph) -> Self {
         let kmer_size = graph.kmer_size;
         let mut vertices = Vec::new();
