@@ -18,7 +18,7 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-12-22T17:05:50.957341346+00:00",
+          "created_utc": "2026-12-22T18:55:38.758238960+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
@@ -65,12 +65,12 @@
             "query_label": "rust",
             "stratum": "*",
             "snp": {
-              "precision": 0.970587,
+              "precision": 0.970595,
               "recall": 0.992751,
-              "f1": 0.981544,
+              "f1": 0.981548,
               "truth_tp": 114771,
               "truth_fn": 838,
-              "query_fp": 3479
+              "query_fp": 3478
             },
             "indel": {
               "precision": 0.935863,
@@ -88,9 +88,9 @@
             "stratum": "*",
             "class": "SNP",
             "java_f1": 0.980067,
-            "rust_f1": 0.981544,
-            "delta": 0.0014769999999999506,
-            "abs_delta": 0.0014769999999999506,
+            "rust_f1": 0.981548,
+            "delta": 0.0014809999999999546,
+            "abs_delta": 0.0014809999999999546,
             "within_threshold": true
           },
           {
@@ -105,12 +105,12 @@
         ],
         "direct_compare": {
           "java_sites": 203108,
-          "rust_sites": 192999,
+          "rust_sites": 192997,
           "identical_sites": 0,
           "allele_match_gt_mismatch": 3681,
-          "format_mismatch_same_gt": 184974,
-          "java_only": 14453,
-          "rust_only": 4344
+          "format_mismatch_same_gt": 184973,
+          "java_only": 14454,
+          "rust_only": 4343
         },
         "gate_passed": false,
         "max_abs_delta": 0.054357999999999906,
