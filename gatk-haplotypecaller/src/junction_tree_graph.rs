@@ -174,6 +174,8 @@ struct JunctionTreeGraphBuilder {
     kmer_to_vertex: BTreeMap<Vec<u8>, usize>,
     nodes: Vec<Vec<u8>>,
     edges: HashMap<(usize, usize), ThreadingEdge>,
+    /// Creation order of each edge (GATK keeps a vertex's edges in insertion order).
+    edge_order: HashMap<(usize, usize), u64>,
     edge_is_ref: HashSet<(usize, usize)>,
     ref_nodes: HashSet<usize>,
     ref_source_kmer: Option<Vec<u8>>,
@@ -412,6 +414,8 @@ impl JunctionTreeGraphBuilder {
         } else {
             self.edges
                 .insert((from, to), ThreadingEdge::new(delta, 1, is_ref));
+            let seq = self.edge_order.len() as u64;
+            self.edge_order.insert((from, to), seq);
             self.outgoing.entry(from).or_default().insert(to);
             self.incoming.entry(to).or_default().insert(from);
             if is_ref {
@@ -673,6 +677,7 @@ impl JunctionTreeGraphBuilder {
             self.ref_nodes.clone(),
             ref_source_kmer,
         );
+        graph.set_edge_order(&self.edge_order);
         graph.cleanup_isolated_nodes();
         let ref_kmer_path: Vec<Vec<u8>> = self
             .reference_path
@@ -810,6 +815,7 @@ pub fn build_junction_tree_graph_from_ref_and_reads(
         kmer_to_vertex: BTreeMap::new(),
         nodes: Vec::new(),
         edges: HashMap::new(),
+        edge_order: HashMap::new(),
         edge_is_ref: HashSet::new(),
         ref_nodes: HashSet::new(),
         ref_source_kmer: None,

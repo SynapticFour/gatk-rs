@@ -138,6 +138,10 @@ pub struct AssemblyGraph {
     pruning_edges: HashMap<(usize, usize), u32>,
     /// Vertices outside [`Self::kmer_to_id`] (GATK vertices added without the k-mer map).
     unindexed: HashSet<usize>,
+    /// Creation order of edges: GATK iterates a vertex's edges in insertion order, which
+    /// decides ties (heaviest edge) and the first reference predecessor.
+    edge_order: HashMap<(usize, usize), u64>,
+    next_edge_seq: u64,
 }
 
 impl AssemblyGraph {
@@ -179,6 +183,33 @@ impl AssemblyGraph {
             ref_source_kmer,
             pruning_edges,
             unindexed: HashSet::new(),
+            edge_order: HashMap::new(),
+            next_edge_seq: 0,
+        }
+    }
+
+    /// Edge creation order from the threading graph (edges missing there sort after it).
+    pub(crate) fn set_edge_order(&mut self, order: &HashMap<(usize, usize), u64>) {
+        self.edge_order = self
+            .edges
+            .keys()
+            .filter_map(|k| order.get(k).map(|&s| (*k, s)))
+            .collect();
+        self.next_edge_seq = order.values().copied().max().map_or(0, |m| m + 1);
+    }
+
+    /// Position of the edge in creation order (unknown edges last).
+    pub(crate) fn edge_order(&self, from: usize, to: usize) -> u64 {
+        self.edge_order
+            .get(&(from, to))
+            .copied()
+            .unwrap_or(u64::MAX)
+    }
+
+    fn note_new_edge(&mut self, from: usize, to: usize) {
+        if !self.edge_order.contains_key(&(from, to)) {
+            self.edge_order.insert((from, to), self.next_edge_seq);
+            self.next_edge_seq += 1;
         }
     }
 
@@ -221,6 +252,7 @@ impl AssemblyGraph {
         total: u32,
         pruning: u32,
     ) {
+        self.note_new_edge(from, to);
         let e = self.edges.entry((from, to)).or_insert(0);
         *e = e.saturating_add(total);
         if !self.pruning_edges.is_empty() {
@@ -237,6 +269,7 @@ impl AssemblyGraph {
     }
 
     pub(crate) fn add_edge_support(&mut self, from: usize, to: usize, support: u32) {
+        self.note_new_edge(from, to);
         let e = self.edges.entry((from, to)).or_insert(0);
         *e = e.saturating_add(support);
         if !self.pruning_edges.is_empty() {
@@ -452,6 +485,7 @@ impl AssemblyGraph {
 
     pub(crate) fn remove_edge(&mut self, from: usize, to: usize) {
         self.edges.remove(&(from, to));
+        self.edge_order.remove(&(from, to));
         self.pruning_edges.remove(&(from, to));
         if let Some(out) = self.outgoing.get_mut(&from) {
             out.remove(&to);
@@ -653,6 +687,7 @@ impl AssemblyGraph {
         self.ref_edges.clear();
         self.outgoing.clear();
         self.incoming.clear();
+        let old_edge_order = std::mem::take(&mut self.edge_order);
         self.edges.reserve(old_edges.len());
         if !old_pruning_edges.is_empty() {
             self.pruning_edges.reserve(old_pruning_edges.len());
@@ -660,6 +695,9 @@ impl AssemblyGraph {
         for ((from, to), support) in old_edges {
             if let (Some(&nf), Some(&nt)) = (remap.get(&from), remap.get(&to)) {
                 self.edges.insert((nf, nt), support);
+                if let Some(&o) = old_edge_order.get(&(from, to)) {
+                    self.edge_order.insert((nf, nt), o);
+                }
                 if let Some(&p) = old_pruning_edges.get(&(from, to)) {
                     self.pruning_edges.insert((nf, nt), p);
                 }
