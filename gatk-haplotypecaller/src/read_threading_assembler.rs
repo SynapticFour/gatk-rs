@@ -288,6 +288,10 @@ pub fn supplement_p12_cluster_coupled_haplotypes(
     reads: &[AssemblyRead],
     args: &ReadThreadingAssemblerArgs,
 ) -> GatkResult<()> {
+    // EXPERIMENT: no Rust-only RT supplement (GATK has none).
+    if std::env::var("GATK_RS_RT_SUPPLEMENT").map_or(true, |v| v != "1") {
+        return Ok(());
+    }
     let Some(ctx) = args.scoring.as_ref() else {
         return Ok(());
     };
@@ -1024,6 +1028,7 @@ fn assemble_from_ref_and_reads_rt_graph(
     });
     supplement_p12_cluster_coupled_haplotypes(&mut fail, reference, reads, args)?;
     if args.scoring.is_some()
+        && std::env::var("GATK_RS_RT_SUPPLEMENT").is_ok_and(|v| v == "1")
         && !haplotypes_have_alt_bases(&fail.haplotypes, reference.bases.as_slice())
         && !haplotypes_have_indel_cigar(&fail.haplotypes)
     {
@@ -1237,7 +1242,9 @@ fn assemble_from_ref_and_reads_seq_graph(
     // alt bubble often appears at a non-min k-mer (e.g. k=10) while min variation k-mer is
     // ref-only. Peak-RSS on bushy loci is gated by early-stop once alts appear inside
     // [`merge_rt_kbest_pre_remove_paths_at_kmer`], not by dropping the walk.
-    merge_rt_kbest_pre_remove_paths(reference, reads, args, &variation_kmers, &mut haplotypes)?;
+    if std::env::var("GATK_RS_RT_SUPPLEMENT").is_ok_and(|v| v == "1") {
+        merge_rt_kbest_pre_remove_paths(reference, reads, args, &variation_kmers, &mut haplotypes)?;
+    }
     crate::runtime_config::rss_trace_checkpoint(
         "after_merge_rt",
         &format!("haps={}", haplotypes.len()),
