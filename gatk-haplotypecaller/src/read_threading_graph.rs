@@ -114,6 +114,8 @@ pub struct ReadThreadingGraphBuilder {
     unique_kmers: HashMap<KmerKey, usize>,
     nodes: Vec<Arc<[u8]>>,
     edges: HashMap<(usize, usize), ThreadingEdge>,
+    /// Creation order of each edge (GATK iterates a vertex's edges in insertion order).
+    edge_order: HashMap<(usize, usize), u64>,
     edge_is_ref: HashSet<(usize, usize)>,
     ref_nodes: HashSet<usize>,
     ref_source_kmer: Option<Arc<[u8]>>,
@@ -140,6 +142,7 @@ impl ReadThreadingGraphBuilder {
             unique_kmers: HashMap::new(),
             nodes: Vec::new(),
             edges: HashMap::new(),
+            edge_order: HashMap::new(),
             edge_is_ref: HashSet::new(),
             ref_nodes: HashSet::new(),
             ref_source_kmer: None,
@@ -309,6 +312,8 @@ impl ReadThreadingGraphBuilder {
                 (from, to),
                 ThreadingEdge::new(delta, self.num_pruning_samples, is_ref),
             );
+            let seq = self.edge_order.len() as u64;
+            self.edge_order.insert((from, to), seq);
             self.outgoing.entry(from).or_default().insert(to);
             self.incoming.entry(to).or_default().insert(from);
             if is_ref {
@@ -457,7 +462,7 @@ impl ReadThreadingGraphBuilder {
             edges.insert((from, to), e.total());
             pruning_edges.insert((from, to), e.pruning_multiplicity());
         }
-        AssemblyGraph::from_threading_build(
+        let mut graph = AssemblyGraph::from_threading_build(
             self.kmer_size,
             nodes,
             kmer_to_id,
@@ -468,7 +473,9 @@ impl ReadThreadingGraphBuilder {
             self.edge_is_ref,
             self.ref_nodes,
             self.ref_source_kmer,
-        )
+        );
+        graph.set_edge_order(&self.edge_order);
+        graph
     }
 
     pub fn into_assembly_graph_with_summary(

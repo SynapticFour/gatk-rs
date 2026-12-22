@@ -846,20 +846,27 @@ impl AssemblyGraph {
         self.edge_support(from, to).is_some()
     }
 
+    /// GATK `getHeaviestIncomingEdge`: highest total multiplicity; `Stream.max` keeps the first
+    /// of equal edges in the vertex's edge order (insertion order).
     fn heaviest_incoming(&self, v: usize) -> Option<(usize, u32)> {
-        let preds = self.incoming_nodes(v);
-        preds
+        let mut preds: Vec<(usize, u32)> = self
+            .incoming_nodes(v)
             .into_iter()
             .filter_map(|p| self.edge_support(p, v).map(|s| (p, s)))
-            .max_by_key(|(_, s)| *s)
+            .collect();
+        preds.sort_by_key(|&(p, _)| self.edge_order(p, v));
+        first_max(preds)
     }
 
+    /// GATK `getHeaviestOutgoingEdge`, same tie rule as [`Self::heaviest_incoming`].
     fn heaviest_outgoing(&self, v: usize) -> Option<(usize, u32)> {
-        let outs = self.outgoing_nodes(v);
-        outs.into_iter()
-            .filter_map(|t| self.edge_support(v, t).map(|s| (v, t, s)))
-            .max_by(|a, b| a.2.cmp(&b.2))
-            .map(|(_, t, s)| (t, s))
+        let mut outs: Vec<(usize, u32)> = self
+            .outgoing_nodes(v)
+            .into_iter()
+            .filter_map(|t| self.edge_support(v, t).map(|s| (t, s)))
+            .collect();
+        outs.sort_by_key(|&(t, _)| self.edge_order(v, t));
+        first_max(outs)
     }
 
     fn has_incident_ref_in(&self, v: usize) -> bool {
@@ -1092,12 +1099,10 @@ impl AssemblyGraph {
     /// nodes here are ordered by id, not insertion, so take the reference edge first. Without
     /// it, a read edge from another reference vertex (e.g. in a poly-A run) could be taken.
     fn prev_reference_vertex(&self, v: usize) -> Option<usize> {
-        let incoming = self.incoming_nodes(v);
-        incoming
-            .iter()
-            .copied()
-            .find(|&p| self.is_ref_node(p) && self.edge_is_ref(p, v))
-            .or_else(|| incoming.into_iter().find(|&p| self.is_ref_node(p)))
+        let mut incoming = self.incoming_nodes(v);
+        // Edge insertion order where known (as GATK iterates); otherwise the reference edge first.
+        incoming.sort_by_key(|&p| (self.edge_order(p, v), u8::from(!self.edge_is_ref(p, v))));
+        incoming.into_iter().find(|&p| self.is_ref_node(p))
     }
 
     fn reference_path_from(
@@ -2473,3 +2478,14 @@ pub fn apply_dangling_merge_haplotypes(
 #[cfg(test)]
 #[path = "../tests/dangling_recovery/assembly_dangling_recovery_tests.rs"]
 mod tests;
+
+/// First entry with the highest weight (Java `Stream.max` keeps the first of equals).
+fn first_max(items: Vec<(usize, u32)>) -> Option<(usize, u32)> {
+    let mut best: Option<(usize, u32)> = None;
+    for (n, w) in items {
+        if best.is_none_or(|(_, bw)| w > bw) {
+            best = Some((n, w));
+        }
+    }
+    best
+}
