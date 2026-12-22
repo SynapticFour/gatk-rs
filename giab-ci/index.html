@@ -17,16 +17,16 @@ footer { margin-top: 2rem; color: #556; font-size: 0.85rem; }
 </head>
 <body>
 <h1>gatk-rs · GIAB equivalence dashboard</h1>
-<p class="scope"><strong>Scope:</strong> CHR20-21: full chromosomes 20 and 21 only.</p>
+<p class="scope"><strong>Scope:</strong> CI-SUBSET (default “genome-wide” in this repo): FULL chr20 + FULL chr21 + one 50kb probe on each other autosome. Not all bases of chr1–19/22.</p>
 <p>Run: <code>/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci</code><br/>
-Generated (UTC): 2026-12-22T07:54:15Z</p>
+Generated (UTC): 2026-12-22T12:23:35Z</p>
 <table>
 <thead><tr>
 <th>Sample</th><th>Mode</th><th>Gate</th><th>Max|ΔF1|</th>
 <th>Java wall</th><th>Java RSS</th><th>Rust wall</th><th>Rust RSS</th>
 </tr></thead>
 <tbody>
-<tr class='fail'><td>HG001</td><td>chr20-21</td><td>FAIL</td><td>0.0540</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr class='fail'><td>HG001</td><td>ci-subset</td><td>FAIL</td><td>0.0544</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
 </tbody>
 </table>
 <footer>
