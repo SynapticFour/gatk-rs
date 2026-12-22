@@ -113,7 +113,12 @@ impl SeqGraph {
         let mut edges = Vec::new();
         let mut outgoing: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut incoming: HashMap<usize, Vec<usize>> = HashMap::new();
-        for e in graph.edges_sorted() {
+        // GATK `toSequenceGraph` walks `edgeSet()`, which jgrapht keeps in insertion order, so
+        // every vertex's outgoing/incoming lists follow the threading graph's edge creation
+        // order (ties and unknown edges fall back to (from, to) order).
+        let mut ordered = graph.edges_sorted();
+        ordered.sort_by_key(|e| graph.edge_order(e.from, e.to));
+        for e in ordered {
             let from = *id_map.get(&e.from).expect("edge from");
             let to = *id_map.get(&e.to).expect("edge to");
             let is_ref = graph.edge_is_ref(e.from, e.to);
