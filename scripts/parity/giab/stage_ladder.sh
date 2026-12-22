@@ -102,6 +102,10 @@ for entry in "${stages[@]}"; do
       } >&2
     fi
   fi
+  if [[ "${status}" == "diff" && "${stage}" == assembly-region-haplotypes ]]; then
+    { echo "--- ${fx}: haplotypes that only one side has ---"
+      python3 "${here}/giab/hap_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --max 8 2>&1 | cut -c1-400; } >&2
+  fi
   if [[ "${status}" == error ]]; then
     { echo "--- ${fx}: ${stage} dump failed ---"; for e in "${out}/java_${stage}.err" "${out}/rust_${stage}.err"; do echo "${e##*/}:"; { grep -m 3 -E 'Exception|Error|error' "${e}" || tail -n 3 "${e}"; } | cut -c1-240; done; } >&2
   fi

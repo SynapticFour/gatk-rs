@@ -159,10 +159,25 @@ impl Eq for HeapItem {}
 /// cuts avoid per-edge `Vec` allocs and fold isolated cleanup into one remapping pass.
 ///
 /// # Complexity
-/// `find_cycle_guilty` must memoize per-vertex `reaches_sink`. Without memoization a bushy
-/// DAG (many diamond merges) is exponential in path count — NA12878 `20:47131737-47131971`
-/// hung for the full 6h CI job after `rt_graph_built` and before `kbest_begin`.
-pub fn graph_for_kbest(mut graph: AssemblyGraph) -> Result<AssemblyGraph, AssemblyGraph> {
+/// `find_cycle_guilty_stack` must memoize per-vertex `reaches_sink`: without it a bushy DAG
+/// is exponential in path count (NA12878 `20:47131737-47131971` hung a 6 h CI job). The GATK
+/// walk (`find_cycle_guilty`) expands each vertex once and needs no memo.
+pub fn graph_for_kbest(graph: AssemblyGraph) -> Result<AssemblyGraph, AssemblyGraph> {
+    graph_for_kbest_mode(graph, false)
+}
+
+/// Cycle cut exactly as GATK `KBestHaplotypeFinder.removeCyclesAndVerticesThatDontLeadToSinks`
+/// (visited set, edge insertion order). Used where Rust mirrors Java's k-best on the
+/// threading graph (stage dumps). Production assembly keeps [`graph_for_kbest`]: with this
+/// cut, GIAB chr21 window 33 ran > 75 min instead of 4 (run 51077781152), not yet understood.
+pub fn graph_for_kbest_gatk(graph: AssemblyGraph) -> Result<AssemblyGraph, AssemblyGraph> {
+    graph_for_kbest_mode(graph, true)
+}
+
+fn graph_for_kbest_mode(
+    mut graph: AssemblyGraph,
+    gatk_visited_set: bool,
+) -> Result<AssemblyGraph, AssemblyGraph> {
     if !graph.has_cycle() {
         return Ok(graph);
     }
@@ -179,18 +194,31 @@ pub fn graph_for_kbest(mut graph: AssemblyGraph) -> Result<AssemblyGraph, Assemb
     }
     let mut edges_to_remove = HashSet::new();
     let mut vertices_to_remove = HashSet::new();
-    let mut on_path = vec![false; n];
-    // Memo: None = unvisited as a finished subtree; Some(reaches_sink).
-    let mut reaches_sink_memo: Vec<Option<bool>> = vec![None; n];
-    let found_path = find_cycle_guilty(
-        &graph,
-        source,
-        &is_sink,
-        &mut edges_to_remove,
-        &mut vertices_to_remove,
-        &mut on_path,
-        &mut reaches_sink_memo,
-    );
+    let found_path = if gatk_visited_set {
+        // GATK's `parentVertices` is never popped: a visited set.
+        let mut visited = vec![false; n];
+        find_cycle_guilty(
+            &graph,
+            source,
+            &is_sink,
+            &mut edges_to_remove,
+            &mut vertices_to_remove,
+            &mut visited,
+        )
+    } else {
+        let mut on_path = vec![false; n];
+        // Memo: None = unvisited as a finished subtree; Some(reaches_sink).
+        let mut reaches_sink_memo: Vec<Option<bool>> = vec![None; n];
+        find_cycle_guilty_stack(
+            &graph,
+            source,
+            &is_sink,
+            &mut edges_to_remove,
+            &mut vertices_to_remove,
+            &mut on_path,
+            &mut reaches_sink_memo,
+        )
+    };
     if !found_path || (edges_to_remove.is_empty() && vertices_to_remove.is_empty()) {
         return Err(graph);
     }
@@ -202,7 +230,7 @@ pub fn graph_for_kbest(mut graph: AssemblyGraph) -> Result<AssemblyGraph, Assemb
     Ok(graph)
 }
 
-fn find_cycle_guilty(
+fn find_cycle_guilty_stack(
     graph: &AssemblyGraph,
     current: usize,
     is_sink: &[bool],
@@ -226,7 +254,7 @@ fn find_cycle_guilty(
     for to in graph.outgoing_targets(current) {
         if to < on_path.len() && on_path[to] {
             edges_to_remove.insert((current, to));
-        } else if find_cycle_guilty(
+        } else if find_cycle_guilty_stack(
             graph,
             to,
             is_sink,
@@ -246,6 +274,49 @@ fn find_cycle_guilty(
     }
     if current < reaches_sink_memo.len() {
         reaches_sink_memo[current] = Some(reaches_sink);
+    }
+    reaches_sink
+}
+
+/// GATK `KBestHaplotypeFinder.findGuiltyVerticesAndEdgesToRemoveCycles`. Its
+/// `parentVertices` set is never popped, so it is a visited set: every edge to an already
+/// visited vertex is cut (back edges and cross edges alike), and a vertex whose first visit
+/// reaches no sink is removed. Sinks return before they are marked visited. Each vertex is
+/// expanded once, so the walk is linear in the graph size.
+fn find_cycle_guilty(
+    graph: &AssemblyGraph,
+    current: usize,
+    is_sink: &[bool],
+    edges_to_remove: &mut HashSet<(usize, usize)>,
+    vertices_to_remove: &mut HashSet<usize>,
+    visited: &mut [bool],
+) -> bool {
+    if current < is_sink.len() && is_sink[current] {
+        return true;
+    }
+    if current < visited.len() {
+        visited[current] = true;
+    }
+    let mut reaches_sink = false;
+    // jgrapht `outgoingEdgesOf` is in edge insertion order.
+    let mut outs: Vec<usize> = graph.outgoing_targets(current).collect();
+    outs.sort_by_key(|&t| graph.edge_order(current, t));
+    for to in outs {
+        if to < visited.len() && visited[to] {
+            edges_to_remove.insert((current, to));
+        } else if find_cycle_guilty(
+            graph,
+            to,
+            is_sink,
+            edges_to_remove,
+            vertices_to_remove,
+            visited,
+        ) {
+            reaches_sink = true;
+        }
+    }
+    if !reaches_sink {
+        vertices_to_remove.insert(current);
     }
     reaches_sink
 }
@@ -342,7 +413,7 @@ fn find_best_haplotypes_inner(
     // Borrow when possible; only clone for cycle stripping (find_best_haplotypes public API).
     let owned;
     let graph: &AssemblyGraph = if strip_cycles {
-        owned = match graph_for_kbest(graph.clone()) {
+        owned = match graph_for_kbest_gatk(graph.clone()) {
             Ok(g) => g,
             Err(g) => g, // preserve cyclic topology when strip fails
         };
@@ -607,5 +678,34 @@ mod tests {
             t0.elapsed().as_secs() < 2,
             "cycle-strip on bushy diamond ladder must finish quickly (memoization)"
         );
+    }
+
+    #[test]
+    fn graph_for_kbest_cuts_cross_edges_like_gatk() {
+        // src -> a -> m -> snk (ref), src -> b -> m, m -> x -> m (cycle). GATK's visited set
+        // cuts x -> m (cycle) and also b -> m (m already visited), then drops x and b,
+        // which no longer reach the sink.
+        let mut g = AssemblyGraph::new(3).unwrap();
+        let src = g.ensure_node(b"AAC");
+        let a = g.ensure_node(b"ACG");
+        let b = g.ensure_node(b"ACT");
+        let m = g.ensure_node(b"CGT");
+        let snk = g.ensure_node(b"GTA");
+        let x = g.ensure_node(b"TTT");
+        for (f, t) in [(src, a), (a, m), (m, snk), (src, b), (b, m), (m, x), (x, m)] {
+            g.add_edge_support(f, t, 1);
+        }
+        for (f, t) in [(src, a), (a, m), (m, snk)] {
+            g.ref_edges.insert((f, t));
+            g.ref_nodes.insert(f);
+            g.ref_nodes.insert(t);
+        }
+        g.ref_source_kmer = Some(std::sync::Arc::from(b"AAC".as_slice()));
+        assert!(g.has_cycle());
+        let cut = graph_for_kbest_gatk(g).expect("cut");
+        assert_eq!(cut.node_count(), 4);
+        assert!(!cut.has_cycle());
+        let paths = find_best_haplotypes_inner(&cut, 8, false).unwrap();
+        assert_eq!(paths.len(), 1);
     }
 }
