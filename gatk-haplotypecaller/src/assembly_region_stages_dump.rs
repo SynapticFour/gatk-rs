@@ -645,7 +645,12 @@ fn probe_k85_stages(
         &paths1,
     );
 
-    seq.simplify_graph();
+    // Same steps as `simplify_graph`; per-substep edge lists for the ladder (trace env only).
+    let mut sub = 0usize;
+    crate::seq_graph_simplify::traced_simplify_graph_full(&mut seq, |stage, g| {
+        sub += 1;
+        dump_seq_struct(&format!("simplify{sub:02}_{stage}"), g);
+    });
     let paths2 = find_best_haplotypes_seq_graph(&seq, args.num_best_haplotypes_per_graph)
         .unwrap_or_default();
     record_seq_stage(&mut rows, "after_first_simplify", &seq, ref_bytes, &paths2);
