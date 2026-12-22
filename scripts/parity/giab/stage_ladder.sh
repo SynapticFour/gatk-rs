@@ -94,7 +94,7 @@ for entry in "${stages[@]}"; do
         grep -h '^dangling_reason' "${out}/rust_${stage}.err" 2>/dev/null | cut -c1-200 | head -n 8
         # Head-merge inputs on both sides, where they differ.
         diff <(grep -h '^dangling_detail' "${out}/java_${stage}.err" 2>/dev/null | sort) \
-             <(grep -h '^dangling_detail' "${out}/rust_${stage}.err" 2>/dev/null | sort) | grep '^[<>]' | cut -c1-900 | head -n 8
+             <(grep -h '^dangling_detail' "${out}/rust_${stage}.err" 2>/dev/null | sort) | grep '^[<>]' | cut -c1-900 | head -n 40
       } >&2
     fi
   fi

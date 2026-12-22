@@ -136,6 +136,8 @@ pub struct AssemblyGraph {
     /// GATK `MultiSampleEdge.getPruningMultiplicity()` at graph conversion.
     /// Empty means pruning weight equals [`Self::edges`] (`getMultiplicity()`).
     pruning_edges: HashMap<(usize, usize), u32>,
+    /// Vertices outside [`Self::kmer_to_id`] (GATK vertices added without the k-mer map).
+    unindexed: HashSet<usize>,
 }
 
 impl AssemblyGraph {
@@ -176,9 +178,11 @@ impl AssemblyGraph {
             ref_nodes,
             ref_source_kmer,
             pruning_edges,
+            unindexed: HashSet::new(),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn ensure_node(&mut self, kmer: &[u8]) -> usize {
         if let Some(id) = self.kmer_to_id.get(kmer) {
             let idx = *id;
@@ -194,6 +198,37 @@ impl AssemblyGraph {
         });
         self.kmer_to_id.insert(owned, id);
         id
+    }
+
+    /// A vertex that k-mer lookups do not find (GATK `addVertex(new MultiDeBruijnVertex(..))`
+    /// outside `kmerToVertexMap`), even if another vertex has the same k-mer.
+    pub(crate) fn add_unindexed_node(&mut self, kmer: &[u8]) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(KmerNode {
+            id,
+            kmer: std::sync::Arc::from(kmer),
+            support: 1,
+        });
+        self.unindexed.insert(id);
+        id
+    }
+
+    /// Edge with separate total and pruning multiplicity (GATK `setMultiplicity` on a new edge).
+    pub(crate) fn add_edge_with_pruning(
+        &mut self,
+        from: usize,
+        to: usize,
+        total: u32,
+        pruning: u32,
+    ) {
+        let e = self.edges.entry((from, to)).or_insert(0);
+        *e = e.saturating_add(total);
+        if !self.pruning_edges.is_empty() {
+            let p = self.pruning_edges.entry((from, to)).or_insert(0);
+            *p = p.saturating_add(pruning);
+        }
+        self.outgoing.entry(from).or_default().insert(to);
+        self.incoming.entry(to).or_default().insert(from);
     }
 
     #[allow(dead_code)]
@@ -594,13 +629,18 @@ impl AssemblyGraph {
         let mut new_nodes = Vec::with_capacity(old_nodes.len().saturating_sub(remove.len()));
         let mut remap = HashMap::with_capacity(new_nodes.capacity());
         self.kmer_to_id.clear();
+        let old_unindexed = std::mem::take(&mut self.unindexed);
         for n in old_nodes {
             if !remove.contains(&n.id) {
                 let new_id = new_nodes.len();
                 remap.insert(n.id, new_id);
-                // One Arc bump for the index; move the existing Arc into the node (no second clone loop).
-                self.kmer_to_id
-                    .insert(std::sync::Arc::clone(&n.kmer), new_id);
+                if old_unindexed.contains(&n.id) {
+                    self.unindexed.insert(new_id);
+                } else {
+                    // One Arc bump for the index; move the existing Arc into the node.
+                    self.kmer_to_id
+                        .insert(std::sync::Arc::clone(&n.kmer), new_id);
+                }
                 new_nodes.push(KmerNode {
                     id: new_id,
                     kmer: n.kmer,

@@ -7951,6 +7951,56 @@ public final class HcFullParityGateDump {
                         final byte[] altStr = (byte[]) helperField(helper, "danglingPathString");
                         System.err.println("dangling_detail\thead\t" + v.getSequenceString() + "\t" + cg
                                 + "\t" + new String(refStr) + "\t" + new String(altStr));
+                        @SuppressWarnings("unchecked")
+                        final List<MultiDeBruijnVertex> refPath =
+                                (List<MultiDeBruijnVertex>) helperField(helper, "referencePath");
+                        final StringBuilder walk = new StringBuilder();
+                        MultiDeBruijnVertex w = v;
+                        for (int step = 0; step < 512 && !graph.isReferenceNode(w); step++) {
+                            if (graph.outDegreeOf(w) == 0) {
+                                break;
+                            }
+                            MultiSampleEdge e = null;
+                            for (final MultiSampleEdge cand : graph.outgoingEdgesOf(w)) {
+                                if (e == null || cand.getMultiplicity() > e.getMultiplicity()) {
+                                    e = cand;
+                                }
+                            }
+                            if (walk.length() > 0) {
+                                walk.append(',');
+                            }
+                            walk.append(e.getPruningMultiplicity());
+                            w = graph.getEdgeTarget(e);
+                        }
+                        final StringBuilder multi = new StringBuilder();
+                        for (int i = 0; i < refPath.size(); i++) {
+                            int preds = 0;
+                            for (final MultiSampleEdge e : graph.incomingEdgesOf(refPath.get(i))) {
+                                if (graph.isReferenceNode(graph.getEdgeSource(e))) {
+                                    preds++;
+                                }
+                            }
+                            if (preds > 1) {
+                                multi.append(multi.length() > 0 ? "," : "").append(i).append(':').append(preds);
+                            }
+                        }
+                        for (int i = 80; i < Math.min(refPath.size(), 93); i++) {
+                            final MultiDeBruijnVertex rv = refPath.get(i);
+                            final StringBuilder cands = new StringBuilder();
+                            for (final MultiSampleEdge e : graph.incomingEdgesOf(rv)) {
+                                final MultiDeBruijnVertex src = graph.getEdgeSource(e);
+                                final String ks = src.getSequenceString();
+                                cands.append(cands.length() > 0 ? "," : "")
+                                        .append(ks.substring(Math.max(0, ks.length() - 12)))
+                                        .append(':').append(graph.isReferenceNode(src) ? 1 : 0)
+                                        .append(e.isRef() ? 1 : 0);
+                            }
+                            final String rk = rv.getSequenceString();
+                            System.err.println("dangling_detail_ref\thead\t" + i + "\t"
+                                    + rk.substring(Math.max(0, rk.length() - 12)) + "\t" + cands);
+                        }
+                        System.err.println("dangling_detail_walk\thead\t" + v.getSequenceString() + "\t" + walk
+                                + "\t" + (multi.length() > 0 ? multi.toString() : "-"));
                     }
                 }
                 final int n = (Integer) head.invoke(graph, v, pruneFactor, minDangling, false, aligner, swParams);

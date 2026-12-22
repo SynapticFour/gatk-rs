@@ -998,7 +998,7 @@ impl AssemblyGraph {
                         return None;
                     }
                     let p = preds[0];
-                    Some((p, self.edge_support(p, v).unwrap_or(0)))
+                    Some((p, self.edge_pruning_support(p, v).unwrap_or(0)))
                 },
             )
         } else {
@@ -1008,8 +1008,8 @@ impl AssemblyGraph {
                 |v| self.has_incident_ref_in(v) || self.incoming_count(v) == 0,
                 |v| self.outgoing_nodes(v).len() > 1 && self.has_incident_ref_in(v),
                 |v| {
-                    let (p, w) = self.heaviest_incoming(v)?;
-                    Some((p, w))
+                    let (p, _) = self.heaviest_incoming(v)?;
+                    Some((p, self.edge_pruning_support(p, v).unwrap_or(0)))
                 },
             )
         }
@@ -1037,7 +1037,7 @@ impl AssemblyGraph {
                     } else {
                         self.heaviest_outgoing(v).map(|(t, _)| t)?
                     };
-                    Some((t, self.edge_support(v, t).unwrap_or(0)))
+                    Some((t, self.edge_pruning_support(v, t).unwrap_or(0)))
                 },
             )
         } else {
@@ -1047,8 +1047,8 @@ impl AssemblyGraph {
                 |v| self.is_ref_node(v) || self.outgoing_nodes(v).is_empty(),
                 |v| self.is_ref_node(v),
                 |v| {
-                    let (t, w) = self.heaviest_outgoing(v)?;
-                    Some((t, w))
+                    let (t, _) = self.heaviest_outgoing(v)?;
+                    Some((t, self.edge_pruning_support(v, t).unwrap_or(0)))
                 },
             )
         }
@@ -1086,10 +1086,18 @@ impl AssemblyGraph {
     }
 
     /// GATK `BaseGraph.getPrevReferenceVertex`.
+    /// GATK 4.4 `BaseGraph.getPrevReferenceVertex`: the source of the first incoming edge (in
+    /// edge insertion order) whose source is a reference node. GATK threads the reference before
+    /// the reads, so a reference edge into `v` is always inserted before read edges; incoming
+    /// nodes here are ordered by id, not insertion, so take the reference edge first. Without
+    /// it, a read edge from another reference vertex (e.g. in a poly-A run) could be taken.
     fn prev_reference_vertex(&self, v: usize) -> Option<usize> {
-        self.incoming_nodes(v)
-            .into_iter()
-            .find(|&p| self.is_ref_node(p))
+        let incoming = self.incoming_nodes(v);
+        incoming
+            .iter()
+            .copied()
+            .find(|&p| self.is_ref_node(p) && self.edge_is_ref(p, v))
+            .or_else(|| incoming.into_iter().find(|&p| self.is_ref_node(p)))
     }
 
     fn reference_path_from(
@@ -1930,8 +1938,11 @@ impl AssemblyGraph {
             if start + k > seq.len() {
                 return false;
             }
-            let new_v = self.ensure_node(&seq[start..start + k]);
-            self.add_edge_support(new_v, prev_v, edge_weight);
+            // GATK adds a new vertex (not looked up or registered by k-mer) and an edge
+            // created with multiplicity 1, then setMultiplicity(source edge total): its pruning
+            // multiplicity stays 1.
+            let new_v = self.add_unindexed_node(&seq[start..start + k]);
+            self.add_edge_with_pruning(new_v, prev_v, edge_weight, 1);
             alt_path.push(new_v);
             prev_v = new_v;
         }
@@ -1983,6 +1994,69 @@ impl AssemblyGraph {
                 format_cigar_elements(&cigar),
                 String::from_utf8_lossy(&ref_bases),
                 String::from_utf8_lossy(&alt_bases)
+            );
+            // Edge weights walking down from the head (as findPath sees them) and reference-path
+            // steps with more than one reference-node predecessor (where GATK's edge order decides).
+            let mut walk = Vec::new();
+            let mut v = source;
+            for _ in 0..512 {
+                if self.is_ref_node(v) {
+                    break;
+                }
+                let outs = self.outgoing_nodes(v);
+                let Some(&n) = outs.first() else { break };
+                let n = if outs.len() == 1 {
+                    n
+                } else {
+                    self.heaviest_outgoing(v).map(|(t, _)| t).unwrap_or(n)
+                };
+                walk.push(format!("{}", self.edge_support(v, n).unwrap_or(0)));
+                v = n;
+            }
+            let multi: Vec<String> = ref_path
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &rv)| {
+                    let c = self
+                        .incoming_nodes(rv)
+                        .into_iter()
+                        .filter(|&p| self.is_ref_node(p))
+                        .count();
+                    (c > 1).then(|| format!("{i}:{c}"))
+                })
+                .collect();
+            // Reference path steps 80-92 upward from the LCA: vertex, its candidate predecessors
+            // (kmer tail, reference-node?, reference edge?).
+            for (i, &rv) in ref_path.iter().enumerate().skip(80).take(13) {
+                let cands: Vec<String> = self
+                    .incoming_nodes(rv)
+                    .into_iter()
+                    .map(|p| {
+                        let k = self.kmer_at(p);
+                        format!(
+                            "{}:{}{}",
+                            String::from_utf8_lossy(&k[k.len().saturating_sub(12)..]),
+                            u8::from(self.is_ref_node(p)),
+                            u8::from(self.edge_is_ref(p, rv))
+                        )
+                    })
+                    .collect();
+                let k = self.kmer_at(rv);
+                eprintln!(
+                    "dangling_detail_ref\thead\t{i}\t{}\t{}",
+                    String::from_utf8_lossy(&k[k.len().saturating_sub(12)..]),
+                    cands.join(",")
+                );
+            }
+            eprintln!(
+                "dangling_detail_walk\thead\t{}\t{}\t{}",
+                String::from_utf8_lossy(self.kmer_at(source)),
+                walk.join(","),
+                if multi.is_empty() {
+                    "-".to_string()
+                } else {
+                    multi.join(",")
+                }
             );
         }
         if !cigar_ok_to_merge_head(&cigar) {
