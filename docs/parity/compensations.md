@@ -43,4 +43,4 @@ Each one found to change behaviour gets a row above and a `parity_clean()` gate.
 |---|---|---|---|
 | 2026-12-22 | Baseline experiment (C1–C3 off only) | SNP 0.9763 / INDEL 0.8940 | SNP 0.9815 / INDEL 0.9260 |
 | 2026-12-23 | Clean line C1–C6 off (GIAB 51253517864, ladder 51253520811) | SNP 0.9763 / INDEL 0.8940; ladder: none 15, haplotypes 10 | unchanged |
-| 2026-12-23 | + GATK-exact k-mer loop, C7 off (ladder 51253992124) | ladder: none 21, haplotypes 4 (default line: none 20, haplotypes 5); GIAB pending | unchanged |
+| 2026-12-23 | + GATK-exact k-mer loop, C7 off (ladder 51253992124) | ladder: none 21, haplotypes 4 (default line: none 20, haplotypes 5); GIAB 51253995043: SNP 0.9792 / INDEL 0.9247 (Java 0.9801 / 0.9803), Rust HC CPU 444 min vs 617 | SNP 0.9815 / INDEL 0.9260 |
