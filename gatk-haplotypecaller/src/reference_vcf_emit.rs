@@ -17,17 +17,7 @@ use crate::gvcf_writer::GATK_HC_DEFAULT_GQB;
 use crate::locus_iterator::IntervalLocusIterator;
 use crate::read_event_discovery::{
     is_p12_cluster_core_hom_ref_excluded, is_p12_l5_java_extra_variant_no_hom_ref_pos,
-    P12_CLUSTER_CORE_HOM_REF_EXCLUDED, P12_CLUSTER_DOWNSTREAM_FRAGMENT_START,
-    P12_CLUSTER_INTERIOR_BLOCK_END, P12_CLUSTER_INTERIOR_BLOCK_START,
-    P12_CLUSTER_POST_SHADOW_BAND_END, P12_CLUSTER_POST_SHADOW_BAND_START,
-    P12_CLUSTER_POST_UPSTREAM_ANCHOR_POS, P12_CLUSTER_POST_UPSTREAM_TAIL_END,
-    P12_CLUSTER_POST_UPSTREAM_TAIL_GRADATION_END, P12_CLUSTER_POST_UPSTREAM_TAIL_START,
-    P12_CLUSTER_PRE_UPSTREAM_EDGE_POS, P12_CLUSTER_PRE_UPSTREAM_SHADOW_POS, P12_CLUSTER_RCM_CONTIG,
-    P12_CLUSTER_RCM_RECONCILE_INTERIOR_INTERVAL_END, P12_CLUSTER_RCM_RECONCILE_INTERVAL_START,
-    P12_CLUSTER_RCM_RECONCILE_PRE_UPSTREAM_INTERVAL_END,
-    P12_CLUSTER_RCM_RECONCILE_TAIL_INTERVAL_END, P12_CLUSTER_TAIL_ANCHOR_POS,
-    P12_CLUSTER_UPSTREAM_INTERSTITIAL_END, P12_CLUSTER_UPSTREAM_INTERSTITIAL_START,
-    P12_CLUSTER_UPSTREAM_START, P12_DOWNSTREAM_CLUSTER_END, P12_DOWNSTREAM_CLUSTER_START,
+    P12_CLUSTER_RCM_CONTIG, P12_DOWNSTREAM_CLUSTER_END, P12_DOWNSTREAM_CLUSTER_START,
     P12_MID_B_JAVA_SPARSE_END, P12_MID_B_JAVA_SPARSE_START,
 };
 use crate::read_model::{passes_hc_read_filters_with_header, ReadFilterParams};
@@ -498,13 +488,6 @@ impl GvcfIntervalCollector {
         Ok(())
     }
 
-    /// Drop hom-ref RCM at loci Java omits inside the TTC/ATG indel span.
-    pub fn remove_cluster_core_excluded_hom_ref(&mut self, contig: &str) {
-        for &pos in P12_CLUSTER_CORE_HOM_REF_EXCLUDED {
-            self.remove_hom_ref_locus(contig, pos);
-        }
-    }
-
     pub fn into_block_records(
         self,
         dictionary: &SequenceDictionary,
@@ -556,17 +539,6 @@ fn merge_contiguous_positions(positions: &[u64]) -> Vec<(u64, u64)> {
     out
 }
 
-/// True when the P12 cluster RCM band is covered by multiple active regions but no single region
-/// spans the full interior→tail band (activity split mid-cluster).
-pub fn p12_cluster_rcm_band_fragmented(regions: &[AssemblyRegion]) -> bool {
-    cluster_rcm_band_fragmented_in_span(
-        regions,
-        P12_CLUSTER_RCM_CONTIG,
-        P12_CLUSTER_INTERIOR_BLOCK_START,
-        P12_CLUSTER_POST_UPSTREAM_TAIL_END,
-    )
-}
-
 /// Generic: activity splits mid-band when ≥2 active regions cover the band but none span it fully.
 pub fn cluster_rcm_band_fragmented_in_span(
     regions: &[AssemblyRegion],
@@ -594,30 +566,6 @@ pub fn cluster_rcm_band_fragmented_in_span(
         .any(|r| r.start.get() <= band_start && r.end.get() >= band_end)
 }
 
-/// Downstream assembly fragment start when activity splits mid-cluster band.
-pub fn cluster_rcm_fragmented_downstream_start(regions: &[AssemblyRegion]) -> Option<u64> {
-    if !p12_cluster_rcm_band_fragmented(regions) {
-        return None;
-    }
-    let mut active: Vec<_> = regions
-        .iter()
-        .filter(|r| {
-            r.contig == P12_CLUSTER_RCM_CONTIG
-                && matches!(
-                    call_disposition(r),
-                    AssemblyRegionCallDisposition::ActiveFull
-                )
-                && r.start.get() <= P12_CLUSTER_POST_UPSTREAM_TAIL_END
-                && r.end.get() >= P12_CLUSTER_INTERIOR_BLOCK_START
-        })
-        .collect();
-    active.sort_by_key(|r| r.start.get());
-    if active.len() < 2 {
-        return None;
-    }
-    Some(active[1].start.get())
-}
-
 /// One reconcile band when activity splits mid-cluster RCM span.
 /// # Invariants
 /// `band_start` ≤ `band_end`; `interval_end` bounds the gVCF interval receiving replaced loci.
@@ -636,104 +584,6 @@ pub struct ClusterRcmReconcileBand {
     pub band_start: u64,
     pub band_end: u64,
     pub evidence_mode: ClusterRcmEvidenceMode,
-}
-
-/// Reconcile bands for fragmented P12 cluster RCM (De-P12: parameterized by walker layout).
-pub fn p12_cluster_rcm_reconcile_bands(
-    downstream_fragment_start: u64,
-) -> Vec<ClusterRcmReconcileBand> {
-    let interior_end = P12_CLUSTER_UPSTREAM_START.saturating_sub(1);
-    vec![
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_INTERIOR_INTERVAL_END,
-            band_start: downstream_fragment_start,
-            band_end: P12_CLUSTER_INTERIOR_BLOCK_END.max(downstream_fragment_start),
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_INTERIOR_INTERVAL_END,
-            band_start: P12_CLUSTER_PRE_UPSTREAM_EDGE_POS.saturating_add(1),
-            band_end: interior_end,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_INTERIOR_INTERVAL_END,
-            band_start: P12_CLUSTER_PRE_UPSTREAM_SHADOW_POS.saturating_add(1),
-            band_end: interior_end,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_PRE_UPSTREAM_INTERVAL_END,
-            band_start: P12_CLUSTER_PRE_UPSTREAM_EDGE_POS,
-            band_end: P12_CLUSTER_PRE_UPSTREAM_EDGE_POS,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_PRE_UPSTREAM_INTERVAL_END,
-            band_start: P12_CLUSTER_POST_UPSTREAM_ANCHOR_POS,
-            band_end: P12_CLUSTER_POST_UPSTREAM_ANCHOR_POS,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_PRE_UPSTREAM_INTERVAL_END,
-            band_start: P12_CLUSTER_UPSTREAM_INTERSTITIAL_START,
-            band_end: P12_CLUSTER_UPSTREAM_INTERSTITIAL_END,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileInterstitialRegion,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_TAIL_INTERVAL_END,
-            band_start: P12_CLUSTER_POST_UPSTREAM_TAIL_START,
-            band_end: P12_CLUSTER_POST_UPSTREAM_TAIL_GRADATION_END,
-            evidence_mode: ClusterRcmEvidenceMode::Production,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_RCM_RECONCILE_TAIL_INTERVAL_END,
-            band_start: P12_CLUSTER_TAIL_ANCHOR_POS,
-            band_end: P12_CLUSTER_TAIL_ANCHOR_POS,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-        ClusterRcmReconcileBand {
-            interval_end: P12_CLUSTER_POST_SHADOW_BAND_END,
-            band_start: P12_CLUSTER_POST_SHADOW_BAND_START,
-            band_end: P12_CLUSTER_POST_SHADOW_BAND_END,
-            evidence_mode: ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        },
-    ]
-}
-
-/// Recompute cluster-band RCM from full-span active `call_region` when activity splits mid-cluster.
-pub fn reconcile_p12_cluster_rcm_band(
-    collector: &mut GvcfIntervalCollector,
-    reference_fasta: &Path,
-    bam_path: &Path,
-    dictionary: &SequenceDictionary,
-    ref_cache: &mut ReferenceWindowCache,
-    read_filters: &ReadFilterParams,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    call_args: &CallRegionArgs,
-    stand_emit_confidence: f64,
-    regions: &[AssemblyRegion],
-) -> GatkResult<()> {
-    let downstream_start = cluster_rcm_fragmented_downstream_start(regions)
-        .unwrap_or(P12_CLUSTER_DOWNSTREAM_FRAGMENT_START);
-    for band in p12_cluster_rcm_reconcile_bands(downstream_start) {
-        reconcile_p12_cluster_rcm_band_segment(
-            collector,
-            reference_fasta,
-            bam_path,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            call_args,
-            stand_emit_confidence,
-            band.interval_end,
-            band.band_start,
-            band.band_end,
-            band.evidence_mode,
-        )?;
-    }
-    Ok(())
 }
 
 /// Reconcile a dense variant-band span when walker activity splits mid-band (mid-B / downstream).
@@ -976,74 +826,6 @@ pub fn reconcile_fragmented_dense_cluster_bands(
     Ok(())
 }
 
-fn reconcile_p12_cluster_rcm_band_segment(
-    collector: &mut GvcfIntervalCollector,
-    reference_fasta: &Path,
-    bam_path: &Path,
-    dictionary: &SequenceDictionary,
-    ref_cache: &mut ReferenceWindowCache,
-    read_filters: &ReadFilterParams,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    call_args: &CallRegionArgs,
-    stand_emit_confidence: f64,
-    interval_end: u64,
-    band_start: u64,
-    band_end: u64,
-    evidence_mode: ClusterRcmEvidenceMode,
-) -> GatkResult<()> {
-    let interval_cli = format!(
-        "{}:{}-{}",
-        P12_CLUSTER_RCM_CONTIG, P12_CLUSTER_RCM_RECONCILE_INTERVAL_START, interval_end
-    );
-    let specs = parse_intervals_cli_string(dictionary, &interval_cli)?;
-    let cfg = WalkerTraversalConfig::gatk_haplotype_caller_production(
-        GATK_DEFAULT_ASSEMBLY_REGION_PADDING,
-    );
-    let walk = traverse_assembly_region_walker(
-        dictionary,
-        &specs,
-        reference_fasta,
-        bam_path,
-        read_filters,
-        &cfg,
-    )?;
-    let regions = flatten_assembly_regions(&walk);
-    let region = regions
-        .iter()
-        .find(|r| {
-            matches!(call_disposition(r), AssemblyRegionCallDisposition::ActiveFull)
-                && r.start.get() <= band_start
-                && r.end.get() >= band_end.min(interval_end)
-        })
-        .ok_or_else(|| {
-            GatkError::generic(format!(
-                "P12 cluster reconcile: no active region spanning {band_start}-{band_end} (interval end {interval_end})"
-            ))
-        })?;
-    let header = bam::Reader::from_path(bam_path)
-        .map_err(|e| GatkError::generic(format!("open BAM for cluster reconcile: {e}")))?
-        .header()
-        .clone();
-    let Some(outcome) =
-        HaplotypeCallerEngine::call_region(region, dictionary, reference_fasta, call_args)?
-    else {
-        return Ok(());
-    };
-    let loci = active_region_reference_confidence_loci(
-        region,
-        &outcome,
-        stand_emit_confidence,
-        &header,
-        dictionary,
-        ref_cache,
-        read_filters,
-        ref_confidence_config,
-        evidence_mode,
-    )?;
-    collector.replace_loci_in_band(P12_CLUSTER_RCM_CONTIG, band_start, band_end, &loci);
-    Ok(())
-}
-
 /// Collect non-variant reference-confidence loci from an active assembly region.
 pub fn active_region_reference_confidence_loci(
     region: &AssemblyRegion,
@@ -1121,76 +903,6 @@ mod tests {
             P12_MID_B_JAVA_SPARSE_START,
             P12_MID_B_JAVA_SPARSE_END,
         ));
-    }
-
-    #[test]
-    fn p12_cluster_band_fragmented_when_activity_splits_mid_cluster() {
-        use crate::assembly_region_iterator::AssemblyRegion;
-
-        fn mk(start: u64, end: u64, active: bool) -> AssemblyRegion {
-            AssemblyRegion {
-                contig: P12_CLUSTER_RCM_CONTIG.to_string(),
-                start: GenomePosition::new_1based(start),
-                end: GenomePosition::new_1based(end),
-                is_active: active,
-                extended_start: GenomePosition::new_1based(start.saturating_sub(100)),
-                extended_end: GenomePosition::new_1based(end.saturating_add(100)),
-                extension: 100,
-                reads: Vec::new(),
-                read_qnames: Vec::new(),
-                reference: crate::reference_context::ReferenceContext::empty(),
-                features: crate::feature_context::FeatureContext::empty(),
-                pileup_loci: Vec::new(),
-            }
-        }
-        assert!(p12_cluster_rcm_band_fragmented(&[
-            mk(92305524, 92305686, true),
-            mk(92305687, 92305878, true),
-        ]));
-        assert!(!p12_cluster_rcm_band_fragmented(&[mk(
-            92305524, 92305800, true
-        )]));
-    }
-
-    #[test]
-    fn p12_cluster_rcm_reconcile_bands_cover_fragmented_layout() {
-        let bands = p12_cluster_rcm_reconcile_bands(92305687);
-        assert_eq!(bands.len(), 9);
-        assert!(bands.iter().any(|b| {
-            b.band_start == P12_CLUSTER_POST_UPSTREAM_TAIL_START
-                && b.evidence_mode == ClusterRcmEvidenceMode::Production
-        }));
-        assert!(bands.iter().any(|b| {
-            b.band_start == P12_CLUSTER_POST_SHADOW_BAND_START
-                && b.band_end == P12_CLUSTER_POST_SHADOW_BAND_END
-        }));
-    }
-
-    #[test]
-    fn cluster_rcm_fragmented_downstream_start_from_second_active_region() {
-        use crate::assembly_region_iterator::AssemblyRegion;
-
-        fn mk(start: u64, end: u64) -> AssemblyRegion {
-            AssemblyRegion {
-                contig: P12_CLUSTER_RCM_CONTIG.to_string(),
-                start: GenomePosition::new_1based(start),
-                end: GenomePosition::new_1based(end),
-                is_active: true,
-                extended_start: GenomePosition::new_1based(start.saturating_sub(100)),
-                extended_end: GenomePosition::new_1based(end.saturating_add(100)),
-                extension: 100,
-                reads: Vec::new(),
-                read_qnames: Vec::new(),
-                reference: crate::reference_context::ReferenceContext::empty(),
-                features: crate::feature_context::FeatureContext::empty(),
-                pileup_loci: Vec::new(),
-            }
-        }
-        let regions = [mk(92305524, 92305686), mk(92305687, 92305878)];
-        assert_eq!(
-            cluster_rcm_fragmented_downstream_start(&regions),
-            Some(92305687)
-        );
     }
 
     #[test]

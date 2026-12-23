@@ -148,15 +148,6 @@ mod traces {
     }
 
     #[test]
-    fn six_r8_production_waiver_pin_unchanged() {
-        let src = include_str!("assembly_based_caller.rs");
-        let pin = "            assembler.use_seq_graph = false;\n            assembler.remove_paths_not_connected_to_ref = false;\n            assembler.skip_post_dangling_prune = true;";
-        assert!(src.contains(pin));
-        assert!(src.contains("region_overlaps_p12_cluster("));
-        assert!(src.contains("strict_java_assembly"));
-    }
-
-    #[test]
     fn six_r8_synthetic_waiver_vs_seqgraph() {
         let cases = [
             ("reference_only", "A", "A"),

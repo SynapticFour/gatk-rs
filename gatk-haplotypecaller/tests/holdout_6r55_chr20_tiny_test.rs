@@ -17,7 +17,7 @@ use gatk_haplotypecaller::assembly_region_finalize::{
 use gatk_haplotypecaller::hc_allele_mapping::hap_base_at_ref_locus;
 use gatk_haplotypecaller::hc_genotyping_engine::DEFAULT_STAND_EMIT_CONFIDENCE;
 use gatk_haplotypecaller::read_threading_assembler::{
-    region_overlaps_p12_cluster, AssemblyScoringContext, DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
+    AssemblyScoringContext, DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
 };
 use gatk_haplotypecaller::{
     assemble_from_ref_and_reads, assemble_reads_with_finalized, call_disposition,
@@ -74,11 +74,6 @@ fn production_assembler(
         active_end_1based: region.end.get(),
         contig: region.contig.clone(),
     });
-    if region_overlaps_p12_cluster(region.start.get(), region.end.get()) {
-        assembler.use_seq_graph = false;
-        assembler.remove_paths_not_connected_to_ref = false;
-        assembler.skip_post_dangling_prune = true;
-    }
     assembler
 }
 
@@ -86,9 +81,7 @@ fn production_assembler(
 /// B = Rust-only RT-first skip.
 /// C = RT-first not involved; another Rust SeqGraph bypass (P12 `use_seq_graph=false`).
 fn classify_control_flow(region: &AssemblyRegion, skip_k: Option<usize>) -> &'static str {
-    if region_overlaps_p12_cluster(region.start.get(), region.end.get()) {
-        "C"
-    } else if skip_k.is_some() {
+    if skip_k.is_some() {
         "B"
     } else {
         "A"
@@ -133,7 +126,6 @@ fn classify_region(
     json!({
         "contig": region.contig,
         "active": [region.start.get(), region.end.get()],
-        "p12_cluster": region_overlaps_p12_cluster(region.start.get(), region.end.get()),
         "p12_l_gate": l_gate,
         "use_seq_graph": assembler.use_seq_graph,
         "rt_first_skip_k": skip_k,

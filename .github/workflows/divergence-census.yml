@@ -40,6 +40,10 @@ on:
         description: "Per fixture, find the first HaplotypeCaller stage where Java and gatk-rs differ (needs rust_from=checkout)"
         type: boolean
         default: false
+      parity_clean:
+        description: "Run gatk-rs with GATK_RS_PARITY_CLEAN=1 (all Rust-only compensations off; docs/parity/compensations.md)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,6 +52,7 @@ permissions:
 env:
   GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
   GIAB_FTP: https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data
+  GATK_RS_PARITY_CLEAN: ${{ github.event.inputs.parity_clean == 'true' && '1' || '0' }}
 
 jobs:
   census:

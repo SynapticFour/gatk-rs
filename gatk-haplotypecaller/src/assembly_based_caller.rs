@@ -259,26 +259,6 @@ pub fn assemble_reads_with_finalized(
     let mut assembler = args.assembler.clone();
     if args.strict_java_assembly {
         assembler.dangling_java_exact = true;
-        // P12 NA12878 cluster: RT-only assembly (SeqGraph zip drops coupled indels). General HC keeps SeqGraph.
-        if crate::read_threading_assembler::region_overlaps_p12_cluster(
-            region.start.get(),
-            region.end.get(),
-        ) {
-            assembler.use_seq_graph = false;
-            assembler.remove_paths_not_connected_to_ref = false;
-            assembler.skip_post_dangling_prune = true;
-        }
-        assembler.scoring = Some(crate::read_threading_assembler::AssemblyScoringContext {
-            padded_reference_start_1based: graph_ref_start,
-            active_start_1based: region.start.get(),
-            active_end_1based: region.end.get(),
-            // CLONE: needed because owned contig id for output record.
-            contig: region.contig.clone(),
-        });
-    } else if crate::read_threading_assembler::region_overlaps_p12_cluster(
-        region.start.get(),
-        region.end.get(),
-    ) {
         assembler.scoring = Some(crate::read_threading_assembler::AssemblyScoringContext {
             padded_reference_start_1based: graph_ref_start,
             active_start_1based: region.start.get(),

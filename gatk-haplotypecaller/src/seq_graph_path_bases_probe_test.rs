@@ -11,7 +11,7 @@ mod traces {
     use crate::read_threading_assembler::{
         assemble_from_ref_and_reads, build_threading_graph_for_haplotype_dump,
         build_threading_graph_for_seq_assembly, extract_haplotypes_from_seq_kbest_paths,
-        merge_rt_kbest_pre_remove_paths, ReadThreadingAssemblerArgs,
+        ReadThreadingAssemblerArgs,
     };
     use crate::seq_kbest_haplotype::find_best_haplotypes_seq_graph;
     use std::collections::{HashMap, HashSet};
@@ -316,8 +316,6 @@ mod traces {
                 &args.haplotype_to_reference_sw,
             ) {
                 Ok(extracted) => {
-                    let extracted_set: HashSet<Vec<u8>> =
-                        extracted.iter().map(|h| h.bases.clone()).collect();
                     eprintln!(
                         "  seq_extract n={} bytes={:?}",
                         extracted.len(),
@@ -331,41 +329,6 @@ mod traces {
                             ))
                             .collect::<Vec<_>>()
                     );
-                    let mut merged = extracted.clone();
-                    if let Err(e) = merge_rt_kbest_pre_remove_paths(
-                        &reference,
-                        &reads,
-                        &args,
-                        &[10],
-                        &mut merged,
-                    ) {
-                        eprintln!("  merge_rt err={e}");
-                    } else {
-                        let after: HashSet<Vec<u8>> =
-                            merged.iter().map(|h| h.bases.clone()).collect();
-                        let added: Vec<_> = after.difference(&extracted_set).cloned().collect();
-                        eprintln!(
-                            "  after_merge_rt n={} added={:?} all={:?}",
-                            merged.len(),
-                            added
-                                .iter()
-                                .map(|b| format!(
-                                    "{}(len={})",
-                                    classify(b, &ref_seq, &alt_seq),
-                                    b.len()
-                                ))
-                                .collect::<Vec<_>>(),
-                            merged
-                                .iter()
-                                .map(|h| format!(
-                                    "{}(len={},is_ref={})",
-                                    classify(&h.bases, &ref_seq, &alt_seq),
-                                    h.bases.len(),
-                                    h.is_reference
-                                ))
-                                .collect::<Vec<_>>()
-                        );
-                    }
                 }
                 Err(e) => eprintln!("  seq_extract err={e}"),
             }
@@ -620,10 +583,7 @@ mod traces {
             );
             assert_eq!(extract_uniq.len(), 2, "{name}: extract unique");
 
-            let mut merged = extracted.clone();
-            merge_rt_kbest_pre_remove_paths(&reference, &reads, &args, &[10], &mut merged)
-                .expect("merge_rt");
-            snap_haps("after_merge_rt", &merged, &ref_seq, &alt_seq);
+            let merged = extracted.clone();
             let merge_uniq: HashSet<&[u8]> = merged.iter().map(|h| h.bases.as_slice()).collect();
             assert!(
                 merge_uniq.contains(alt_seq.as_bytes()),
@@ -732,13 +692,5 @@ mod traces {
         );
         assert!(body.contains("extend_from_slice"));
         assert!(src.contains("let seq = additional_sequence_bytes(&node.kmer, is_source);"));
-    }
-
-    #[test]
-    fn six_r7_p12_waiver_untouched() {
-        let src = include_str!("assembly_based_caller.rs");
-        let pin = "            assembler.use_seq_graph = false;\n            assembler.remove_paths_not_connected_to_ref = false;\n            assembler.skip_post_dangling_prune = true;";
-        assert!(src.contains(pin));
-        assert!(src.contains("strict_java_assembly"));
     }
 }

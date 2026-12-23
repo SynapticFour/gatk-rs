@@ -34,6 +34,10 @@ on:
         description: "Max |Rust−Java| F1 delta"
         required: true
         default: "0.02"
+      parity_clean:
+        description: "Run gatk-rs with GATK_RS_PARITY_CLEAN=1 (all Rust-only compensations off; docs/parity/compensations.md)"
+        type: boolean
+        default: false
 
 # contents:write — peaceiris pushes gh-pages; matches nightly-equivalence.yml.
 permissions:
@@ -48,6 +52,7 @@ env:
   GIAB_SAMPLES: ${{ github.event.inputs.samples || 'HG001' }}
   GIAB_F1_DELTA_THRESHOLD: ${{ github.event.inputs.f1_delta || '0.02' }}
   GIAB_THREADS: "2"
+  GATK_RS_PARITY_CLEAN: ${{ github.event.inputs.parity_clean == 'true' && '1' || '0' }}
   # Split full chr20/21 into ~1 Mb windows (2 Mb still OOMed dense Rust shards; run 30758467082).
   GIAB_HC_WINDOW_BP: "1000000"
   GIAB_OUT_ROOT: ${{ github.workspace }}/parity/giab/runs/ci

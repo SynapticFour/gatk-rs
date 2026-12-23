@@ -11,23 +11,17 @@ use crate::assembly_dangling_recovery::{DanglingRecoveryParams, DanglingRecovery
 use crate::cigar::{Cigar, CigarOperator};
 use crate::event_map::variation_events_for_haplotype;
 use crate::event_map::EventMap;
-use crate::event_map::VariationEvent;
 use crate::genome_loc::GenomePosition;
 use crate::haplotype::{HapSeqSet, Haplotype};
-use crate::java_hc_site_semantics::is_cluster_coupled_indel;
 use crate::kbest_haplotype::{find_best_haplotypes_for_assembly, KBestPath};
-use crate::read_event_discovery::{
-    cluster_coupled_events_complete, push_coupled_cluster_alt_haplotype,
-    reference_motif_cluster_coupled_events, refresh_alt_haplotype_indel_cigars,
-    P12_CLUSTER_TTC_START,
-};
+use crate::read_event_discovery::refresh_alt_haplotype_indel_cigars;
 use crate::read_threading_graph::{
     assembly_graph_from_ref_and_reads_threading_with_summary, reference_has_non_unique_kmers,
 };
 use crate::seq_graph::{SeqGraph, SeqGraphCleanupStatus};
 use crate::seq_kbest_haplotype::find_best_haplotypes_seq_graph;
 use gatk_common::GatkResult;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 pub const DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH: usize = 128;
 pub const MIN_HAPLOTYPE_REFERENCE_LENGTH: usize = 30;
@@ -71,26 +65,6 @@ pub struct AssemblyScoringContext {
     pub contig: String,
 }
 
-impl AssemblyScoringContext {
-    pub fn overlaps_p12_cluster(&self) -> bool {
-        self.active_end_1based >= P12_CLUSTER_TTC_START
-            && self.active_start_1based <= P12_CLUSTER_TTC_START.saturating_add(3)
-    }
-
-    /// NA12878 P12 L3/L4 validation slice (chr2 ~50 kb spine around 92.3 Mb). Peak early-stop
-    /// must not apply here — the named Peak spike is on chr20 dense evidence, not this interval.
-    pub fn overlaps_p12_l_gate_interval(&self) -> bool {
-        let c = self.contig.as_str();
-        (c == "2" || c == "chr2")
-            && self.active_end_1based >= 92_300_000
-            && self.active_start_1based <= 92_350_000
-    }
-}
-
-pub fn region_overlaps_p12_cluster(active_start: u64, active_end: u64) -> bool {
-    active_end >= P12_CLUSTER_TTC_START && active_start <= P12_CLUSTER_TTC_START.saturating_add(3)
-}
-
 fn active_window_indel_event_count(
     haplotypes: &[Haplotype],
     ref_bytes: &[u8],
@@ -110,33 +84,6 @@ fn active_window_indel_event_count(
             if e.start_1based >= GenomePosition::new_1based(active_start)
                 && e.start_1based <= GenomePosition::new_1based(active_end)
                 && e.ref_allele.len() != e.alt_allele.len()
-            {
-                n += 1;
-            }
-        }
-    }
-    n
-}
-
-fn cluster_coupled_event_count(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    pad: u64,
-    contig: &str,
-    active_start: u64,
-    active_end: u64,
-) -> usize {
-    let ref_hap = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .cloned()
-        .unwrap_or_else(|| Haplotype::new(ref_bytes, true));
-    let mut n = 0usize;
-    for h in haplotypes.iter().filter(|h| !h.is_reference) {
-        for e in variation_events_for_haplotype(h, &ref_hap, ref_bytes, pad, 1, contig) {
-            if e.start_1based >= GenomePosition::new_1based(active_start)
-                && e.start_1based <= GenomePosition::new_1based(active_end)
-                && is_cluster_coupled_indel(&e)
             {
                 n += 1;
             }
@@ -168,17 +115,6 @@ fn assembly_result_score(
             ctx.active_end_1based,
         );
         score += (indels as u64).saturating_mul(100);
-        if ctx.overlaps_p12_cluster() {
-            let coupled = cluster_coupled_event_count(
-                &result.haplotypes,
-                ref_bytes,
-                ctx.padded_reference_start_1based,
-                &ctx.contig,
-                ctx.active_start_1based,
-                ctx.active_end_1based,
-            );
-            score += (coupled as u64).saturating_mul(1000);
-        }
     }
     score
 }
@@ -188,374 +124,6 @@ fn cigar_refresh_pad(args: &ReadThreadingAssemblerArgs) -> u64 {
         .as_ref()
         .map(|c| c.padded_reference_start_1based)
         .unwrap_or(1)
-}
-
-/// Alt haps with indel CIGAR but no cluster indel in the active window (padded-ref bubbles).
-fn assembly_result_has_phantom_cluster_indels(
-    result: &AssemblyResult,
-    reference: &AssemblyRead,
-    ctx: &AssemblyScoringContext,
-) -> bool {
-    if !haplotypes_have_indel_cigar(&result.haplotypes) {
-        return false;
-    }
-    let ref_bytes = reference.bases.as_slice();
-    cluster_coupled_event_count(
-        &result.haplotypes,
-        ref_bytes,
-        ctx.padded_reference_start_1based,
-        &ctx.contig,
-        ctx.active_start_1based,
-        ctx.active_end_1based,
-    ) == 0
-}
-
-fn collect_cluster_coupled_from_haplotypes(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    pad: u64,
-    contig: &str,
-    active_start: u64,
-    active_end: u64,
-) -> BTreeSet<VariationEvent> {
-    let ref_hap = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .cloned()
-        .unwrap_or_else(|| Haplotype::new(ref_bytes, true));
-    let mut out = BTreeSet::new();
-    for h in haplotypes.iter().filter(|h| !h.is_reference) {
-        for e in variation_events_for_haplotype(h, &ref_hap, ref_bytes, pad, 1, contig) {
-            if e.start_1based >= GenomePosition::new_1based(active_start)
-                && e.start_1based <= GenomePosition::new_1based(active_end)
-                && is_cluster_coupled_indel(&e)
-            {
-                out.insert(e);
-            }
-        }
-    }
-    out
-}
-
-fn filter_phantom_cluster_indel_haplotypes(
-    haplotypes: &mut Vec<Haplotype>,
-    ref_bytes: &[u8],
-    pad: u64,
-    contig: &str,
-    active_start: u64,
-    active_end: u64,
-) {
-    let ref_hap = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .cloned()
-        .unwrap_or_else(|| Haplotype::new(ref_bytes, true));
-    haplotypes.retain(|h| {
-        if h.is_reference {
-            return true;
-        }
-        let has_indel = h
-            .cigar
-            .as_ref()
-            .is_some_and(|c| c.elements.iter().any(|e| e.operator.is_indel()));
-        if !has_indel {
-            return true;
-        }
-        variation_events_for_haplotype(h, &ref_hap, ref_bytes, pad, 1, contig)
-            .into_iter()
-            .any(|e| {
-                e.start_1based >= GenomePosition::new_1based(active_start)
-                    && e.start_1based <= GenomePosition::new_1based(active_end)
-                    && e.ref_allele.len() != e.alt_allele.len()
-            })
-    });
-}
-
-/// ASM-2/7/8: refresh CIGARs; merge RT k-best (pre-`remove_paths`); on the P12 cluster,
-/// also inject coupled haplotypes.
-///
-/// Observable contract: under `strict_java`, `scoring` is set for every region. Walking every
-/// configured+expanded k-mer to completion genome-wide dominated Peak-RSS on bushy non-P12
-/// loci (e.g. NA12878 `20:10098169-10098441`). Non-P12 still tries the full k-mer list but
-/// **early-stops** after the first alt haplotype set (Peak-RSS on bushy non-P12 loci such as
-/// NA12878 `20:10098169-10098441`). Empty k-mer streaks do **not** abort — L2 tiny fixtures
-/// often need later k-mers before the first alt. Expanded coupled-event injection remains
-/// P12-window-only. SeqGraph assembly already merges the minimum variation k-mer via
-/// [`merge_rt_kbest_pre_remove_paths_at_kmer`].
-pub fn supplement_p12_cluster_coupled_haplotypes(
-    result: &mut AssemblyResult,
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-) -> GatkResult<()> {
-    let Some(ctx) = args.scoring.as_ref() else {
-        return Ok(());
-    };
-    let pad = ctx.padded_reference_start_1based;
-    let ref_bytes = reference.bases.as_slice();
-    let sw = &args.haplotype_to_reference_sw;
-
-    // Defer indel CIGAR refresh to assemble_reads_with_finalized (single SW pass).
-
-    let mut seen = HapSeqSet::from_haps(&result.haplotypes);
-
-    let p12 = ctx.overlaps_p12_cluster();
-    // Full k-mer walk on the P12 L* gate slice (and TTC coupled bridges); elsewhere
-    // early-stop below for Peak-RSS (chr20 spike).
-    let allow_early_stop = !p12 && !ctx.overlaps_p12_l_gate_interval();
-    let critical_kmers: Vec<usize> = kmer_sizes_for_rt_merge(args, &[]);
-
-    crate::runtime_config::rss_trace_checkpoint(
-        if p12 || !allow_early_stop {
-            "p12_supplement_begin"
-        } else {
-            "rt_supplement_begin"
-        },
-        &format!(
-            "haps={} kmers={}",
-            result.haplotypes.len(),
-            critical_kmers.len()
-        ),
-    );
-
-    let mut empty_streak = 0usize;
-    for kmer_size in critical_kmers {
-        let is_configured = args.kmer_sizes.contains(&kmer_size);
-        if is_configured && crate::rt_region_cache::configured_kmer_already_empty(kmer_size) {
-            crate::runtime_config::rss_trace_checkpoint(
-                "rt_supplement_skip_empty_configured",
-                &format!("kmer={kmer_size}"),
-            );
-            continue;
-        }
-        let allow_lc = if is_configured {
-            allow_low_complexity_configured_kmer(args)
-        } else {
-            allow_low_complexity_expanded_kmer(args, true)
-        };
-        let allow_nu = if is_configured {
-            allow_non_unique_configured_kmer(args)
-        } else {
-            allow_non_unique_expanded_kmer(args, true)
-        };
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_supplement_kmer",
-            &format!("kmer={kmer_size}"),
-        );
-        // Observable contract: Java `findBestPaths` runs after `removePathsNotConnectedToRef`,
-        // but historical RT merge used `before_remove_paths` and L2 `g2-subset-live` (tiny
-        // synthetic regions) still needs those off-spine branches — `after_remove` alone yields
-        // haplotype_count=1 (ref only) vs Java 2–4. Non-P12 Peak is capped by early-stop below
-        // (stop once alts appear), not by switching extract mode.
-        let batch = extract_rt_haplotypes_before_remove_paths(
-            reference, reads, args, kmer_size, allow_lc, allow_nu,
-        )?;
-        let haps_before = result.haplotypes.len();
-        for h in batch {
-            seen.insert(&mut result.haplotypes, h);
-        }
-        if result.haplotypes.len() == haps_before {
-            empty_streak += 1;
-        } else {
-            empty_streak = 0;
-        }
-        if allow_early_stop {
-            let has_alts =
-                result.haplotypes.iter().any(|h| !h.is_reference) && result.haplotypes.len() > 1;
-            // Peak-RSS: stop once we have alts (further expanded k-mers on bushy loci like
-            // NA12878 `20:10098169` climb to multi-GiB). Do **not** early-stop on empty
-            // streaks — tiny L2 fixtures often need later k-mers before the first alt appears
-            // (`g2-subset-live` haplotype_count=1 regression when empty_streak>=4 aborted).
-            if has_alts {
-                crate::runtime_config::rss_trace_checkpoint(
-                    "rt_supplement_early_stop",
-                    &format!(
-                        "kmer={kmer_size} has_alts={has_alts} empty_streak={empty_streak} haps={}",
-                        result.haplotypes.len()
-                    ),
-                );
-                break;
-            }
-        }
-    }
-
-    if result.haplotypes.iter().any(|h| !h.is_reference) && result.haplotypes.len() > 1 {
-        result.status = AssemblyStatus::AssembledSomeVariation;
-    }
-
-    if !p12 {
-        // Non-P12: indel CIGAR refresh deferred to assemble_reads_with_finalized.
-        return Ok(());
-    }
-
-    // P12 coupled filters need indel CIGARs before injection.
-    refresh_alt_haplotype_indel_cigars(&mut result.haplotypes, ref_bytes, pad, sw);
-    crate::smith_waterman::release_sw_tls_scratch();
-    if result.haplotypes.iter().any(|h| !h.is_reference) && result.haplotypes.len() > 1 {
-        result.status = AssemblyStatus::AssembledSomeVariation;
-    }
-
-    filter_phantom_cluster_indel_haplotypes(
-        &mut result.haplotypes,
-        ref_bytes,
-        pad,
-        &ctx.contig,
-        ctx.active_start_1based,
-        ctx.active_end_1based,
-    );
-
-    let graph_coupled: Vec<VariationEvent> = collect_cluster_coupled_from_haplotypes(
-        &result.haplotypes,
-        ref_bytes,
-        pad,
-        &ctx.contig,
-        ctx.active_start_1based,
-        ctx.active_end_1based,
-    )
-    .into_iter()
-    .collect();
-
-    let mut coupled_events = graph_coupled;
-    if !cluster_coupled_events_complete(&coupled_events)
-        && graph_has_alt_variation_in_cluster_window(&result.haplotypes, ref_bytes, pad)
-    {
-        for e in reference_motif_cluster_coupled_events(ref_bytes, pad, &ctx.contig) {
-            coupled_events.push(e);
-        }
-        coupled_events.sort_by_key(|e| e.start_1based);
-        coupled_events.dedup_by_key(|e| {
-            (
-                e.start_1based.get(),
-                e.ref_allele.clone(),
-                e.alt_allele.clone(),
-            )
-        });
-    }
-
-    if cluster_coupled_events_complete(&coupled_events) {
-        let mut tmp = crate::assembly_result_set::AssemblyResultSet::from_assembly_for_calling(
-            result,
-            ref_bytes,
-            pad,
-            &ctx.contig,
-            crate::assembly_result_set::DEFAULT_MAX_MNP_DISTANCE,
-        );
-        push_coupled_cluster_alt_haplotype(&mut tmp, ref_bytes, pad, &coupled_events, sw)?;
-        result.haplotypes = tmp.haplotypes;
-        refresh_alt_haplotype_indel_cigars(&mut result.haplotypes, ref_bytes, pad, sw);
-        if result.status == AssemblyStatus::JustAssembledReference {
-            result.status = AssemblyStatus::AssembledSomeVariation;
-        }
-    }
-
-    Ok(())
-}
-
-fn graph_has_alt_variation_in_cluster_window(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    pad: u64,
-) -> bool {
-    let win_start = P12_CLUSTER_TTC_START.saturating_sub(pad).saturating_sub(8) as usize;
-    let win_end = (P12_CLUSTER_TTC_START.saturating_add(3).saturating_sub(pad) + 8) as usize;
-    if win_end > ref_bytes.len() {
-        return false;
-    }
-    haplotypes.iter().any(|h| {
-        if h.is_reference || h.bases.len() != ref_bytes.len() {
-            return h.bases != ref_bytes;
-        }
-        h.bases[win_start..win_end.min(h.bases.len())]
-            != ref_bytes[win_start..win_end.min(ref_bytes.len())]
-    })
-}
-
-fn consider_rt_assembly_candidate(
-    mut result: AssemblyResult,
-    reference: &AssemblyRead,
-    args: &ReadThreadingAssemblerArgs,
-    best: &mut Option<AssemblyResult>,
-    best_score: &mut u64,
-) {
-    if result.status != AssemblyStatus::AssembledSomeVariation {
-        return;
-    }
-    if let Some(ctx) = args.scoring.as_ref() {
-        refresh_alt_haplotype_indel_cigars(
-            &mut result.haplotypes,
-            reference.bases.as_slice(),
-            ctx.padded_reference_start_1based,
-            &args.haplotype_to_reference_sw,
-        );
-    }
-    let score = assembly_result_score(&result, reference, args.scoring.as_ref());
-    if score > *best_score {
-        *best_score = score;
-        *best = Some(result);
-    }
-}
-
-fn rt_assembly_best_variation(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-) -> GatkResult<Option<AssemblyResult>> {
-    let mut kmer_sizes = args.kmer_sizes.clone();
-    kmer_sizes.sort_unstable();
-    kmer_sizes.dedup();
-    let mut best: Option<AssemblyResult> = None;
-    let mut best_score = 0u64;
-    let mut try_kmer = |kmer_size: usize, allow_lc: bool, allow_nu: bool| -> GatkResult<()> {
-        if let Some(result) =
-            try_assemble_kmer(reference, reads, kmer_size, args, allow_lc, allow_nu)?
-        {
-            consider_rt_assembly_candidate(result, reference, args, &mut best, &mut best_score);
-        }
-        let batch = extract_rt_haplotypes_before_remove_paths(
-            reference, reads, args, kmer_size, allow_lc, allow_nu,
-        )?;
-        if !batch.is_empty() {
-            let mut batch = batch;
-            let mut ref_hap = Haplotype::new(reference.bases.as_slice(), true);
-            let mut ref_cigar = Cigar::new();
-            ref_cigar.push(ref_hap.bases.len(), CigarOperator::Match);
-            ref_hap.cigar = Some(ref_cigar);
-            let status = finalize_assembly_haplotypes(&mut batch, &ref_hap, false);
-            consider_rt_assembly_candidate(
-                AssemblyResult {
-                    status,
-                    kmer_size,
-                    haplotypes: batch,
-                    event_maps: Vec::new(),
-                },
-                reference,
-                args,
-                &mut best,
-                &mut best_score,
-            );
-        }
-        Ok(())
-    };
-    for &kmer_size in &kmer_sizes {
-        try_kmer(
-            kmer_size,
-            allow_low_complexity_configured_kmer(args),
-            allow_non_unique_configured_kmer(args),
-        )?;
-    }
-    if !args.dont_increase_kmer_sizes_for_cycles {
-        let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
-        for iter in 1..=6 {
-            let last = iter == 6;
-            try_kmer(
-                kmer_size,
-                allow_low_complexity_expanded_kmer(args, last),
-                allow_non_unique_expanded_kmer(args, last),
-            )?;
-            kmer_size += 10;
-        }
-    }
-    Ok(best)
 }
 
 /// GATK `createGraph` for each entry in `kmerSizes`: `allowLowComplexityGraphs` = `dontIncreaseKmerSizesForCycles`.
@@ -795,78 +363,11 @@ fn assemble_from_ref_and_reads_inner(
     args: &ReadThreadingAssemblerArgs,
 ) -> GatkResult<AssemblyResult> {
     if args.use_seq_graph {
-        // Java 4.4 default HC: `generateSeqGraph = true` → `assembleKmerGraphsAndHaplotypeCall`
-        // → SeqGraph → `findBestPaths`. Do not substitute RT configured-alt extract for that
-        // path (retired Peak-RSS early return; 6R.55–6R.56).
-        let result = assemble_from_ref_and_reads_seq_graph(reference, reads, args)?;
-        // SeqGraph zip can collapse to a ref-length spine while RT k-best still has variation (P12 ASM-1).
-        if matches!(result.status, AssemblyStatus::AssembledSomeVariation)
-            && !haplotypes_have_alt_bases(&result.haplotypes, reference.bases.as_slice())
-            && !haplotypes_have_indel_cigar(&result.haplotypes)
-        {
-            let mut rt_args = args.clone();
-            rt_args.use_seq_graph = false;
-            rt_args.remove_paths_not_connected_to_ref = false;
-            rt_args.skip_post_dangling_prune = true;
-            if let Ok(rt) = assemble_from_ref_and_reads_rt_graph(reference, reads, &rt_args) {
-                if haplotypes_have_alt_bases(&rt.haplotypes, reference.bases.as_slice())
-                    || haplotypes_have_indel_cigar(&rt.haplotypes)
-                {
-                    let mut picked = rt;
-                    supplement_p12_cluster_coupled_haplotypes(&mut picked, reference, reads, args)?;
-                    return Ok(picked);
-                }
-            }
-        }
-        if let Some(ctx) = args.scoring.as_ref() {
-            if ctx.overlaps_p12_cluster() {
-                let coupled = cluster_coupled_event_count(
-                    &result.haplotypes,
-                    reference.bases.as_slice(),
-                    ctx.padded_reference_start_1based,
-                    &ctx.contig,
-                    ctx.active_start_1based,
-                    ctx.active_end_1based,
-                );
-                if coupled == 0 {
-                    let mut rt_args = args.clone();
-                    rt_args.use_seq_graph = false;
-                    rt_args.remove_paths_not_connected_to_ref = false;
-                    rt_args.skip_post_dangling_prune = true;
-                    if let Some(rt) = rt_assembly_best_variation(reference, reads, &rt_args)? {
-                        let ctx = args.scoring.as_ref().expect("scoring");
-                        let ref_bytes = reference.bases.as_slice();
-                        let rt_score = assembly_result_score(&rt, reference, args.scoring.as_ref());
-                        let seq_score =
-                            assembly_result_score(&result, reference, args.scoring.as_ref());
-                        let rt_coupled = cluster_coupled_event_count(
-                            &rt.haplotypes,
-                            ref_bytes,
-                            ctx.padded_reference_start_1based,
-                            &ctx.contig,
-                            ctx.active_start_1based,
-                            ctx.active_end_1based,
-                        );
-                        if rt_coupled > 0 || rt_score > seq_score {
-                            let mut picked = rt;
-                            supplement_p12_cluster_coupled_haplotypes(
-                                &mut picked,
-                                reference,
-                                reads,
-                                args,
-                            )?;
-                            return Ok(picked);
-                        }
-                    }
-                }
-            }
-        }
-        let mut out = result;
-        supplement_p12_cluster_coupled_haplotypes(&mut out, reference, reads, args)?;
-        return Ok(out);
+        // Java 4.4 default HC: `generateSeqGraph = true` -> `assembleKmerGraphsAndHaplotypeCall`
+        // -> SeqGraph -> `findBestPaths`; the result is returned as is.
+        return assemble_from_ref_and_reads_seq_graph(reference, reads, args);
     }
-    let mut out = assemble_from_ref_and_reads_rt_graph(reference, reads, args)?;
-    supplement_p12_cluster_coupled_haplotypes(&mut out, reference, reads, args)?;
+    let out = assemble_from_ref_and_reads_rt_graph(reference, reads, args)?;
     Ok(out)
 }
 
@@ -897,34 +398,10 @@ fn assemble_from_ref_and_reads_rt_graph(
             if result.status == AssemblyStatus::AssembledSomeVariation {
                 if prefer_best_variation {
                     let score = assembly_result_score(&result, reference, args.scoring.as_ref());
-                    if let Some(ctx) = args.scoring.as_ref() {
+                    if args.scoring.is_some() {
                         let ref_bytes = reference.bases.as_slice();
-                        let coupled = cluster_coupled_event_count(
-                            &result.haplotypes,
-                            ref_bytes,
-                            ctx.padded_reference_start_1based,
-                            &ctx.contig,
-                            ctx.active_start_1based,
-                            ctx.active_end_1based,
-                        );
-                        let indels = active_window_indel_event_count(
-                            &result.haplotypes,
-                            ref_bytes,
-                            ctx.padded_reference_start_1based,
-                            &ctx.contig,
-                            ctx.active_start_1based,
-                            ctx.active_end_1based,
-                        );
-                        let p12_ok = ctx.overlaps_p12_cluster()
-                            && coupled >= 2
-                            && !assembly_result_has_phantom_cluster_indels(&result, reference, ctx);
-                        let mid_ok = haplotypes_have_alt_bases(&result.haplotypes, ref_bytes)
-                            && (!ctx.overlaps_p12_cluster() || indels >= 1);
-                        if p12_ok || mid_ok {
-                            let mut early = result;
-                            supplement_p12_cluster_coupled_haplotypes(
-                                &mut early, reference, reads, args,
-                            )?;
+                        if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
+                            let early = result;
                             return Ok(early);
                         }
                     }
@@ -933,8 +410,7 @@ fn assemble_from_ref_and_reads_rt_graph(
                         best_variation = Some(result);
                     }
                 } else {
-                    let mut early = result;
-                    supplement_p12_cluster_coupled_haplotypes(&mut early, reference, reads, args)?;
+                    let early = result;
                     return Ok(early);
                 }
             } else if result.status != AssemblyStatus::Failed {
@@ -960,36 +436,10 @@ fn assemble_from_ref_and_reads_rt_graph(
                     if prefer_best_variation {
                         let score =
                             assembly_result_score(&result, reference, args.scoring.as_ref());
-                        if let Some(ctx) = args.scoring.as_ref() {
+                        if args.scoring.is_some() {
                             let ref_bytes = reference.bases.as_slice();
-                            let coupled = cluster_coupled_event_count(
-                                &result.haplotypes,
-                                ref_bytes,
-                                ctx.padded_reference_start_1based,
-                                &ctx.contig,
-                                ctx.active_start_1based,
-                                ctx.active_end_1based,
-                            );
-                            let indels = active_window_indel_event_count(
-                                &result.haplotypes,
-                                ref_bytes,
-                                ctx.padded_reference_start_1based,
-                                &ctx.contig,
-                                ctx.active_start_1based,
-                                ctx.active_end_1based,
-                            );
-                            let p12_ok = ctx.overlaps_p12_cluster()
-                                && coupled >= 2
-                                && !assembly_result_has_phantom_cluster_indels(
-                                    &result, reference, ctx,
-                                );
-                            let mid_ok = haplotypes_have_alt_bases(&result.haplotypes, ref_bytes)
-                                && (!ctx.overlaps_p12_cluster() || indels >= 1);
-                            if p12_ok || mid_ok {
-                                let mut early = result;
-                                supplement_p12_cluster_coupled_haplotypes(
-                                    &mut early, reference, reads, args,
-                                )?;
+                            if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
+                                let early = result;
                                 return Ok(early);
                             }
                         }
@@ -998,10 +448,7 @@ fn assemble_from_ref_and_reads_rt_graph(
                             best_variation = Some(result);
                         }
                     } else {
-                        let mut early = result;
-                        supplement_p12_cluster_coupled_haplotypes(
-                            &mut early, reference, reads, args,
-                        )?;
+                        let early = result;
                         return Ok(early);
                     }
                 } else if result.status != AssemblyStatus::Failed {
@@ -1011,32 +458,16 @@ fn assemble_from_ref_and_reads_rt_graph(
             kmer_size += 10;
         }
     }
-    if let Some(mut best) = best_variation {
-        supplement_p12_cluster_coupled_haplotypes(&mut best, reference, reads, args)?;
+    if let Some(best) = best_variation {
         return Ok(best);
     }
 
-    let mut fail = last_fail.unwrap_or(AssemblyResult {
+    let fail = last_fail.unwrap_or(AssemblyResult {
         status: AssemblyStatus::Failed,
         kmer_size: last_attempted_kmer,
         haplotypes: Vec::new(),
         event_maps: Vec::new(),
     });
-    supplement_p12_cluster_coupled_haplotypes(&mut fail, reference, reads, args)?;
-    if args.scoring.is_some()
-        && !haplotypes_have_alt_bases(&fail.haplotypes, reference.bases.as_slice())
-        && !haplotypes_have_indel_cigar(&fail.haplotypes)
-    {
-        if let Some(rt) = rt_assembly_best_variation(reference, reads, args)? {
-            if haplotypes_have_alt_bases(&rt.haplotypes, reference.bases.as_slice())
-                || haplotypes_have_indel_cigar(&rt.haplotypes)
-            {
-                let mut picked = rt;
-                supplement_p12_cluster_coupled_haplotypes(&mut picked, reference, reads, args)?;
-                return Ok(picked);
-            }
-        }
-    }
     Ok(fail)
 }
 
@@ -1097,122 +528,59 @@ fn assemble_from_ref_and_reads_seq_graph(
         Ok(())
     };
 
-    let allow_seq_early_stop = match args.scoring.as_ref() {
-        None => true,
-        Some(ctx) => !ctx.overlaps_p12_cluster() && !ctx.overlaps_p12_l_gate_interval(),
-    };
-
-    for &kmer_size in &kmer_sizes {
-        if crate::runtime_config::hc_rss_abort_triggered() {
-            crate::runtime_config::rss_trace_checkpoint(
-                "seq_ingest_rss_abort",
-                &format!("before_kmer={kmer_size} haps={}", haplotypes.len()),
-            );
-            return Err(crate::runtime_config::rss_abort_memory_error());
-        }
-        if let Some((seq, status, kmer)) = try_build_seq_graph_kmer(
-            reference,
-            reads,
-            kmer_size,
-            args,
-            allow_low_complexity_configured_kmer(args),
-            allow_non_unique_configured_kmer(args),
-        )? {
-            match status {
-                SeqGraphCleanupStatus::AssembledSomeVariation => {
-                    ingest_seq_graph(
-                        seq,
-                        kmer,
-                        &mut variation_kmers,
-                        &mut haplotypes,
-                        &mut seen,
-                        &ref_hap,
-                    )?;
-                }
-                SeqGraphCleanupStatus::JustAssembledReference => {
+    // GATK `ReadThreadingAssembler.assemble`: try every configured k-mer; only when all
+    // of them returned null, walk larger k-mers (+10, at most 6, the last one allowing
+    // low-complexity graphs and non-unique ref k-mers) until one returns a result. A
+    // JUST_ASSEMBLED_REFERENCE or FAILED result counts as a result and stops the walk.
+    // No early stop, no skipped expansion (C7 off).
+    let mut attempt = |kmer: usize,
+                       allow_lc: bool,
+                       allow_nu: bool,
+                       variation_kmers: &mut Vec<usize>,
+                       haplotypes: &mut Vec<Haplotype>,
+                       seen: &mut HapSeqSet|
+     -> GatkResult<bool> {
+        CORE_GATK_NULL.with(|c| c.set(false));
+        match try_build_seq_graph_kmer(reference, reads, kmer, args, allow_lc, allow_nu)? {
+            Some((seq, _status, k)) => {
+                ingest_seq_graph(seq, k, variation_kmers, haplotypes, seen, &ref_hap)?;
+                Ok(true)
+            }
+            None => {
+                let gatk_null = CORE_GATK_NULL.with(|c| c.get());
+                if !gatk_null {
                     last_just_ref = Some(just_reference_result(kmer, reference));
                 }
+                Ok(!gatk_null)
             }
         }
-        // Peak-RSS: mirror RT-supplement — once we have alt+ref from SeqGraph k-best,
-        // skip remaining configured/expanded kmers (each can thrash ≤8k-node graphs).
-        if allow_seq_early_stop
-            && haplotypes.iter().any(|h| !h.is_reference)
-            && haplotypes.len() > 1
-        {
-            crate::runtime_config::rss_trace_checkpoint(
-                "seq_ingest_early_stop",
-                &format!(
-                    "after_kmer={kmer_size} haps={} variation_kmers={}",
-                    haplotypes.len(),
-                    variation_kmers.len()
-                ),
-            );
-            break;
-        }
+    };
+    let mut any_result = false;
+    for &kmer_size in &kmer_sizes {
+        any_result |= attempt(
+            kmer_size,
+            allow_low_complexity_configured_kmer(args),
+            allow_non_unique_configured_kmer(args),
+            &mut variation_kmers,
+            &mut haplotypes,
+            &mut seen,
+        )?;
     }
-
-    if variation_kmers.is_empty() && !args.dont_increase_kmer_sizes_for_cycles {
-        // Production HC defaults (`kmer_sizes` includes ≥25, no sub-10 fixtures): when
-        // configured k-mers produced no SeqGraph variation, expanded walks still rebuild
-        // full RT graphs (chr20 pin: 6× `seq_rt_built` with haps=1) then RT-supplement
-        // rebuilds again. Skip that empty climb; parent supplement supplies alts.
-        // Keep the expanded walk for P12 / L-gate and for L2 tiny k-mer fixtures ([3,5,10]).
-        let production_kmer_set =
-            kmer_sizes.iter().any(|&k| k >= 25) && !kmer_sizes.iter().any(|&k| k < 10);
-        if allow_seq_early_stop && production_kmer_set {
-            crate::runtime_config::rss_trace_checkpoint(
-                "seq_skip_expanded_no_variation",
-                &format!("configured_kmers={kmer_sizes:?}"),
-            );
-        } else {
-            let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
-            for iter in 1..=6 {
-                if crate::runtime_config::hc_rss_abort_triggered() {
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "seq_ingest_rss_abort_expanded",
-                        &format!("before_kmer={kmer_size} haps={}", haplotypes.len()),
-                    );
-                    return Err(crate::runtime_config::rss_abort_memory_error());
-                }
-                let last = iter == 6;
-                if let Some((seq, status, kmer)) = try_build_seq_graph_kmer(
-                    reference,
-                    reads,
-                    kmer_size,
-                    args,
-                    allow_low_complexity_expanded_kmer(args, last),
-                    allow_non_unique_expanded_kmer(args, last),
-                )? {
-                    match status {
-                        SeqGraphCleanupStatus::AssembledSomeVariation => {
-                            ingest_seq_graph(
-                                seq,
-                                kmer,
-                                &mut variation_kmers,
-                                &mut haplotypes,
-                                &mut seen,
-                                &ref_hap,
-                            )?;
-                        }
-                        SeqGraphCleanupStatus::JustAssembledReference => {
-                            last_just_ref = Some(just_reference_result(kmer, reference));
-                        }
-                    }
-                }
-                if haplotypes.iter().any(|h| !h.is_reference) && haplotypes.len() > 1 {
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "seq_ingest_early_stop_expanded",
-                        &format!(
-                            "after_kmer={kmer_size} haps={} variation_kmers={}",
-                            haplotypes.len(),
-                            variation_kmers.len()
-                        ),
-                    );
-                    break;
-                }
-                kmer_size += 10;
+    if !any_result && !args.dont_increase_kmer_sizes_for_cycles {
+        let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
+        for iter in 1..=6 {
+            let last = iter == 6;
+            if attempt(
+                kmer_size,
+                allow_low_complexity_expanded_kmer(args, last),
+                allow_non_unique_expanded_kmer(args, last),
+                &mut variation_kmers,
+                &mut haplotypes,
+                &mut seen,
+            )? {
+                break;
             }
+            kmer_size += 10;
         }
     }
 
@@ -1232,12 +600,6 @@ fn assemble_from_ref_and_reads_seq_graph(
             haplotypes.len()
         ),
     );
-    // Observable contract: walk configured + variation + expanded RT k-mers (pre-Peak).
-    // Min-kmer-only merge (Peak cut) left L2 `g2-subset-live` at haplotype_count=1 because the
-    // alt bubble often appears at a non-min k-mer (e.g. k=10) while min variation k-mer is
-    // ref-only. Peak-RSS on bushy loci is gated by early-stop once alts appear inside
-    // [`merge_rt_kbest_pre_remove_paths_at_kmer`], not by dropping the walk.
-    merge_rt_kbest_pre_remove_paths(reference, reads, args, &variation_kmers, &mut haplotypes)?;
     crate::runtime_config::rss_trace_checkpoint(
         "after_merge_rt",
         &format!("haps={}", haplotypes.len()),
@@ -1731,26 +1093,6 @@ fn extract_rt_haplotypes_from_built_graph(
     Ok(cached)
 }
 
-/// ASM-7: KBest on RT graph after dangling + `remove_paths` (GATK `assembleReads` order).
-pub fn merge_rt_kbest_pre_remove_paths(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-    variation_kmers: &[usize],
-    haplotypes: &mut Vec<Haplotype>,
-) -> GatkResult<()> {
-    // Full configured+variation+expanded walk (pre-Peak). Peak-RSS is gated by early-stop
-    // once alt+ref are present inside [`merge_rt_kbest_pre_remove_paths_at_kmer`].
-    merge_rt_kbest_pre_remove_paths_at_kmer(
-        reference,
-        reads,
-        args,
-        variation_kmers,
-        haplotypes,
-        None,
-    )
-}
-
 /// Optional `only_kmer` limits RT merge to one kmer (Java `AssemblyResultSet` minimum-kmer graph).
 pub fn merge_rt_kbest_pre_remove_paths_at_kmer(
     reference: &AssemblyRead,
@@ -1822,17 +1164,6 @@ pub fn merge_rt_kbest_pre_remove_paths_at_kmer(
         ensure_reference_haplotype(haplotypes, &ref_hap);
     }
     Ok(())
-}
-
-/// Back-compat alias (ASM-2).
-pub fn supplement_haplotypes_from_rt_kbest(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-    variation_kmers: &[usize],
-    haplotypes: &mut Vec<Haplotype>,
-) -> GatkResult<()> {
-    merge_rt_kbest_pre_remove_paths(reference, reads, args, variation_kmers, haplotypes)
 }
 
 pub fn extract_haplotypes_from_seq_kbest_paths(
@@ -1975,7 +1306,6 @@ fn try_assemble_kmer(
     if args.ensure_reference_in_result {
         ensure_reference_haplotype(&mut haplotypes, &ref_hap);
     }
-    merge_rt_kbest_pre_remove_paths(reference, reads, args, &[], &mut haplotypes)?;
     refresh_alt_haplotype_indel_cigars(
         &mut haplotypes,
         reference.bases.as_slice(),
@@ -2042,6 +1372,14 @@ pub fn build_threading_graph_for_haplotype_dump(
     )
 }
 
+thread_local! {
+    /// Set by [`build_threading_graph_core`] when it returns `None`: `true` where GATK
+    /// `createGraph` returns `null` (non-unique ref k-mers, low complexity, cycles), `false`
+    /// where GATK would still return a result (ref shorter than k: FAILED; missing ref
+    /// endpoints; Rust's size cap). GATK's k-mer expansion depends on this difference.
+    static CORE_GATK_NULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn build_threading_graph_core(
     reference: &AssemblyRead,
     reads: &[AssemblyRead],
@@ -2052,6 +1390,7 @@ fn build_threading_graph_core(
     abort_cyclic_before_dangling: bool,
 ) -> GatkResult<Option<AssemblyGraph>> {
     if reference.bases.len() < kmer_size {
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 
@@ -2069,6 +1408,7 @@ fn build_threading_graph_core(
         && !args.allow_non_unique_kmers_in_ref
         && reference_has_non_unique_kmers(reference, kmer_size)
     {
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
 
@@ -2088,6 +1428,7 @@ fn build_threading_graph_core(
         ),
     );
     if !allow_low_complexity && !args.allow_low_complexity_graphs && summary.is_low_complexity {
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
     crate::runtime_config::rss_trace_checkpoint(
@@ -2120,6 +1461,7 @@ fn build_threading_graph_core(
             "rt_build_abort_cyclic_before_dangling",
             &format!("kmer={kmer_size}"),
         );
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
 
@@ -2140,6 +1482,7 @@ fn build_threading_graph_core(
                 graph.max_out_degree()
             ),
         );
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 
@@ -2169,6 +1512,7 @@ fn build_threading_graph_core(
     }
 
     if args.recover_all_dangling_branches && graph.has_cycle() {
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
 
@@ -2178,12 +1522,14 @@ fn build_threading_graph_core(
 
     if args.remove_paths_not_connected_to_ref {
         if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+            CORE_GATK_NULL.with(|c| c.set(false));
             return Ok(None);
         }
         graph.remove_paths_not_connected_to_ref()?;
     }
 
     if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 

@@ -100,21 +100,8 @@ pub fn record_after_trim(
         .iter()
         .filter(|v| v.overlaps_active_region(region))
         .count();
-    let cluster_reads_support = args.is_strict_java()
-        && crate::read_threading_assembler::region_overlaps_p12_cluster(
-            region.start.get(),
-            region.end.get(),
-        )
-        && !crate::read_event_discovery::discover_p12_cluster_coupled_events_from_reads(
-            &region.reads,
-            apply_bases,
-            apply_pad,
-            region.start.get(),
-            region.end.get(),
-            &region.contig,
-        )
-        .is_empty();
     let read_variation_in_active = args.is_strict_java()
+        && !crate::runtime_config::parity_clean() // C9
         && active_region_has_read_variation(
             &region.reads,
             apply_bases,
@@ -170,7 +157,7 @@ pub fn record_after_trim(
         a.trim_variant_end = trim_result.variant_end;
         a.trim_padded_start = trim_result.padded_variant_start;
         a.trim_padded_end = trim_result.padded_variant_end;
-        a.cluster_reads_support = cluster_reads_support;
+        a.cluster_reads_support = false;
         a.read_variation_in_active = read_variation_in_active;
         a.disable_optimizations = args.disable_optimizations;
     });

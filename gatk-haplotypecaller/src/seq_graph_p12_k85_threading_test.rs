@@ -316,21 +316,6 @@ mod traces {
     }
 
     #[test]
-    fn six_r11_production_pins_unchanged() {
-        let abc = include_str!("assembly_based_caller.rs");
-        assert!(abc.contains("assembler.use_seq_graph = false;"));
-        assert!(abc.contains("assembler.dangling_java_exact = true;"));
-        assert_eq!(
-            ReadThreadingAssemblerArgs::default().recover_dangling_branches,
-            true
-        );
-        assert!(
-            !AssemblyGraphParams::default().start_threading_only_at_existing_vertex,
-            "production recover=true => start_threading_only_at_existing_vertex=false"
-        );
-    }
-
-    #[test]
     fn six_r11_synthetic_shared_85mer_connects_at_k85() {
         let left = unique_dna(120, 7);
         let right = unique_dna(120, 11);

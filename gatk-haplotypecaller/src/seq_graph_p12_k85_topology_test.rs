@@ -688,20 +688,6 @@ mod traces {
     }
 
     #[test]
-    fn six_r10_production_dangling_java_exact_pin_unchanged() {
-        let abc = include_str!("assembly_based_caller.rs");
-        assert!(
-            abc.contains("assembler.dangling_java_exact = true;"),
-            "strict_java still forces dangling_java_exact"
-        );
-        assert!(
-            abc.contains("assembler.use_seq_graph = false;"),
-            "P12 SeqGraph waiver must remain"
-        );
-        assert!(ReadThreadingAssemblerArgs::default().dangling_java_exact == false);
-    }
-
-    #[test]
     fn six_r10_real_p12_k85_dangling_java_exact_ab() {
         use crate::assembly_dangling_recovery::DanglingRecoveryParams;
 

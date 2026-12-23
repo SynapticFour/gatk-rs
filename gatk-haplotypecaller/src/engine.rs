@@ -9,7 +9,7 @@ use crate::assembly_region_trimmer::{
 };
 use crate::assembly_result_set::AssemblyResultSet;
 use crate::event_map::collect_variation_events;
-use crate::genome_loc::{GenomeLoc, GenomePosition};
+use crate::genome_loc::GenomePosition;
 use crate::genotyping::EmitMode;
 use crate::given_alleles::{
     given_alleles_to_trim_variants, merge_given_alleles_into_assembly, GatkGivenAllele,
@@ -238,53 +238,6 @@ impl CallRegionArgs {
     fn read_supplement_from_env() -> bool {
         crate::parity_harness::env_flag_true("GATK_RS_ENABLE_READ_SUPPLEMENT")
     }
-}
-
-/// ASM-8: `trim_to` can clip indel CIGARs; re-attach trimmed alt haps and re-SW indel CIGARs on the trim slice.
-pub(crate) fn preserve_untrimmed_indel_haplotypes(
-    untrimmed: &AssemblyResultSet,
-    assembly: &mut AssemblyResultSet,
-    trimmed_region: &AssemblyRegion,
-    sw: &crate::alignment::SwParameters,
-) {
-    let has_indel_cigar = |h: &Haplotype| {
-        !h.is_reference
-            && h.cigar
-                .as_ref()
-                .is_some_and(|c| c.elements.iter().any(|e| e.operator.is_indel()))
-    };
-    let span = GenomeLoc::new(
-        trimmed_region.extended_start.get(),
-        trimmed_region.extended_end.get(),
-    );
-    if !assembly.haplotypes.iter().any(has_indel_cigar) {
-        for h in &untrimmed.haplotypes {
-            if h.is_reference {
-                continue;
-            }
-            let Some(t) = h.trim(&span, false) else {
-                continue;
-            };
-            // Java `Haplotype.equals` is bases; skip a second REF-sequence PairHMM column.
-            if !assembly
-                .haplotypes
-                .iter()
-                .any(|x| x.bases.as_slice() == t.bases.as_slice())
-            {
-                assembly.haplotypes.push(t);
-            }
-        }
-    }
-    let apply_bases = assembly.apply_bases_shared();
-    let full_pad = assembly.padded_reference_start_1based();
-    crate::read_event_discovery::refresh_alt_haplotype_indel_cigars(
-        &mut assembly.haplotypes,
-        apply_bases.as_ref(),
-        full_pad,
-        sw,
-    );
-    assembly.variation_present =
-        assembly.haplotypes.iter().any(|h| !h.is_reference) && assembly.haplotypes.len() > 1;
 }
 
 /// GATK `EventMap.buildEventMapsForHaplotypes` + regen variation list before genotyping.
@@ -647,21 +600,8 @@ impl HaplotypeCallerEngine {
             apply_pad_u,
         );
         if !trim_result.variation_present && !args.disable_optimizations {
-            let cluster_reads_support = args.is_strict_java()
-                && crate::read_threading_assembler::region_overlaps_p12_cluster(
-                    region.start.get(),
-                    region.end.get(),
-                )
-                && !crate::read_event_discovery::discover_p12_cluster_coupled_events_from_reads(
-                    &region.reads,
-                    &apply_bases_u,
-                    apply_pad_u,
-                    region.start.get(),
-                    region.end.get(),
-                    &region.contig,
-                )
-                .is_empty();
             let read_variation_in_active = args.is_strict_java()
+                && !crate::runtime_config::parity_clean() // C9
                 && active_region_has_read_variation(
                     &region.reads,
                     &apply_bases_u,
@@ -670,10 +610,10 @@ impl HaplotypeCallerEngine {
                     region.end.get(),
                     &region.contig,
                 );
-            if !cluster_reads_support && !read_variation_in_active {
+            if !read_variation_in_active {
                 #[cfg(test)]
                 call_region_audit::note_none(
-                    "engine.rs:644 !trim_result.variation_present && !cluster_reads_support && !read_variation_in_active",
+                    "engine.rs:644 !trim_result.variation_present && !read_variation_in_active",
                 );
                 return Ok(None);
             }
@@ -723,8 +663,6 @@ impl HaplotypeCallerEngine {
                 sw,
             );
         }
-        preserve_untrimmed_indel_haplotypes(&untrimmed, &mut assembly, &region_for_genotyping, sw);
-        capture_hap_list_stage("after_preserve_untrimmed", &assembly.haplotypes);
         if !args.is_strict_java() {
             for e in untrimmed.variation_events() {
                 if e.start_1based >= region_for_genotyping.start
@@ -2413,7 +2351,3 @@ use engine_likelihoods::compute_region_read_likelihoods;
 #[cfg(test)]
 #[path = "engine_pairhmm_post_process_tests.rs"]
 mod pairhmm_post_process_tests;
-
-#[cfg(test)]
-#[path = "engine_asm_trim_audit_tests.rs"]
-mod asm_trim_audit_tests;
