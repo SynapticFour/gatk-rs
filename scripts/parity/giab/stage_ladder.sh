@@ -26,7 +26,7 @@ mkdir -p "${out}"
 
 # Pipeline order: read filters/transforms/downsampling, per-locus pileup depth, per-locus
 # ref-vs-any genotype likelihoods, per-locus activity (raw, then band-pass smoothed), active regions, reads per region, reads after region finalize (clipping/trimming),
-# per-read haplotype likelihoods.
+# per-read haplotype likelihoods, then the region's called VCF records (genotyping, annotation).
 stages=(
   "read-shard-pipeline|bam"
   "locus-pileup|ref bam interval"
@@ -40,6 +40,7 @@ stages=(
   "assembly-region-kmer-probe|ref bam interval"
   "assembly-region-haplotypes|ref bam interval"
   "assembly-region-pairhmm-likelihoods|ref bam interval"
+  "call-region-vcf|ref bam interval"
 )
 
 first=""
@@ -54,7 +55,8 @@ for entry in "${stages[@]}"; do
       interval)
         # Stages that work on the first active region of their interval run at the core.
         if [[ "${stage}" == assembly-region-pairhmm-likelihoods || "${stage}" == assembly-region-kmer-probe \
-              || "${stage}" == assembly-region-haplotypes || "${stage}" == assembly-region-assembly-stages-finalize ]]; then
+              || "${stage}" == assembly-region-haplotypes || "${stage}" == assembly-region-assembly-stages-finalize \
+              || "${stage}" == call-region-vcf ]]; then
           args+=("${pairhmm_interval}")
         else
           args+=("${interval}")
