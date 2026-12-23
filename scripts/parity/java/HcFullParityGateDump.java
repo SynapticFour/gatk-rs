@@ -4743,7 +4743,7 @@ public final class HcFullParityGateDump {
                 qualIn.put(g.getName(), formatQualCsv(g.getBaseQualities()));
             }
             reads.sort(new ReadCoordinateComparator(header));
-            final SampleList samplesList = sampleListFromHeader(ctx.header);
+            final SampleList samplesList = sampleListFromHeader(header);
             AssemblyBasedCallerUtils.cleanOverlappingReadPairs(
                     reads,
                     samplesList,
