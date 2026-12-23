@@ -276,7 +276,7 @@ fn forensic_6r251_source_haplotype_lifecycle() {
     let extract = fn_body(&rta, "pub fn extract_haplotypes_from_seq_kbest_paths");
     assert!(extract.contains("graph.path_bases_bytes(path.start, &path.edges)"));
     assert!(extract.contains("Haplotype::new(bases, path.is_reference)"));
-    assert!(extract.contains("calculate_haplotype_cigar_for_assembly_with_offset"));
+    assert!(extract.contains("calculate_haplotype_cigar_find_best_paths"));
     kv(
         "java_kbest_haplotype",
         "GATK 4.4 KBestHaplotype.haplotype(): new Haplotype(getBases(), isReference()); Path.getBases() concatenates vertex sequences; SW CIGAR is annotation, not a base rewrite",
