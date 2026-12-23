@@ -73,7 +73,8 @@ pub struct AssemblyScoringContext {
 
 impl AssemblyScoringContext {
     pub fn overlaps_p12_cluster(&self) -> bool {
-        self.active_end_1based >= P12_CLUSTER_TTC_START
+        !crate::runtime_config::parity_clean() // C6
+            && self.active_end_1based >= P12_CLUSTER_TTC_START
             && self.active_start_1based <= P12_CLUSTER_TTC_START.saturating_add(3)
     }
 
@@ -81,14 +82,16 @@ impl AssemblyScoringContext {
     /// must not apply here — the named Peak spike is on chr20 dense evidence, not this interval.
     pub fn overlaps_p12_l_gate_interval(&self) -> bool {
         let c = self.contig.as_str();
-        (c == "2" || c == "chr2")
+        !crate::runtime_config::parity_clean() // C6
+            && (c == "2" || c == "chr2")
             && self.active_end_1based >= 92_300_000
             && self.active_start_1based <= 92_350_000
     }
 }
 
 pub fn region_overlaps_p12_cluster(active_start: u64, active_end: u64) -> bool {
-    active_end >= P12_CLUSTER_TTC_START && active_start <= P12_CLUSTER_TTC_START.saturating_add(3)
+    !crate::runtime_config::parity_clean() // C6
+        && active_end >= P12_CLUSTER_TTC_START && active_start <= P12_CLUSTER_TTC_START.saturating_add(3)
 }
 
 fn active_window_indel_event_count(
@@ -288,6 +291,9 @@ pub fn supplement_p12_cluster_coupled_haplotypes(
     reads: &[AssemblyRead],
     args: &ReadThreadingAssemblerArgs,
 ) -> GatkResult<()> {
+    if crate::runtime_config::parity_clean() {
+        return Ok(()); // C1
+    }
     let Some(ctx) = args.scoring.as_ref() else {
         return Ok(());
     };
@@ -799,6 +805,10 @@ fn assemble_from_ref_and_reads_inner(
         // → SeqGraph → `findBestPaths`. Do not substitute RT configured-alt extract for that
         // path (retired Peak-RSS early return; 6R.55–6R.56).
         let result = assemble_from_ref_and_reads_seq_graph(reference, reads, args)?;
+        if crate::runtime_config::parity_clean() {
+            // C1-C3 off: GATK returns the SeqGraph `findBestPaths` result as is.
+            return Ok(result);
+        }
         // SeqGraph zip can collapse to a ref-length spine while RT k-best still has variation (P12 ASM-1).
         if matches!(result.status, AssemblyStatus::AssembledSomeVariation)
             && !haplotypes_have_alt_bases(&result.haplotypes, reference.bases.as_slice())
@@ -1024,6 +1034,7 @@ fn assemble_from_ref_and_reads_rt_graph(
     });
     supplement_p12_cluster_coupled_haplotypes(&mut fail, reference, reads, args)?;
     if args.scoring.is_some()
+        && !crate::runtime_config::parity_clean() // C3
         && !haplotypes_have_alt_bases(&fail.haplotypes, reference.bases.as_slice())
         && !haplotypes_have_indel_cigar(&fail.haplotypes)
     {
@@ -1739,6 +1750,9 @@ pub fn merge_rt_kbest_pre_remove_paths(
     variation_kmers: &[usize],
     haplotypes: &mut Vec<Haplotype>,
 ) -> GatkResult<()> {
+    if crate::runtime_config::parity_clean() {
+        return Ok(()); // C2
+    }
     // Full configured+variation+expanded walk (pre-Peak). Peak-RSS is gated by early-stop
     // once alt+ref are present inside [`merge_rt_kbest_pre_remove_paths_at_kmer`].
     merge_rt_kbest_pre_remove_paths_at_kmer(

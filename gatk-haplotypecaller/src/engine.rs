@@ -247,6 +247,9 @@ pub(crate) fn preserve_untrimmed_indel_haplotypes(
     trimmed_region: &AssemblyRegion,
     sw: &crate::alignment::SwParameters,
 ) {
+    if crate::runtime_config::parity_clean() {
+        return; // C4
+    }
     let has_indel_cigar = |h: &Haplotype| {
         !h.is_reference
             && h.cigar

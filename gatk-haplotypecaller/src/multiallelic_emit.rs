@@ -12,7 +12,7 @@ use gatk_core::io::vcf::{Genotype, InfoValue, SampleData, VcfRecord};
 use std::collections::BTreeMap;
 
 fn is_p12_contig(contig: &str) -> bool {
-    contig == "2" || contig == "chr2"
+    !crate::runtime_config::parity_clean() /* C6 */ && (contig == "2" || contig == "chr2")
 }
 
 fn info_key(v: &InfoValue) -> &str {

@@ -500,6 +500,9 @@ impl GvcfIntervalCollector {
 
     /// Drop hom-ref RCM at loci Java omits inside the TTC/ATG indel span.
     pub fn remove_cluster_core_excluded_hom_ref(&mut self, contig: &str) {
+        if crate::runtime_config::parity_clean() {
+            return; // C6
+        }
         for &pos in P12_CLUSTER_CORE_HOM_REF_EXCLUDED {
             self.remove_hom_ref_locus(contig, pos);
         }
@@ -559,7 +562,8 @@ fn merge_contiguous_positions(positions: &[u64]) -> Vec<(u64, u64)> {
 /// True when the P12 cluster RCM band is covered by multiple active regions but no single region
 /// spans the full interior→tail band (activity split mid-cluster).
 pub fn p12_cluster_rcm_band_fragmented(regions: &[AssemblyRegion]) -> bool {
-    cluster_rcm_band_fragmented_in_span(
+    !crate::runtime_config::parity_clean() // C6
+        && cluster_rcm_band_fragmented_in_span(
         regions,
         P12_CLUSTER_RCM_CONTIG,
         P12_CLUSTER_INTERIOR_BLOCK_START,

@@ -763,14 +763,18 @@ pub fn variation_events_for_haplotype(
         )
     };
     let mut events: Vec<VariationEvent> = map.variation_events(contig, ref_loc_start_1based);
-    events.extend(supplemental_indel_variation_events(
-        haplotype,
-        ref_hap,
-        ref_bytes,
-        ref_loc_start_1based,
-        max_mnp_distance,
-        contig,
-    ));
+    if !crate::runtime_config::parity_clean()
+    /* C5 */
+    {
+        events.extend(supplemental_indel_variation_events(
+            haplotype,
+            ref_hap,
+            ref_bytes,
+            ref_loc_start_1based,
+            max_mnp_distance,
+            contig,
+        ));
+    }
     prefer_indel_over_colocated_snps(&mut events);
     events
 }
