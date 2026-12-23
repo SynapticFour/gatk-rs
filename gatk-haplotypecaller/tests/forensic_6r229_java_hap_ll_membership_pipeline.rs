@@ -401,8 +401,8 @@ fn forensic_6r229_java_hap_ll_membership_pipeline() {
         "five_header",
         "QNAME\tFLAG\torigPOS\torigEnd\torigCIGAR\tmate\tMAPQ\tqlen\tclippedPOS\tclippedCIGAR\trust_region\trust_pairhmm\trust_poorly_keep\tjava_hap_ll\tjava_poorly",
     );
-    let mut last_common = "after_normalize";
-    let mut first_java = BTreeSet::new();
+    let last_common = "after_normalize";
+    let first_java = BTreeSet::new();
     for (i, (q, f)) in FIVE.iter().enumerate() {
         let orig = region
             .reads

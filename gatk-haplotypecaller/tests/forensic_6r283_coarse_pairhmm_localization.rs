@@ -1302,7 +1302,7 @@ fn forensic_6r283_coarse_pairhmm_localization() {
     );
 
     let gkl_gls = biallelic_gls(&l0, &gkl_pooled);
-    let (gkl_rel, gkl_cont, gkl_pl) = emitted_hom_alt(&gkl_gls);
+    let (_gkl_rel, gkl_cont, gkl_pl) = emitted_hom_alt(&gkl_gls);
     kv(
         "gkl_gl_vector",
         format!(

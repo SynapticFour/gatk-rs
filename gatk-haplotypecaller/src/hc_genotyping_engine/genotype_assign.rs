@@ -188,7 +188,6 @@ pub fn assign_genotype_likelihoods_for_region(
             ColocatedMergeGenotype::NotApplicable => false,
         };
         if !merged_site_handled {
-            crate::event_map::prefer_indel_over_colocated_snps(&mut raw);
         let with_span = replace_span_del_events(&raw, loc, pad_start_1based, ref_bytes);
         let mut merged = merged_biallelic_sites_at_position(&with_span, loc);
         merged.retain(|e| e.ref_allele != e.alt_allele && e.alt_allele != SPAN_DEL_ALLELE);

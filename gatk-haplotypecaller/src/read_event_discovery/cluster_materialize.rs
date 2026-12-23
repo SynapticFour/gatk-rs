@@ -406,7 +406,6 @@ pub fn ensure_p12_cluster_variation_events_for_active_span(
             }
         }
     }
-    crate::event_map::prefer_indel_over_colocated_snps(&mut assembly.variation_events);
     assembly.variation_events.sort();
     assembly.variation_events.dedup();
 }
@@ -962,7 +961,6 @@ pub fn ensure_assembly_cluster_indel_events(
         })
         .cloned()
         .collect();
-    crate::event_map::prefer_indel_over_colocated_snps(&mut events);
     events.sort();
     events.dedup();
     assembly.variation_events = events;
@@ -985,7 +983,6 @@ pub fn ensure_assembly_cluster_indel_events(
                 assembly.variation_events.push(e);
             }
         }
-        crate::event_map::prefer_indel_over_colocated_snps(&mut assembly.variation_events);
         assembly.variation_events.sort();
         assembly.variation_events.dedup();
         assembly.variation_present =

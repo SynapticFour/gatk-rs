@@ -279,7 +279,6 @@ fn union_genotyped_calls_into_variation_events(
             events.push(call.event.clone());
         }
     }
-    crate::event_map::prefer_indel_over_colocated_snps(&mut events);
     events.sort_by_key(|e| e.start_1based);
     events.dedup_by(|a, b| {
         a.start_1based == b.start_1based
@@ -599,24 +598,12 @@ impl HaplotypeCallerEngine {
             &apply_bases_u,
             apply_pad_u,
         );
+        // GATK `HaplotypeCallerEngine.callRegion`: no variation in the trimmed region and
+        // optimizations on -> reference model only, no calls.
         if !trim_result.variation_present && !args.disable_optimizations {
-            let read_variation_in_active = args.is_strict_java()
-                && !crate::runtime_config::parity_clean() // C9
-                && active_region_has_read_variation(
-                    &region.reads,
-                    &apply_bases_u,
-                    apply_pad_u,
-                    region.start.get(),
-                    region.end.get(),
-                    &region.contig,
-                );
-            if !read_variation_in_active {
-                #[cfg(test)]
-                call_region_audit::note_none(
-                    "engine.rs:644 !trim_result.variation_present && !read_variation_in_active",
-                );
-                return Ok(None);
-            }
+            #[cfg(test)]
+            call_region_audit::note_none("engine.rs !trim_result.variation_present");
+            return Ok(None);
         }
         let mut region_for_genotyping = AssemblyRegionTrimmer::apply_trim(region, &trim_result);
         apply_forensic_6r294_padded_span(&mut region_for_genotyping);

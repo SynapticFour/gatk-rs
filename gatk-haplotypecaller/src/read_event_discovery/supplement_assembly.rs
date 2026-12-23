@@ -181,7 +181,6 @@ fn merge_cluster_indel_events_into_assembly(
             events.push(extra);
         }
     }
-    crate::event_map::prefer_indel_over_colocated_snps(&mut events);
     events.sort();
     events.dedup();
     assembly.variation_events = events;
@@ -316,7 +315,6 @@ pub fn supplement_assembly_snps_from_reads(
             events.push(anchor);
         }
     }
-    crate::event_map::prefer_indel_over_colocated_snps(&mut events);
     events.sort();
     events.dedup();
     assembly.variation_events = events;
@@ -353,7 +351,6 @@ pub fn supplement_assembly_snps_from_reads(
                 assembly.variation_events.push(e.clone());
             }
         }
-        crate::event_map::prefer_indel_over_colocated_snps(&mut assembly.variation_events);
         assembly.variation_events.sort();
         assembly.variation_events.dedup();
         prune_spillover_supplement_haplotypes(assembly);
@@ -421,7 +418,6 @@ pub fn supplement_genotype_emit_events_from_reads(
             events.push(anchor);
         }
     }
-    crate::event_map::prefer_indel_over_colocated_snps(&mut events);
     events.sort();
     events.dedup();
     assembly.variation_events = events;

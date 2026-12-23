@@ -208,7 +208,7 @@ mod tests {
     /// RT configured alts may succeed; that success must not terminate assemble.
     #[test]
     fn rt_configured_alt_success_does_not_skip_seq_graph() {
-        let mut ref_bases = greedy_unique_k25(80);
+        let ref_bases = greedy_unique_k25(80);
         let snp = 40usize;
         let alt_base = if ref_bases[snp] == b'A' { b'C' } else { b'A' };
         let mut alt_bases = ref_bases.clone();

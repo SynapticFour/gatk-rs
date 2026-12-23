@@ -728,7 +728,7 @@ fn forensic_6r251_haplotype_sequence_identity() {
     assert_eq!(unique_seqs.len(), 5, "five distinct 161-mers");
 
     let mut vs_ref: BTreeMap<usize, usize> = BTreeMap::new();
-    for (i, s) in seqs.iter().enumerate() {
+    for (i, _s) in seqs.iter().enumerate() {
         vs_ref.insert(
             i,
             cigar_match_mismatches(&haps[FROZEN_IDX[i]], &ref_hap.bases).len(),

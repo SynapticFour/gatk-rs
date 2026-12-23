@@ -13,8 +13,7 @@ use gatk_haplotypecaller::assembly_region_finalize::{
     assembly_reference_read, create_graph_reference_read, records_to_assembly_reads,
 };
 use gatk_haplotypecaller::event_map::{
-    merged_biallelic_sites_at_position, prefer_indel_over_colocated_snps,
-    variation_events_for_haplotype, VariationEvent,
+    merged_biallelic_sites_at_position, variation_events_for_haplotype, VariationEvent,
 };
 use gatk_haplotypecaller::genotyping::biallelic_genotype_index_from_pl;
 use gatk_haplotypecaller::haplotype_cigar::trace_find_best_paths_gates;
@@ -636,7 +635,7 @@ fn holdout_6r58_chr20_tiny_29456344_tc_vs_tgt() {
                         })
                     })
                     .collect();
-                let mut at_snp: Vec<VariationEvent> = leftover
+                let at_snp: Vec<VariationEvent> = leftover
                     .iter()
                     .filter(|e| {
                         e.start_1based.get() == POS_SNP
@@ -645,7 +644,6 @@ fn holdout_6r58_chr20_tiny_29456344_tc_vs_tgt() {
                     .cloned()
                     .collect();
                 let merged_before = merged_biallelic_sites_at_position(&at_snp, POS_SNP);
-                prefer_indel_over_colocated_snps(&mut at_snp);
                 let merged_after_prefer = merged_biallelic_sites_at_position(&at_snp, POS_SNP);
                 let remap =
                     gatk_haplotypecaller::event_map::remap_alt_onto_longer_ref("T", "C", "TG");
@@ -692,14 +690,13 @@ fn holdout_6r58_chr20_tiny_29456344_tc_vs_tgt() {
     let union_has_tgt = union
         .iter()
         .any(|e| e["pos"] == POS_SNP && e["ref"] == "TG" && e["alt"] == "T");
-    let mut union_for_merge: Vec<VariationEvent> = untrimmed
+    let union_for_merge: Vec<VariationEvent> = untrimmed
         .variation_events()
         .iter()
         .filter(|e| e.start_1based.get() == POS_SNP)
         .cloned()
         .collect();
     let untrimmed_merged = merged_biallelic_sites_at_position(&union_for_merge, POS_SNP);
-    prefer_indel_over_colocated_snps(&mut union_for_merge);
     let untrimmed_merged_after_prefer =
         merged_biallelic_sites_at_position(&union_for_merge, POS_SNP);
     let gt_has_tc = gt_rows
