@@ -13,8 +13,7 @@
 use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::event_map::{
     build_event_start_positions_from_cache, build_per_haplotype_variation_events,
-    merged_biallelic_sites_at_position, prefer_indel_over_colocated_snps,
-    variation_events_at_position_from_cache,
+    merged_biallelic_sites_at_position, variation_events_at_position_from_cache,
 };
 use gatk_haplotypecaller::hc_allele_mapping::create_allele_mapper_with_events;
 use gatk_haplotypecaller::hc_allele_mapping::replace_span_del_events;
@@ -383,7 +382,7 @@ fn forensic_6r221_call_region_assign_boundary() {
         ),
     );
 
-    let mut loc_raw = variation_events_at_position_from_cache(&hap_events, TARGET, emit_spanning);
+    let loc_raw = variation_events_at_position_from_cache(&hap_events, TARGET, emit_spanning);
     kv(
         "loc_raw_n",
         format!(
@@ -402,7 +401,6 @@ fn forensic_6r221_call_region_assign_boundary() {
                 .join(",")
         ),
     );
-    prefer_indel_over_colocated_snps(&mut loc_raw);
     let with_span = replace_span_del_events(&loc_raw, TARGET, apply_pad, apply_bases.as_ref());
     kv(
         "loc_span_n",

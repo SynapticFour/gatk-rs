@@ -15,8 +15,7 @@
 use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::event_map::{
     build_event_start_positions_from_cache, build_per_haplotype_variation_events,
-    merged_biallelic_sites_at_position, prefer_indel_over_colocated_snps,
-    variation_events_at_position_from_cache, VariationEvent,
+    merged_biallelic_sites_at_position, variation_events_at_position_from_cache, VariationEvent,
 };
 use gatk_haplotypecaller::hc_allele_mapping::replace_span_del_events;
 use gatk_haplotypecaller::hc_genotyping_engine::{
@@ -275,8 +274,7 @@ fn forensic_6r223_first_inner_likelihood_transition() {
 
     let cache_target = variation_events_at_position_from_cache(&hap_events, TARGET, emit_spanning);
     assert_eq!(cache_target.len(), 1);
-    let mut pred_raw = variation_events_at_position_from_cache(&hap_events, PRED, emit_spanning);
-    prefer_indel_over_colocated_snps(&mut pred_raw);
+    let pred_raw = variation_events_at_position_from_cache(&hap_events, PRED, emit_spanning);
     let pred_span = replace_span_del_events(&pred_raw, PRED, apply_pad, apply_bases.as_ref());
     let pred_merged = merged_biallelic_sites_at_position(&pred_span, PRED);
     kv("pred_event", event_id(&pred_merged[0]));

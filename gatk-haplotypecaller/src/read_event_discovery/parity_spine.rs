@@ -21,7 +21,6 @@ pub fn scrub_p12_cluster_phantom_alleles(events: &mut Vec<VariationEvent>) {
         }
         true
     });
-    crate::event_map::prefer_indel_over_colocated_snps(events);
 }
 
 fn merge_active_and_cluster_events(

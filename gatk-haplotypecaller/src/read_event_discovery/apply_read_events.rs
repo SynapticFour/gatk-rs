@@ -161,7 +161,6 @@ fn apply_read_events_to_assembly(
             events.push(event.clone());
         }
     }
-    crate::event_map::prefer_indel_over_colocated_snps(&mut events);
     crate::event_map::prefer_dominant_spanning_indels(&mut events);
     // L11: prefer_dominant can drop distant true indels when the EventMap flood around a
     // newly injected long-INS includes long DELs. Restore asm indels far from new long-INS.

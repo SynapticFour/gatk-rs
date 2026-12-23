@@ -13,7 +13,7 @@ use gatk_core::io::vcf::InfoValue;
 use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::event_map::{
     build_per_haplotype_variation_events, merged_biallelic_sites_at_position,
-    prefer_indel_over_colocated_snps, variation_events_at_position_from_cache,
+    variation_events_at_position_from_cache,
 };
 use gatk_haplotypecaller::hc_allele_mapping::replace_span_del_events;
 use gatk_haplotypecaller::hc_genotyping_engine::{
@@ -363,8 +363,7 @@ fn holdout_6r236_seqgraph_sink_topology() {
     clear_region_likelihood_rows_tls();
     let emit_spanning = !HcGenotypingConfig::strict_java().disable_spanning_event_genotyping;
     let cache_target = variation_events_at_position_from_cache(&hap_events, TARGET, emit_spanning);
-    let mut pred_raw = variation_events_at_position_from_cache(&hap_events, PRED, emit_spanning);
-    prefer_indel_over_colocated_snps(&mut pred_raw);
+    let pred_raw = variation_events_at_position_from_cache(&hap_events, PRED, emit_spanning);
     let pred_span = replace_span_del_events(&pred_raw, PRED, apply_pad, apply_bases.as_ref());
     let pred_merged = merged_biallelic_sites_at_position(&pred_span, PRED);
     assert_eq!(pred_merged.len(), 1);

@@ -6,9 +6,7 @@
 use crate::alignment::SwParameters;
 use crate::assembly_region_trimmer::TrimVariant;
 use crate::assembly_result_set::AssemblyResultSet;
-use crate::event_map::{
-    collect_variation_events, prefer_indel_over_colocated_snps, VariationEvent,
-};
+use crate::event_map::{collect_variation_events, VariationEvent};
 use crate::genome_loc::GenomePosition;
 use crate::haplotype::Haplotype;
 use crate::haplotype_cigar::calculate_haplotype_cigar_with_strategy;
@@ -174,7 +172,6 @@ pub fn merge_given_alleles_into_assembly(
             }
         }
     }
-    prefer_indel_over_colocated_snps(&mut events);
     events.sort();
     events.dedup();
     assembly.variation_events = events;

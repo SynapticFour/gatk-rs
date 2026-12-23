@@ -182,7 +182,7 @@ fn holdout_6r200_coverage_secondary_overlap() {
     let gap_regions = flatten_assembly_regions(&walk(GAP_INTERVAL));
     let tg_regions = flatten_assembly_regions(&walk(TG_INTERVAL));
     let mid_regions = flatten_assembly_regions(&walk(MID_INTERVAL));
-    let covering_gt = covering_full(&gap_regions, CLOSED_GT);
+    let _covering_gt = covering_full(&gap_regions, CLOSED_GT);
     let covering_ag = covering_full(&gap_regions, CLOSED_AG);
     let covering_ac = covering_full(&gap_regions, CLOSED_AC);
     let covering_indel = covering_full(&tg_regions, CLOSED_INDEL);

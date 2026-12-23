@@ -485,7 +485,7 @@ fn dig_window_9411785_discoverable_with_spine_gates() {
     let active_end = 9411822u64;
     let pad = active_start.saturating_sub(100);
     let pad_end = active_end.saturating_add(100);
-    let mut fa = rust_htslib::faidx::Reader::from_path(fa_path).expect("fa");
+    let fa = rust_htslib::faidx::Reader::from_path(fa_path).expect("fa");
     let seq = fa
         .fetch_seq("21", (pad - 1) as usize, pad_end as usize)
         .expect("seq");

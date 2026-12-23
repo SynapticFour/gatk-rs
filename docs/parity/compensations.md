@@ -12,7 +12,7 @@ clean line is at least as close to Java as the default line on the ladder and on
 
 ## Removed (2026-12-23)
 
-C1–C7 are deleted. The main path now matches the clean-line measurement: GATK-exact k-mer loop
+C1–C7 are deleted (#192); C9 and C11 follow (2026-12-23). The main path now matches the clean-line measurement: GATK-exact k-mer loop
 (all configured k-mers, expansion only when all returned null, stop at the first result), SeqGraph
 `findBestPaths` result returned as is.
 
@@ -25,6 +25,8 @@ C1–C7 are deleted. The main path now matches the clean-line measurement: GATK-
 | C5 | `supplemental_indel_variation_events` | none |
 | C6 | P12 position/contig gates and the P12 gVCF band reconcile / hard-coded hom-ref removals | none |
 | C7 | k-mer loop shortcuts (early stop, skipped expansion) | `assemble` |
+| C9 | `active_region_has_read_variation` kept regions the trimmer found no variation in (strict path; still used by the off-by-default read supplement) | `callRegion`: no variation -> reference model |
+| C11 | `prefer_indel_over_colocated_snps` (+ P12 exceptions) dropped SNPs colocated with an indel | `EventMap.addVC(merge)` / `makeBlock` |
 
 Tests that pinned these components (P12 forensic/source-pin tests) were removed with them.
 
@@ -35,9 +37,7 @@ Tests that pinned these components (P12 forensic/source-pin tests) were removed 
 | # | Component | Where | What it does | GATK equivalent | Switch |
 |---|---|---|---|---|---|
 | C8 | Graph size caps (`assembly_graph_too_bushy`, Peak-RSS guards) | `read_threading_assembler.rs` | Skips large graphs (CI memory guard) | none | no (resource guard; counted as a non-null result) |
-| C9 | `active_region_has_read_variation` | `engine.rs` | Keeps a region whose trimmer found no variation when reads show variation | `!trimmingResult.isVariationPresent()` returns the reference model (no calls) | yes |
 | C10 | `reconcile_fragmented_dense_cluster_bands` | `run.rs`, `reference_vcf_emit.rs` | Post-walk gVCF reference-block reconcile | none | no (gVCF only; next) |
-| C11 | `prefer_indel_over_colocated_snps` | `event_map.rs` | Drops SNP events colocated with an indel | `EventMap.addVC(merge)` combines colocated events with `makeBlock` instead of dropping one | yes |
 | C12 | RT-graph assembly path with Rust scoring/early exits (`assemble_from_ref_and_reads_rt_graph`) | `read_threading_assembler.rs` | Only when `use_seq_graph=false` (not the default) | junction-tree mode, different algorithm | no |
 
 ## Off by default, still to delete
@@ -63,3 +63,4 @@ Each one found to change behaviour gets a row above and a `parity_clean()` gate.
 | 2026-12-23 | + GATK-exact k-mer loop, C7 off (ladder 51253992124) | ladder: none 21, haplotypes 4 (default line: none 20, haplotypes 5); GIAB 51253995043: SNP 0.9792 / INDEL 0.9247 (Java 0.9801 / 0.9803), Rust HC CPU 444 min vs 617 | SNP 0.9815 / INDEL 0.9260 |
 | 2026-12-23 | C1–C7 deleted; clean line becomes the default (GIAB 51294432851, ladder 51294436950) | – | SNP 0.9792 / INDEL 0.9247, ladder none 21 / haplotypes 4 (identical to the clean line) |
 | 2026-12-23 | C9 off (ladder 51303287400); C9 + C11 off (ladder 51303423175) | ladders identical to default; GIAB pending | – |
+| 2026-12-23 | C9 + C11 off (GIAB 51317181263) | SNP 0.979206 / INDEL 0.924719 | SNP 0.979194 / INDEL 0.924672 → deleted |
