@@ -633,6 +633,11 @@ pub const MAX_VARIATION_EVENT_ALLELE_LENGTH: usize = 40;
 
 /// When an indel and SNP share the same start, keep the indel (Java VCF alleles at P12 cluster).
 pub fn prefer_indel_over_colocated_snps(events: &mut Vec<VariationEvent>) {
+    // C11 (docs/parity/compensations.md): GATK `EventMap.addVC` merges colocated events
+    // into a block instead of dropping the SNP.
+    if crate::runtime_config::parity_clean() {
+        return;
+    }
     let indel_starts: std::collections::HashSet<GenomePosition> = events
         .iter()
         .filter(|e| e.is_indel())

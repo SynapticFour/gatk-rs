@@ -37,7 +37,7 @@ Tests that pinned these components (P12 forensic/source-pin tests) were removed 
 | C8 | Graph size caps (`assembly_graph_too_bushy`, Peak-RSS guards) | `read_threading_assembler.rs` | Skips large graphs (CI memory guard) | none | no (resource guard; counted as a non-null result) |
 | C9 | `active_region_has_read_variation` | `engine.rs` | Keeps a region whose trimmer found no variation when reads show variation | `!trimmingResult.isVariationPresent()` returns the reference model (no calls) | yes |
 | C10 | `reconcile_fragmented_dense_cluster_bands` | `run.rs`, `reference_vcf_emit.rs` | Post-walk gVCF reference-block reconcile | none | no (gVCF only; next) |
-| C11 | `prefer_indel_over_colocated_snps` | `event_map.rs` | Drops SNP events colocated with an indel | to check against `EventMap` | no (to classify) |
+| C11 | `prefer_indel_over_colocated_snps` | `event_map.rs` | Drops SNP events colocated with an indel | `EventMap.addVC(merge)` combines colocated events with `makeBlock` instead of dropping one | yes |
 | C12 | RT-graph assembly path with Rust scoring/early exits (`assemble_from_ref_and_reads_rt_graph`) | `read_threading_assembler.rs` | Only when `use_seq_graph=false` (not the default) | junction-tree mode, different algorithm | no |
 
 ## Off by default, still to delete
