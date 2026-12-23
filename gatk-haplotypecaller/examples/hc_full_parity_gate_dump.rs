@@ -1465,6 +1465,26 @@ fn run() -> Result<(), String> {
             )
             .map_err(|e| format!("call-region-vcf: {e}"))?;
         }
+        "region-calls" => {
+            let ref_path = next_arg(&mut it, "ref.fa");
+            let bam_path = next_arg(&mut it, "bam");
+            let interval_cli = next_arg(&mut it, "interval_cli");
+            let padding: u64 = it
+                .next()
+                .map(|s| s.parse().map_err(|_| "padding: invalid u64".to_string()))
+                .transpose()?
+                .unwrap_or(100);
+            let bam = resolve_alignment_for_parity(Path::new(&bam_path))?;
+            let mut stdout = io::stdout().lock();
+            gatk_haplotypecaller::region_vcf_dump::dump_region_calls_tsv(
+                Path::new(&ref_path),
+                &bam,
+                interval_cli.as_str(),
+                padding,
+                &mut stdout,
+            )
+            .map_err(|e| format!("region-calls: {e}"))?;
+        }
         "call-region-format" => {
             let ref_path = next_arg(&mut it, "ref.fa");
             let bam_path = next_arg(&mut it, "bam");

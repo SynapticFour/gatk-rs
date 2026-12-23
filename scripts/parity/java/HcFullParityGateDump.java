@@ -319,6 +319,9 @@ public final class HcFullParityGateDump {
             case "call-region-vcf":
                 callRegionVcf(rest);
                 break;
+            case "region-calls":
+                regionCalls(rest);
+                break;
             case "ad-annotation-call":
                 adAnnotationCall(rest);
                 break;
@@ -2212,6 +2215,77 @@ public final class HcFullParityGateDump {
                 }
             }
             throw new IllegalArgumentException("no active assembly region in interval");
+        }
+    }
+
+    /**
+     * Every VariantContext {@code HaplotypeCallerEngine.callRegion} emits for each active region
+     * of the interval (production path), in the format of gatk-rs's {@code region-calls}:
+     * {@code region <start> <end>} then {@code call <pos> <ref> <alts> <gt> <ad> <gq> <pl> <qual>}.
+     * GT allele indices sorted and unphased; QUAL with two decimals.
+     */
+    private static void regionCalls(final String[] args) throws Exception {
+        if (args.length < 3) {
+            usage();
+        }
+        final String refPath = args[0];
+        final String bamPath = args[1];
+        final String intervalCli = args[2];
+        final int padding = args.length > 3 ? parsePadding(args[3]) : DEFAULT_PADDING;
+        try (HcContext ctx = new HcContext(refPath, bamPath, padding)) {
+            final List<SimpleInterval> intervals =
+                    parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
+            for (final List<Locatable> contigIntervals : groupByContig(intervals)) {
+                final List<SimpleInterval> contigSimple =
+                        contigIntervals.stream().map(SimpleInterval::new).collect(Collectors.toList());
+                final MultiIntervalLocalReadShard shard =
+                        new MultiIntervalLocalReadShard(contigSimple, padding, ctx.readsSource);
+                configureHcProductionReadShard(shard, ctx);
+                final AssemblyRegionIterator iter =
+                        new AssemblyRegionIterator(
+                                shard, ctx.header, ctx.reference, null, ctx.engine, ctx.asmArgs, false);
+                while (iter.hasNext()) {
+                    final AssemblyRegion r = iter.next();
+                    if (!r.isActive()) {
+                        continue;
+                    }
+                    System.out.println("region\t" + r.getStart() + "\t" + r.getEnd());
+                    final ReferenceContext refCtx =
+                            new ReferenceContext(ctx.reference, r.getSpan(), padding, padding);
+                    final List<VariantContext> calls =
+                            ctx.engine.callRegion(r, new FeatureContext(), refCtx);
+                    for (final VariantContext vc : calls) {
+                        final List<String> alts = new ArrayList<>();
+                        for (final Allele a : vc.getAlternateAlleles()) {
+                            alts.add(a.getDisplayString());
+                        }
+                        String gt = ".", ad = ".", gq = ".", pl = ".";
+                        if (vc.getNSamples() > 0) {
+                            final Genotype g = vc.getGenotype(0);
+                            final List<Integer> idx = new ArrayList<>();
+                            for (final Allele a : g.getAlleles()) {
+                                idx.add(vc.getAlleleIndex(a));
+                            }
+                            Collections.sort(idx);
+                            gt = idx.stream().map(String::valueOf).collect(Collectors.joining("/"));
+                            if (g.hasAD()) {
+                                ad = Arrays.stream(g.getAD()).mapToObj(String::valueOf).collect(Collectors.joining(","));
+                            }
+                            if (g.hasGQ()) {
+                                gq = String.valueOf(g.getGQ());
+                            }
+                            if (g.hasPL()) {
+                                pl = Arrays.stream(g.getPL()).mapToObj(String::valueOf).collect(Collectors.joining(","));
+                            }
+                        }
+                        System.out.println(
+                                "call\t" + vc.getStart() + "\t" + vc.getReference().getDisplayString()
+                                        + "\t" + String.join(",", alts) + "\t" + gt + "\t" + ad
+                                        + "\t" + gq + "\t" + pl + "\t"
+                                        + String.format(java.util.Locale.ROOT, "%.2f", vc.getPhredScaledQual()));
+                    }
+                }
+            }
         }
     }
 
