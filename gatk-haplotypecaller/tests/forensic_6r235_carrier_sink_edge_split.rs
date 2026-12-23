@@ -401,10 +401,10 @@ fn forensic_6r235_carrier_sink_edge_split() {
     let mut seq = SeqGraph::from_assembly_graph(&g);
     let mut snaps: Vec<StageSnap> = Vec::new();
     snaps.push(snap_graph("from_assembly_graph", &seq));
-    let (pre_zip_concat, pre_zip_join_in) = dump_pre_zip_sink_chain(&seq, "pre_zip");
+    let (_pre_zip_concat, _pre_zip_join_in) = dump_pre_zip_sink_chain(&seq, "pre_zip");
     seq.clean_non_ref_paths();
     snaps.push(snap_graph("after_clean_non_ref_paths", &seq));
-    let (after_nonref_concat, after_nonref_join_in) =
+    let (_after_nonref_concat, _after_nonref_join_in) =
         dump_pre_zip_sink_chain(&seq, "after_nonref_pre_zip");
     let _ = seq.traced_cleanup_seq_graph(|stage, g| {
         snaps.push(snap_graph(stage, g));

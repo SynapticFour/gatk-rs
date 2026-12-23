@@ -6,7 +6,7 @@ mod traces {
     use crate::assembly::{AssemblyGraph, AssemblyGraphParams, AssemblyRead};
     use crate::read_event_discovery::P12_CLUSTER_TTC_START;
     use crate::read_projection::query_index_at_reference_position;
-    use crate::read_threading_assembler::ReadThreadingAssemblerArgs;
+
     use crate::read_threading_graph::assembly_graph_from_ref_and_reads_threading_with_summary;
     use rust_htslib::bam;
     use rust_htslib::bam::record::CigarString;

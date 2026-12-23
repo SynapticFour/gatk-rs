@@ -93,23 +93,14 @@ pub fn record_after_trim(
     region: &AssemblyRegion,
     trim_result: &AssemblyRegionTrimResult,
     args: &CallRegionArgs,
-    apply_bases: &[u8],
-    apply_pad: u64,
+    _apply_bases: &[u8],
+    _apply_pad: u64,
 ) {
     let n_overlap = trim_variants
         .iter()
         .filter(|v| v.overlaps_active_region(region))
         .count();
-    let read_variation_in_active = args.is_strict_java()
-        && !crate::runtime_config::parity_clean() // C9
-        && active_region_has_read_variation(
-            &region.reads,
-            apply_bases,
-            apply_pad,
-            region.start.get(),
-            region.end.get(),
-            &region.contig,
-        );
+    let read_variation_in_active = false;
     with_mut(|a| {
         a.n_haps = untrimmed.haplotypes.len();
         a.n_alt_haps = untrimmed

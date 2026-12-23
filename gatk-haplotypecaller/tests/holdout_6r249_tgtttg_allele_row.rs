@@ -75,7 +75,7 @@ fn java_mapper_pools(
             continue;
         }
         let mut in_alt = vec![false; alts.len()];
-        let mut in_ref = false;
+        let in_ref = false;
         for ev in &spanning {
             if ev.start_1based == loc_pos {
                 if ev.ref_allele.len() == long_ref.len() {

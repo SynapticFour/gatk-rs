@@ -9,7 +9,7 @@ use gatk_core::io::vcf::InfoValue;
 use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
-    try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
+    try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs,
     HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 use std::path::{Path, PathBuf};

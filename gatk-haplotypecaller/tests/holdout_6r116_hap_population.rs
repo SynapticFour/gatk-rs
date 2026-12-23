@@ -18,7 +18,7 @@ use gatk_haplotypecaller::{
     AssemblyRegionCallDisposition, CallRegionArgs, Haplotype, HaplotypeCallerEngine,
     ReadFilterParams, WalkerTraversalConfig,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const INTERVAL: &str = "2:92300000-92350000";

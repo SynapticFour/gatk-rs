@@ -6,9 +6,7 @@ mod traces {
     use crate::assembly_region_iterator::AssemblyRegion;
     use crate::assembly_result_set::{AssemblyResultSet, DEFAULT_MAX_MNP_DISTANCE};
     use crate::cigar::{Cigar, CigarOperator};
-    use crate::event_map::{
-        prefer_indel_over_colocated_snps, variation_events_for_haplotype, EventMap, VariationEvent,
-    };
+    use crate::event_map::{variation_events_for_haplotype, EventMap, VariationEvent};
     use crate::feature_context::FeatureContext;
     use crate::genome_loc::{GenomeLoc, GenomePosition};
     use crate::haplotype::Haplotype;
@@ -404,8 +402,7 @@ mod traces {
         let hap_events = variation_events_for_haplotype(&alt, &ref_hap, &ref_bytes, pad, 0, "2");
         dump_events("rust_variation_events_for_haplotype", &hap_events);
 
-        let mut after_prefer = raw_events.clone();
-        prefer_indel_over_colocated_snps(&mut after_prefer);
+        let after_prefer = raw_events.clone();
         dump_events("rust_raw_after_prefer_indel", &after_prefer);
 
         let rust_starts: Vec<u64> = hap_events.iter().map(|e| e.start_1based.get()).collect();
