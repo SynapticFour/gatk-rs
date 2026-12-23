@@ -9,7 +9,6 @@ use crate::feature_context::FeatureContext;
 use crate::genotyping::EmitMode;
 use crate::gvcf_writer::gatk_hc_gvcf_header_lines;
 use crate::read_binding::total_read_tile_overlaps;
-use crate::read_event_discovery::{P12_CLUSTER_RCM_CONTIG, P12_L5_JAVA_EXTRA_VARIANT_NO_HOM_REF};
 use crate::read_header_semantics::ReadHeaderSemantics;
 use crate::read_model::ReadFilterParams;
 use crate::ref_confidence::{
@@ -18,8 +17,7 @@ use crate::ref_confidence::{
 use crate::reference_context::ReferenceContext;
 use crate::reference_vcf_emit::{
     active_region_reference_confidence_loci, emit_mode_from_output_mode,
-    inactive_reference_model_to_vcf_records, p12_cluster_rcm_band_fragmented,
-    reconcile_fragmented_dense_cluster_bands, reconcile_p12_cluster_rcm_band,
+    inactive_reference_model_to_vcf_records, reconcile_fragmented_dense_cluster_bands,
     GvcfIntervalCollector,
 };
 use crate::region_vcf_emit::{
@@ -573,20 +571,6 @@ fn assembly_region_variant_records(
         }
         if let Some(bam) = input_bams.last() {
             let bam_path = Path::new(bam);
-            if p12_cluster_rcm_band_fragmented(&region_shells) {
-                reconcile_p12_cluster_rcm_band(
-                    &mut gvcf_collector,
-                    reference_fasta,
-                    bam_path,
-                    &dict,
-                    &mut ref_cache,
-                    read_filters,
-                    ref_confidence_config,
-                    &args,
-                    stand_emit_confidence,
-                    &region_shells,
-                )?;
-            }
             reconcile_fragmented_dense_cluster_bands(
                 &mut gvcf_collector,
                 reference_fasta,
@@ -607,10 +591,6 @@ fn assembly_region_variant_records(
                 ref_confidence_config,
                 &mut ref_cache,
             )?;
-            gvcf_collector.remove_cluster_core_excluded_hom_ref(P12_CLUSTER_RCM_CONTIG);
-            for &pos in P12_L5_JAVA_EXTRA_VARIANT_NO_HOM_REF {
-                gvcf_collector.remove_hom_ref_locus(P12_CLUSTER_RCM_CONTIG, pos);
-            }
         }
         for rec in gvcf_collector.into_block_records(&dict, &mut ref_cache, sample_name)? {
             push_deduped_vcf(&mut records, &mut seen, rec);

@@ -6,14 +6,11 @@
 //! (`end = start + REF.len() − 1`, GATK 4.4); use
 //! [`VariationEvent::start_pos`] / [`VariationEvent::interval`] for typed access.
 
-use crate::alignment::SwParameters;
 use crate::bio_ids::PadOffset0;
 use crate::cigar::{Cigar, CigarOperator};
 use crate::genome_loc::{GenomeLoc, GenomePosition};
 use crate::haplotype::Haplotype;
-use crate::haplotype_cigar::calculate_haplotype_cigar_with_strategy;
 use crate::java_hc_site_semantics::is_cluster_anchor_snp;
-use crate::smith_waterman::SwOverhangStrategy;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -634,66 +631,6 @@ impl EventMap {
 /// events (6R.47).
 pub const MAX_VARIATION_EVENT_ALLELE_LENGTH: usize = 40;
 
-fn cigar_has_indel(cigar: &Cigar) -> bool {
-    cigar.elements.iter().any(|e| e.operator.is_indel())
-}
-
-/// SOFTCLIP assembly cigars can be all-`M` with embedded mismatches; INDEL SW often recovers true indels (P12 92307327).
-fn supplemental_indel_variation_events(
-    haplotype: &Haplotype,
-    ref_hap: &Haplotype,
-    ref_bytes: &[u8],
-    ref_loc_start_1based: u64,
-    max_mnp_distance: usize,
-    contig: &str,
-) -> Vec<VariationEvent> {
-    if haplotype.is_reference {
-        return Vec::new();
-    }
-    let Some(cigar) = &haplotype.cigar else {
-        return Vec::new();
-    };
-    if cigar_has_indel(cigar) {
-        return Vec::new();
-    }
-    // Java `EventMap` uses the haplotype CIGAR only (`processCigarForInitialEvents`).
-    // After trim the alt is often the same length as the *trimmed* reference haplotype
-    // while `ref_bytes` is still the untrimmed padded window. Re-SW vs that window
-    // invents a spanning deletion (6R.47 then keeps it — no 40 bp cap) which
-    // `prefer_dominant_spanning_indels` uses to drop SNPs Java still emits.
-    if haplotype.bases.len() == ref_hap.bases.len() {
-        return Vec::new();
-    }
-    // Equal-length vs the padded window: SNP/MNP — Indel-strategy SW cannot add I/D.
-    if haplotype.bases.len() == ref_bytes.len() {
-        return Vec::new();
-    }
-    let sw = SwParameters::gatk_haplotype_to_reference();
-    let Some(indel_cigar) = calculate_haplotype_cigar_with_strategy(
-        ref_bytes,
-        &haplotype.bases,
-        &sw,
-        SwOverhangStrategy::Indel,
-    ) else {
-        return Vec::new();
-    };
-    if !cigar_has_indel(&indel_cigar) {
-        return Vec::new();
-    }
-    let mut alt = haplotype.clone();
-    alt.cigar = Some(indel_cigar);
-    alt.alignment_start_hap_wrt_ref =
-        effective_alignment_start_for_full_ref(haplotype, ref_hap, ref_loc_start_1based);
-    let map = EventMap::from_haplotype_and_reference(
-        &alt,
-        ref_hap,
-        ref_bytes,
-        ref_loc_start_1based,
-        max_mnp_distance,
-    );
-    map.variation_events(contig, ref_loc_start_1based)
-}
-
 /// When an indel and SNP share the same start, keep the indel (Java VCF alleles at P12 cluster).
 pub fn prefer_indel_over_colocated_snps(events: &mut Vec<VariationEvent>) {
     let indel_starts: std::collections::HashSet<GenomePosition> = events
@@ -763,18 +700,6 @@ pub fn variation_events_for_haplotype(
         )
     };
     let mut events: Vec<VariationEvent> = map.variation_events(contig, ref_loc_start_1based);
-    if !crate::runtime_config::parity_clean()
-    /* C5 */
-    {
-        events.extend(supplemental_indel_variation_events(
-            haplotype,
-            ref_hap,
-            ref_bytes,
-            ref_loc_start_1based,
-            max_mnp_distance,
-            contig,
-        ));
-    }
     prefer_indel_over_colocated_snps(&mut events);
     events
 }
@@ -1826,20 +1751,6 @@ mod tests {
         );
     }
 
-    /// Length-changing Match-only CIGARs still take Indel-strategy SW (P12 A>ATG class).
-    #[test]
-    fn eventmap_length_changing_match_cigar_still_gets_supplemental_indel() {
-        let ref_bytes = b"ACGTACGT";
-        let mut ref_hap = hap_with_cigar(ref_bytes, &[(8, CigarOperator::Match)]);
-        ref_hap.is_reference = true;
-        let alt = hap_with_cigar(b"ACGTTACGT", &[(9, CigarOperator::Match)]);
-        let events = variation_events_for_haplotype(&alt, &ref_hap, ref_bytes, 100, 0, "chr");
-        assert!(
-            events.iter().any(|e| e.is_indel()),
-            "M-only CIGAR with extra bases must still recover an indel: {events:?}"
-        );
-    }
-
     #[test]
     fn eventmap_internal_insertion_is_emitted() {
         let ref_bytes = b"ACGTACGT";
@@ -1895,20 +1806,8 @@ mod p12_6r14_eventmap_tests;
 mod p12_6r15_audit_tests;
 
 #[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r16_test.rs"]
-mod p12_6r16_trimmed_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r17_test.rs"]
-mod p12_6r17_mapper_audit_tests;
-
-#[cfg(test)]
 #[path = "../tests/event_map/event_map_p12_6r20_test.rs"]
 mod p12_6r20_mid_b_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r21_test.rs"]
-mod p12_6r21_assembly_audit_tests;
 
 #[cfg(test)]
 #[path = "../tests/event_map/event_map_p12_6r22_test.rs"]
@@ -1927,24 +1826,12 @@ mod p12_6r24_oracle_provenance_tests;
 mod p12_6r25_java_ref_k25_tests;
 
 #[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r26_test.rs"]
-mod p12_6r26_java_ref_gate_production_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r27_test.rs"]
-mod p12_6r27_call_region_none_audit_tests;
-
-#[cfg(test)]
 #[path = "../tests/event_map/event_map_p12_6r28_test.rs"]
 mod p12_6r28_allele_filtering_tests;
 
 #[cfg(test)]
 #[path = "../tests/event_map/event_map_p12_6r29_test.rs"]
 mod p12_6r29_extra_snp_emission_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r30_test.rs"]
-mod p12_6r30_seqgraph_kbest_topology_tests;
 
 #[cfg(test)]
 #[path = "../tests/event_map/event_map_p12_6r31_test.rs"]

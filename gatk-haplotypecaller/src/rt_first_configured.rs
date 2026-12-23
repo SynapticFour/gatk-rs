@@ -31,10 +31,7 @@ pub(crate) fn try_rt_configured_alts_before_seq_graph(
 ) -> GatkResult<Option<AssemblyResult>> {
     // Production HC sets `scoring` under `strict_java_assembly`. Without it, SeqGraph +
     // merge_rt is the sole alt source (supplement is a no-op) — do not short-circuit.
-    let Some(ctx) = args.scoring.as_ref() else {
-        return Ok(None);
-    };
-    if ctx.overlaps_p12_cluster() || ctx.overlaps_p12_l_gate_interval() {
+    if args.scoring.is_none() {
         return Ok(None);
     }
     let mut kmers: Vec<usize> = args.kmer_sizes.iter().copied().collect();
@@ -171,9 +168,6 @@ mod tests {
             active_end_1based: 1200,
             contig: "synth".into(),
         });
-        let ctx = args.scoring.as_ref().unwrap();
-        assert!(!ctx.overlaps_p12_cluster());
-        assert!(!ctx.overlaps_p12_l_gate_interval());
         let production_kmer_set =
             args.kmer_sizes.iter().any(|&k| k >= 25) && !args.kmer_sizes.iter().any(|&k| k < 10);
         assert!(

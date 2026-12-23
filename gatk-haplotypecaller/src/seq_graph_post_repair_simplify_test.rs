@@ -927,13 +927,6 @@ mod traces {
     }
 
     #[test]
-    fn p12_production_waiver_not_touched_by_this_investigation() {
-        let src = include_str!("assembly_based_caller.rs");
-        let pin = "            assembler.use_seq_graph = false;\n            assembler.remove_paths_not_connected_to_ref = false;\n            assembler.skip_post_dangling_prune = true;";
-        assert!(src.contains(pin));
-    }
-
-    #[test]
     fn unused_chain_like_compiles_for_local_probes() {
         let g = chain_like(3, &[(0, 1, true), (1, 2, true)]);
         assert_eq!(g.node_count(), 3);

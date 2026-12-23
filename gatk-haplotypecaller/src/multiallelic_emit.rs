@@ -1,5 +1,5 @@
 //! Emit-time multi-allelic coalesce (L7-A2).
-//! Production genotyping remains biallelic per ALT; outside contig 2 / `chr2`, same-POS VCF
+//! Production genotyping remains biallelic per ALT; same-POS VCF
 //! rows that share a REF and each carry one ALT are merged (`ALT=a,b`, GT `1/2`).
 //!
 //! 6R.60: colocated biallelics with different REF lengths are remapped onto the longest
@@ -10,10 +10,6 @@ use crate::genotyping::emit_genotype_format_fields;
 use gatk_common::GatkResult;
 use gatk_core::io::vcf::{Genotype, InfoValue, SampleData, VcfRecord};
 use std::collections::BTreeMap;
-
-fn is_p12_contig(contig: &str) -> bool {
-    !crate::runtime_config::parity_clean() /* C6 */ && (contig == "2" || contig == "chr2")
-}
 
 fn info_key(v: &InfoValue) -> &str {
     match v {
@@ -41,12 +37,12 @@ fn remap_biallelic_onto_longest_ref(rec: &mut VcfRecord, long_ref: &str) {
     rec.alternate = vec![new_alt];
 }
 
-/// Merge same-POS biallelic records outside contig 2 into multi-allelic rows.
+/// Merge same-POS biallelic records into multi-allelic rows.
 pub fn merge_emitted_multiallelic_records(
-    contig: &str,
+    _contig: &str,
     records: Vec<VcfRecord>,
 ) -> GatkResult<Vec<VcfRecord>> {
-    if is_p12_contig(contig) || records.len() < 2 {
+    if records.len() < 2 {
         return Ok(records);
     }
     let mut longest_ref_at_pos: BTreeMap<u64, String> = BTreeMap::new();
@@ -413,15 +409,5 @@ mod tests {
             "long REF record must remain: {:?}",
             alts_at(&recs, 6000)
         );
-    }
-
-    #[test]
-    fn leaves_chr2_split() {
-        let recs = merge_emitted_multiallelic_records(
-            "2",
-            vec![biallelic(100, "A", "AT"), biallelic(100, "A", "ATT")],
-        )
-        .expect("merge");
-        assert_eq!(recs.len(), 2);
     }
 }

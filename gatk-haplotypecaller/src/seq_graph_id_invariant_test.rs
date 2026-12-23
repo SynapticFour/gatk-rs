@@ -657,25 +657,4 @@ mod traces {
             .unwrap_or_else(|| panic!("p5 ref path"));
         assert_eq!(ref_path.as_slice(), p5_ref.bases.as_slice());
     }
-
-    #[test]
-    fn p12_production_seq_graph_waiver_assignments_unchanged() {
-        let src = include_str!("assembly_based_caller.rs");
-        let pin = "            assembler.use_seq_graph = false;\n            assembler.remove_paths_not_connected_to_ref = false;\n            assembler.skip_post_dangling_prune = true;";
-        assert!(
-            src.contains(pin),
-            "P12 SeqGraph waiver (use_seq_graph=false / remove_paths=false / skip_post_dangling_prune=true) must remain under strict_java + region_overlaps_p12_cluster"
-        );
-        assert!(src.contains("region_overlaps_p12_cluster("));
-        let waiver_idx = src.find(pin).expect("pin");
-        let window = &src[waiver_idx.saturating_sub(400)..waiver_idx];
-        assert!(
-            window.contains("if args.strict_java_assembly"),
-            "waiver must remain under strict_java_assembly"
-        );
-        assert!(
-            window.contains("region_overlaps_p12_cluster"),
-            "waiver must remain gated by region_overlaps_p12_cluster"
-        );
-    }
 }
