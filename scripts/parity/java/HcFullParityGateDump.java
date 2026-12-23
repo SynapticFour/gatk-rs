@@ -2221,8 +2221,9 @@ public final class HcFullParityGateDump {
     /**
      * Every VariantContext {@code HaplotypeCallerEngine.callRegion} emits for each active region
      * of the interval (production path), in the format of gatk-rs's {@code region-calls}:
-     * {@code region <start> <end>} then {@code call <pos> <ref> <alts> <gt> <ad> <gq> <pl> <qual>}.
-     * GT allele indices sorted and unphased; QUAL with two decimals.
+     * {@code region <start> <end>} then {@code call <pos> <ref> <alts> <gt> . <gq> <pl> <qual>}.
+     * GT allele indices sorted and unphased; QUAL with two decimals. AD is not compared here
+     * (callRegion's genotypes carry no AD before annotation); GQ capped at 99 like the writer.
      */
     private static void regionCalls(final String[] args) throws Exception {
         if (args.length < 3) {
@@ -2268,11 +2269,9 @@ public final class HcFullParityGateDump {
                             }
                             Collections.sort(idx);
                             gt = idx.stream().map(String::valueOf).collect(Collectors.joining("/"));
-                            if (g.hasAD()) {
-                                ad = Arrays.stream(g.getAD()).mapToObj(String::valueOf).collect(Collectors.joining(","));
-                            }
                             if (g.hasGQ()) {
-                                gq = String.valueOf(g.getGQ());
+                                // The VCF writer caps GQ at 99; callRegion's genotypes are raw.
+                                gq = String.valueOf(Math.min(99, g.getGQ()));
                             }
                             if (g.hasPL()) {
                                 pl = Arrays.stream(g.getPL()).mapToObj(String::valueOf).collect(Collectors.joining(","));

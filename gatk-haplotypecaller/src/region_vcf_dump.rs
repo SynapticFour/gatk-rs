@@ -368,7 +368,7 @@ pub fn dump_region_calls_tsv(
                 rec.reference,
                 rec.alternate.join(","),
                 gt,
-                csv(s.and_then(|s| s.ad.as_ref())),
+                ".", // AD: not compared (Java callRegion genotypes carry none before annotation)
                 gq,
                 csv(s.and_then(|s| s.pl.as_ref())),
                 qual
