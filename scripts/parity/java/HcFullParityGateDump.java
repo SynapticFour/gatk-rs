@@ -1963,7 +1963,7 @@ public final class HcFullParityGateDump {
             final SmithWatermanAligner aligner =
                     (SmithWatermanAligner) alignerField.get(ctx.engine);
             final Logger logger = LogManager.getLogger(HcFullParityGateDump.class);
-            final SampleList samplesList = SampleList.singletonSampleList("s1");
+            final SampleList samplesList = sampleListFromHeader(ctx.header);
 
             final List<SimpleInterval> intervals =
                     parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
@@ -2113,7 +2113,7 @@ public final class HcFullParityGateDump {
             final SmithWatermanAligner aligner =
                     (SmithWatermanAligner) alignerField.get(ctx.engine);
             final Logger logger = LogManager.getLogger(HcFullParityGateDump.class);
-            final SampleList samplesList = SampleList.singletonSampleList("s1");
+            final SampleList samplesList = sampleListFromHeader(ctx.header);
 
             final List<SimpleInterval> intervals =
                     parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
@@ -2240,7 +2240,7 @@ public final class HcFullParityGateDump {
             final SmithWatermanAligner aligner =
                     (SmithWatermanAligner) alignerField.get(ctx.engine);
             final Logger logger = LogManager.getLogger(HcFullParityGateDump.class);
-            final SampleList samplesList = SampleList.singletonSampleList("s1");
+            final SampleList samplesList = sampleListFromHeader(ctx.header);
 
             final List<SimpleInterval> intervals =
                     parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
@@ -4743,7 +4743,7 @@ public final class HcFullParityGateDump {
                 qualIn.put(g.getName(), formatQualCsv(g.getBaseQualities()));
             }
             reads.sort(new ReadCoordinateComparator(header));
-            final SampleList samplesList = SampleList.singletonSampleList("s1");
+            final SampleList samplesList = sampleListFromHeader(ctx.header);
             AssemblyBasedCallerUtils.cleanOverlappingReadPairs(
                     reads,
                     samplesList,
