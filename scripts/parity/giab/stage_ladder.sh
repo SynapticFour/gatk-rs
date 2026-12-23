@@ -104,7 +104,12 @@ for entry in "${stages[@]}"; do
   fi
   if [[ "${status}" == "diff" && "${stage}" == assembly-region-haplotypes ]]; then
     { echo "--- ${fx}: haplotypes that only one side has ---"
-      python3 "${here}/giab/hap_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --max 8 2>&1 | cut -c1-400; } >&2
+      python3 "${here}/giab/hap_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --max 8 2>&1 | cut -c1-400
+      # Region status lines and the per-k assembly probe (Java side; Rust's matched or is
+      # shown above), to see where one side's alt haplotypes are lost.
+      grep -vE $'^[0-9]+\t' "${out}/java_${stage}.tsv" | sed 's/^/J /' | head -n 8
+      grep -vE $'^[0-9]+\t' "${out}/rust_${stage}.tsv" | sed 's/^/R /' | head -n 8
+      sed 's/^/P /' "${out}/java_assembly-region-kmer-probe.tsv" 2>/dev/null | cut -c1-240 | head -n 24; } >&2
   fi
   if [[ "${status}" == error ]]; then
     { echo "--- ${fx}: ${stage} dump failed ---"; for e in "${out}/java_${stage}.err" "${out}/rust_${stage}.err"; do echo "${e##*/}:"; { grep -m 3 -E 'Exception|Error|error' "${e}" || tail -n 3 "${e}"; } | cut -c1-240; done; } >&2
