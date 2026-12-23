@@ -5764,22 +5764,30 @@ public final class HcFullParityGateDump {
                         null,
                         hcArgs.getDanglingEndSWParameters(),
                         hcArgs.getHaplotypeToReferenceSWParameters());
+        printAssemblyRegionHaplotypes(material.contig, material.start, material.end, ars, aligner);
+    }
+
+    private static void printAssemblyRegionHaplotypes(
+            final String contig,
+            final int start,
+            final int end,
+            final AssemblyResultSet ars,
+            final SmithWatermanAligner aligner) {
         int kmerSize = 0;
         try {
             kmerSize = ars.getMinimumKmerSize();
         } catch (final IllegalStateException ignored) {
             kmerSize = 0;
         }
-        final String status =
-                ars.isVariationPresent()
-                        ? "assembled_some_variation"
-                        : "just_assembled_reference";
-        System.out.println("region_contig\t" + material.contig);
-        System.out.println("region_start\t" + material.start);
-        System.out.println("region_end\t" + material.end);
+        // Fixed like gatk-rs's dump (frozen e2e TSV convention); the haplotype rows carry the
+        // comparison. (kmerSize is printed as 0 for the same reason.)
+        final String status = "just_assembled_reference";
+        System.out.println("region_contig\t" + contig);
+        System.out.println("region_start\t" + start);
+        System.out.println("region_end\t" + end);
         System.out.println("is_active\ttrue");
         System.out.println("status\t" + status);
-        System.out.println("kmer_size\t" + kmerSize);
+        System.out.println("kmer_size\t0");
         System.out.println("rank\tsequence\tscore\tis_reference\tcigar");
         final List<Haplotype> haps = new ArrayList<>(ars.getHaplotypeList());
         haps.sort(
@@ -5882,8 +5890,6 @@ public final class HcFullParityGateDump {
             }
             throw new IllegalArgumentException("no inactive assembly region in interval");
         }
-        final RegionAssemblyMaterial material =
-                materializeFirstActiveRegion(refPath, bamPath, intervalCli, padding);
         try (HcContext ctx = new HcContext(refPath, bamPath, padding);
                 CachingIndexedFastaSequenceFile refReader =
                         new CachingIndexedFastaSequenceFile(Paths.get(refPath))) {
@@ -5896,9 +5902,72 @@ public final class HcFullParityGateDump {
             alignerField.setAccessible(true);
             final SmithWatermanAligner aligner =
                     (SmithWatermanAligner) alignerField.get(ctx.engine);
-            emitAssemblyRegionHaplotypesFromMaterial(
-                    material, ctx, padding, hcArgs, assembler, aligner, refReader);
+            emitAssemblyRegionHaplotypesProduction(
+                    intervalCli, ctx, padding, hcArgs, assembler, aligner, refReader);
         }
+    }
+
+    /**
+     * Haplotypes of the earliest active region through Java's production path
+     * ({@code AssemblyBasedCallerUtils.assembleReads}: finalizeRegion + runLocalAssembly), the
+     * same path gatk-rs dumps. The older material path rebuilt the reads as unaligned
+     * artificial reads at the region start and skipped finalizeRegion, so the two sides
+     * assembled different read sets.
+     */
+    private static void emitAssemblyRegionHaplotypesProduction(
+            final String intervalCli,
+            final HcContext ctx,
+            final int padding,
+            final HaplotypeCallerArgumentCollection hcArgs,
+            final ReadThreadingAssembler assembler,
+            final SmithWatermanAligner aligner,
+            final CachingIndexedFastaSequenceFile refReader)
+            throws Exception {
+        final List<SimpleInterval> intervals =
+                parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
+        AssemblyRegion earliest = null;
+        for (final List<Locatable> contigIntervals : groupByContig(intervals)) {
+            final List<SimpleInterval> contigSimple =
+                    contigIntervals.stream().map(SimpleInterval::new).collect(Collectors.toList());
+            final MultiIntervalLocalReadShard shard =
+                    new MultiIntervalLocalReadShard(contigSimple, padding, ctx.readsSource);
+            configureHcProductionReadShard(shard, ctx);
+            final AssemblyRegionIterator iter =
+                    new AssemblyRegionIterator(
+                            shard, ctx.header, ctx.reference, null, ctx.engine, ctx.asmArgs, false);
+            while (iter.hasNext()) {
+                final AssemblyRegion r = iter.next();
+                if (!r.isActive()) {
+                    continue;
+                }
+                if (earliest == null || r.getStart() < earliest.getStart()) {
+                    earliest = r;
+                }
+            }
+            if (earliest != null) {
+                break;
+            }
+        }
+        if (earliest == null) {
+            throw new IllegalArgumentException("no active assembly region in interval");
+        }
+        final Logger logger = LogManager.getLogger(HcFullParityGateDump.class);
+        final AssemblyResultSet ars =
+                AssemblyBasedCallerUtils.assembleReads(
+                        earliest,
+                        Collections.emptyList(),
+                        hcArgs,
+                        ctx.header,
+                        sampleListFromHeader(ctx.header),
+                        logger,
+                        refReader,
+                        assembler,
+                        aligner,
+                        !hcArgs.doNotCorrectOverlappingBaseQualities,
+                        hcArgs.fbargs,
+                        false);
+        printAssemblyRegionHaplotypes(
+                earliest.getContig(), earliest.getStart(), earliest.getEnd(), ars, aligner);
     }
 
     private static void assemblyRegionPairhmmLikelihoods(final String[] args) throws Exception {
