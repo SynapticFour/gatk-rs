@@ -40,6 +40,14 @@ Tests that pinned these components (P12 forensic/source-pin tests) were removed 
 | C10 | `reconcile_fragmented_dense_cluster_bands` | `run.rs`, `reference_vcf_emit.rs` | Post-walk gVCF reference-block reconcile | none | no (gVCF only; next) |
 | C12 | RT-graph assembly path with Rust scoring/early exits (`assemble_from_ref_and_reads_rt_graph`) | `read_threading_assembler.rs` | Only when `use_seq_graph=false` (not the default) | junction-tree mode, different algorithm | no |
 
+| C13 | Emit-time multi-allelic coalesce with synthetic GLs (`multiallelic_emit::merge_group`: GLs hard-coded to -30/-9/-6/-3/0, e.g. PL `90,30,60,30,0,60`) | `multiallelic_emit.rs`, `region_vcf_emit.rs` | Builds `1/2` rows from separately genotyped biallelic records | `HaplotypeCallerGenotypingEngine` genotypes all alleles at a start position together | no (needs the genotyping port below) |
+| C14 | Genotyping-engine reshape layers: `SiteReshape` (Class-A/A2/A3 AD/PL reshape), `sparse_pl_shape` (PL→GL templates taken from Java HC VCFs), `SitePileupRescue`, L9/L11 finalize policies, `java_vcf_shape_ad_candidates` | `hc_genotyping_engine/` (~10k lines) | Adjusts genotype likelihoods / AD after PairHMM toward observed Java output | `assignGenotypeLikelihoods` → `calculateGenotypes` (AF calculator) with no reshaping | no (replace by a faithful port, then delete) |
+
+Next step for C13/C14: port `HaplotypeCallerGenotypingEngine.assignGenotypeLikelihoods` and
+`GenotypingEngine.calculateGenotypes` faithfully (per-start-position allele set incl.
+`createAlleleMapping`, read→allele marginalization, diploid GLs, AF calculator / QUAL,
+allele subsetting), run it on the clean line, compare with `region-calls`, then delete C13/C14.
+
 ## Off by default, still to delete
 
 | Component | Where | Gate |
