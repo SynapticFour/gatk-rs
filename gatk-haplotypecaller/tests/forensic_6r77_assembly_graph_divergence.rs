@@ -341,7 +341,7 @@ fn live_assembly_graph_divergence() {
         a.num_best_haplotypes_per_graph = khaps;
         match assemble_from_ref_and_reads(&graph_ref, &graph_reads, &a) {
             Ok(res) => {
-                let mut dump_hits = |label: &str, needle: &[u8]| {
+                let dump_hits = |label: &str, needle: &[u8]| {
                     for (hi, h) in res.haplotypes.iter().enumerate() {
                         if contains_slice(h, needle) {
                             eprintln!(

@@ -80,7 +80,7 @@ fn production_assembler(
 /// A = SeqGraph reached (Java-equivalent for this helper).
 /// B = Rust-only RT-first skip.
 /// C = RT-first not involved; another Rust SeqGraph bypass (P12 `use_seq_graph=false`).
-fn classify_control_flow(region: &AssemblyRegion, skip_k: Option<usize>) -> &'static str {
+fn classify_control_flow(_region: &AssemblyRegion, skip_k: Option<usize>) -> &'static str {
     if skip_k.is_some() {
         "B"
     } else {

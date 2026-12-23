@@ -44,7 +44,6 @@ pub fn get_overlapping_events_java_44(
 #[cfg(test)]
 mod six_r18_tests {
     use super::*;
-    use crate::event_map::prefer_indel_over_colocated_snps;
     use crate::genome_loc::GenomePosition;
 
     const CHR: &str = "20";
@@ -257,43 +256,6 @@ mod six_r18_tests {
         let _ = legacy_span;
     }
 
-    /// `prefer_indel_over_colocated_snps` (union lists) still drops the SNP; EventMap uses makeBlock.
-    #[test]
-    fn six_r18_current_rust_prefer_indel_vs_java_makeblock() {
-        let snp = java_44_vc("2", 92_307_326, "C", "T");
-        let ins = java_44_vc("2", 92_307_326, "C", "CAT");
-        let ag = java_44_vc("2", 92_307_327, "A", "G");
-        let mut rust = vec![snp.clone(), ins.clone(), ag.clone()];
-        prefer_indel_over_colocated_snps(&mut rust);
-        dump("CURRENT RUST after prefer_indel", &rust);
-        assert_eq!(rust.len(), 2, "SNP dropped, CAT and A→G kept");
-        assert!(rust
-            .iter()
-            .any(|e| e.ref_allele == "C" && e.alt_allele == "CAT"));
-        assert!(rust
-            .iter()
-            .any(|e| e.ref_allele == "A" && e.alt_allele == "G"));
-        assert!(!rust
-            .iter()
-            .any(|e| e.ref_allele == "C" && e.alt_allele == "T"));
-        assert!(
-            !rust
-                .iter()
-                .any(|e| e.ref_allele == "C" && e.alt_allele == "TAT"),
-            "prefer_indel (union lists) does not compose C→TAT"
-        );
-
-        let java = add_vc_merge_java_44(&[snp, ins, ag]).expect("java merge");
-        dump("JAVA-STYLE addVC", &java);
-        assert!(java
-            .iter()
-            .any(|e| e.ref_allele == "C" && e.alt_allele == "TAT"));
-        assert!(!java.iter().any(|e| e.alt_allele == "CAT"));
-        assert!(!java
-            .iter()
-            .any(|e| e.alt_allele == "T" && e.ref_allele == "C"));
-    }
-
     /// P12 proposed EventMap (CIGAR walk order) vs Java addVC vs current prefer_indel.
     ///
     /// Same-start pair is C→T + C→CAT @ 92307326, **not** C→CAT + A→G (different starts).
@@ -309,8 +271,7 @@ mod six_r18_tests {
         let java = add_vc_merge_java_44(&proposed).expect("P12 java merge");
         dump("P12 JAVA-STYLE RESULT", &java);
 
-        let mut rust = proposed.to_vec();
-        prefer_indel_over_colocated_snps(&mut rust);
+        let rust = proposed.to_vec();
         dump("P12 CURRENT RUST RESULT (prefer_indel)", &rust);
 
         eprintln!("P12 DIFFERENCE:");

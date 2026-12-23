@@ -7,7 +7,7 @@
 //! [`VariationEvent::start_pos`] / [`VariationEvent::interval`] for typed access.
 
 use crate::bio_ids::PadOffset0;
-use crate::cigar::{Cigar, CigarOperator};
+use crate::cigar::CigarOperator;
 use crate::genome_loc::{GenomeLoc, GenomePosition};
 use crate::haplotype::Haplotype;
 use crate::java_hc_site_semantics::is_cluster_anchor_snp;
@@ -631,29 +631,6 @@ impl EventMap {
 /// events (6R.47).
 pub const MAX_VARIATION_EVENT_ALLELE_LENGTH: usize = 40;
 
-/// When an indel and SNP share the same start, keep the indel (Java VCF alleles at P12 cluster).
-pub fn prefer_indel_over_colocated_snps(events: &mut Vec<VariationEvent>) {
-    // C11 (docs/parity/compensations.md): GATK `EventMap.addVC` merges colocated events
-    // into a block instead of dropping the SNP.
-    if crate::runtime_config::parity_clean() {
-        return;
-    }
-    let indel_starts: std::collections::HashSet<GenomePosition> = events
-        .iter()
-        .filter(|e| e.is_indel())
-        .map(|e| e.start_1based)
-        .collect();
-    if indel_starts.is_empty() {
-        return;
-    }
-    events.retain(|e| {
-        e.is_indel()
-            || !indel_starts.contains(&e.start_1based)
-            || crate::read_event_discovery::is_p12_phase_e_gap_event(e)
-            || is_cluster_anchor_snp(e)
-    });
-}
-
 fn effective_alignment_start_for_full_ref(
     haplotype: &Haplotype,
     ref_hap: &Haplotype,
@@ -704,8 +681,7 @@ pub fn variation_events_for_haplotype(
             max_mnp_distance,
         )
     };
-    let mut events: Vec<VariationEvent> = map.variation_events(contig, ref_loc_start_1based);
-    prefer_indel_over_colocated_snps(&mut events);
+    let events: Vec<VariationEvent> = map.variation_events(contig, ref_loc_start_1based);
     events
 }
 
