@@ -1188,21 +1188,19 @@ pub fn extract_haplotypes_from_seq_kbest_paths(
         h.score = path.score;
         h.kmer_size = kmer_size;
 
-        let Some(assy) = calculate_haplotype_cigar_for_assembly_with_offset(
+        // GATK `findBestPaths`: SOFTCLIP CIGAR or drop; every kept haplotype gets the
+        // reference haplotype's `alignmentStartHapwrtRef` (`activeRegionStart`).
+        let Some(cigar) = crate::haplotype_cigar::calculate_haplotype_cigar_find_best_paths(
             ref_bytes,
             &h.bases,
             ref_cigar_length,
+            MIN_HAPLOTYPE_REFERENCE_LENGTH,
             sw,
         ) else {
             continue;
         };
-        if ref_cigar_length >= MIN_HAPLOTYPE_REFERENCE_LENGTH
-            && assy.cigar.reference_length() < MIN_HAPLOTYPE_REFERENCE_LENGTH
-        {
-            continue;
-        }
-        h.cigar = Some(assy.cigar);
-        h.alignment_start_hap_wrt_ref = assy.alignment_start_hap_wrt_ref;
+        h.cigar = Some(cigar);
+        h.alignment_start_hap_wrt_ref = ref_haplotype.alignment_start_hap_wrt_ref;
         seen.insert(&mut out, h);
     }
     Ok(out)

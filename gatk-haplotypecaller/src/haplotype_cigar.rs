@@ -94,6 +94,32 @@ pub fn calculate_haplotype_cigar_for_assembly(
     .map(|r| r.cigar)
 }
 
+/// The CIGAR GATK 4.4 `ReadThreadingAssembler.findBestPaths` keeps for a k-best path, or
+/// `None` where GATK drops the path:
+/// - SOFTCLIP-strategy padded SW (`CigarUtils.calculateCigar`); `null` -> dropped;
+/// - reference length below `MIN_HAPLOTYPE_REFERENCE_LENGTH` (or an N element) -> dropped;
+/// - reference length != the reference haplotype's -> SW failure: GATK recomputes with the
+///   INDEL strategy only to decide between dropping the path (INDEL length matches) and
+///   throwing; the INDEL CIGAR itself is never used. Rust drops in both cases.
+pub fn calculate_haplotype_cigar_find_best_paths(
+    ref_seq: &[u8],
+    alt_seq: &[u8],
+    ref_cigar_length: usize,
+    min_reference_length: usize,
+    parameters: &SwParameters,
+) -> Option<Cigar> {
+    let soft =
+        calculate_haplotype_cigar_sw(ref_seq, alt_seq, parameters, SwOverhangStrategy::SoftClip)?;
+    let ref_len = soft.cigar.reference_length();
+    if soft.cigar.elements.is_empty() || ref_len < min_reference_length {
+        return None;
+    }
+    if ref_len != ref_cigar_length {
+        return None;
+    }
+    Some(soft.cigar)
+}
+
 /// Like [`calculate_haplotype_cigar_for_assembly`] but also returns GATK `alignmentStartHapwrtRef`.
 pub fn calculate_haplotype_cigar_for_assembly_with_offset(
     ref_seq: &[u8],
