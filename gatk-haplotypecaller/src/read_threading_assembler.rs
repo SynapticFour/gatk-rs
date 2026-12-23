@@ -1113,116 +1113,174 @@ fn assemble_from_ref_and_reads_seq_graph(
         Some(ctx) => !ctx.overlaps_p12_cluster() && !ctx.overlaps_p12_l_gate_interval(),
     };
 
-    for &kmer_size in &kmer_sizes {
-        if crate::runtime_config::hc_rss_abort_triggered() {
-            crate::runtime_config::rss_trace_checkpoint(
-                "seq_ingest_rss_abort",
-                &format!("before_kmer={kmer_size} haps={}", haplotypes.len()),
-            );
-            return Err(crate::runtime_config::rss_abort_memory_error());
-        }
-        if let Some((seq, status, kmer)) = try_build_seq_graph_kmer(
-            reference,
-            reads,
-            kmer_size,
-            args,
-            allow_low_complexity_configured_kmer(args),
-            allow_non_unique_configured_kmer(args),
-        )? {
-            match status {
-                SeqGraphCleanupStatus::AssembledSomeVariation => {
-                    ingest_seq_graph(
-                        seq,
-                        kmer,
-                        &mut variation_kmers,
-                        &mut haplotypes,
-                        &mut seen,
-                        &ref_hap,
-                    )?;
+    if crate::runtime_config::parity_clean() {
+        // GATK `ReadThreadingAssembler.assemble`: try every configured k-mer; only when all
+        // of them returned null, walk larger k-mers (+10, at most 6, the last one allowing
+        // low-complexity graphs and non-unique ref k-mers) until one returns a result. A
+        // JUST_ASSEMBLED_REFERENCE or FAILED result counts as a result and stops the walk.
+        // No early stop, no skipped expansion (C7 off).
+        let mut attempt = |kmer: usize,
+                           allow_lc: bool,
+                           allow_nu: bool,
+                           variation_kmers: &mut Vec<usize>,
+                           haplotypes: &mut Vec<Haplotype>,
+                           seen: &mut HapSeqSet|
+         -> GatkResult<bool> {
+            CORE_GATK_NULL.with(|c| c.set(false));
+            match try_build_seq_graph_kmer(reference, reads, kmer, args, allow_lc, allow_nu)? {
+                Some((seq, _status, k)) => {
+                    ingest_seq_graph(seq, k, variation_kmers, haplotypes, seen, &ref_hap)?;
+                    Ok(true)
                 }
-                SeqGraphCleanupStatus::JustAssembledReference => {
-                    last_just_ref = Some(just_reference_result(kmer, reference));
+                None => {
+                    let gatk_null = CORE_GATK_NULL.with(|c| c.get());
+                    if !gatk_null {
+                        last_just_ref = Some(just_reference_result(kmer, reference));
+                    }
+                    Ok(!gatk_null)
                 }
             }
+        };
+        let mut any_result = false;
+        for &kmer_size in &kmer_sizes {
+            any_result |= attempt(
+                kmer_size,
+                allow_low_complexity_configured_kmer(args),
+                allow_non_unique_configured_kmer(args),
+                &mut variation_kmers,
+                &mut haplotypes,
+                &mut seen,
+            )?;
         }
-        // Peak-RSS: mirror RT-supplement — once we have alt+ref from SeqGraph k-best,
-        // skip remaining configured/expanded kmers (each can thrash ≤8k-node graphs).
-        if allow_seq_early_stop
-            && haplotypes.iter().any(|h| !h.is_reference)
-            && haplotypes.len() > 1
-        {
-            crate::runtime_config::rss_trace_checkpoint(
-                "seq_ingest_early_stop",
-                &format!(
-                    "after_kmer={kmer_size} haps={} variation_kmers={}",
-                    haplotypes.len(),
-                    variation_kmers.len()
-                ),
-            );
-            break;
-        }
-    }
-
-    if variation_kmers.is_empty() && !args.dont_increase_kmer_sizes_for_cycles {
-        // Production HC defaults (`kmer_sizes` includes ≥25, no sub-10 fixtures): when
-        // configured k-mers produced no SeqGraph variation, expanded walks still rebuild
-        // full RT graphs (chr20 pin: 6× `seq_rt_built` with haps=1) then RT-supplement
-        // rebuilds again. Skip that empty climb; parent supplement supplies alts.
-        // Keep the expanded walk for P12 / L-gate and for L2 tiny k-mer fixtures ([3,5,10]).
-        let production_kmer_set =
-            kmer_sizes.iter().any(|&k| k >= 25) && !kmer_sizes.iter().any(|&k| k < 10);
-        if allow_seq_early_stop && production_kmer_set {
-            crate::runtime_config::rss_trace_checkpoint(
-                "seq_skip_expanded_no_variation",
-                &format!("configured_kmers={kmer_sizes:?}"),
-            );
-        } else {
+        if !any_result && !args.dont_increase_kmer_sizes_for_cycles {
             let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
             for iter in 1..=6 {
-                if crate::runtime_config::hc_rss_abort_triggered() {
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "seq_ingest_rss_abort_expanded",
-                        &format!("before_kmer={kmer_size} haps={}", haplotypes.len()),
-                    );
-                    return Err(crate::runtime_config::rss_abort_memory_error());
-                }
                 let last = iter == 6;
-                if let Some((seq, status, kmer)) = try_build_seq_graph_kmer(
-                    reference,
-                    reads,
+                if attempt(
                     kmer_size,
-                    args,
                     allow_low_complexity_expanded_kmer(args, last),
                     allow_non_unique_expanded_kmer(args, last),
+                    &mut variation_kmers,
+                    &mut haplotypes,
+                    &mut seen,
                 )? {
-                    match status {
-                        SeqGraphCleanupStatus::AssembledSomeVariation => {
-                            ingest_seq_graph(
-                                seq,
-                                kmer,
-                                &mut variation_kmers,
-                                &mut haplotypes,
-                                &mut seen,
-                                &ref_hap,
-                            )?;
-                        }
-                        SeqGraphCleanupStatus::JustAssembledReference => {
-                            last_just_ref = Some(just_reference_result(kmer, reference));
-                        }
-                    }
-                }
-                if haplotypes.iter().any(|h| !h.is_reference) && haplotypes.len() > 1 {
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "seq_ingest_early_stop_expanded",
-                        &format!(
-                            "after_kmer={kmer_size} haps={} variation_kmers={}",
-                            haplotypes.len(),
-                            variation_kmers.len()
-                        ),
-                    );
                     break;
                 }
                 kmer_size += 10;
+            }
+        }
+    } else {
+        for &kmer_size in &kmer_sizes {
+            if crate::runtime_config::hc_rss_abort_triggered() {
+                crate::runtime_config::rss_trace_checkpoint(
+                    "seq_ingest_rss_abort",
+                    &format!("before_kmer={kmer_size} haps={}", haplotypes.len()),
+                );
+                return Err(crate::runtime_config::rss_abort_memory_error());
+            }
+            if let Some((seq, status, kmer)) = try_build_seq_graph_kmer(
+                reference,
+                reads,
+                kmer_size,
+                args,
+                allow_low_complexity_configured_kmer(args),
+                allow_non_unique_configured_kmer(args),
+            )? {
+                match status {
+                    SeqGraphCleanupStatus::AssembledSomeVariation => {
+                        ingest_seq_graph(
+                            seq,
+                            kmer,
+                            &mut variation_kmers,
+                            &mut haplotypes,
+                            &mut seen,
+                            &ref_hap,
+                        )?;
+                    }
+                    SeqGraphCleanupStatus::JustAssembledReference => {
+                        last_just_ref = Some(just_reference_result(kmer, reference));
+                    }
+                }
+            }
+            // Peak-RSS: mirror RT-supplement — once we have alt+ref from SeqGraph k-best,
+            // skip remaining configured/expanded kmers (each can thrash ≤8k-node graphs).
+            if allow_seq_early_stop
+                && haplotypes.iter().any(|h| !h.is_reference)
+                && haplotypes.len() > 1
+            {
+                crate::runtime_config::rss_trace_checkpoint(
+                    "seq_ingest_early_stop",
+                    &format!(
+                        "after_kmer={kmer_size} haps={} variation_kmers={}",
+                        haplotypes.len(),
+                        variation_kmers.len()
+                    ),
+                );
+                break;
+            }
+        }
+
+        if variation_kmers.is_empty() && !args.dont_increase_kmer_sizes_for_cycles {
+            // Production HC defaults (`kmer_sizes` includes ≥25, no sub-10 fixtures): when
+            // configured k-mers produced no SeqGraph variation, expanded walks still rebuild
+            // full RT graphs (chr20 pin: 6× `seq_rt_built` with haps=1) then RT-supplement
+            // rebuilds again. Skip that empty climb; parent supplement supplies alts.
+            // Keep the expanded walk for P12 / L-gate and for L2 tiny k-mer fixtures ([3,5,10]).
+            let production_kmer_set =
+                kmer_sizes.iter().any(|&k| k >= 25) && !kmer_sizes.iter().any(|&k| k < 10);
+            if allow_seq_early_stop && production_kmer_set {
+                crate::runtime_config::rss_trace_checkpoint(
+                    "seq_skip_expanded_no_variation",
+                    &format!("configured_kmers={kmer_sizes:?}"),
+                );
+            } else {
+                let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
+                for iter in 1..=6 {
+                    if crate::runtime_config::hc_rss_abort_triggered() {
+                        crate::runtime_config::rss_trace_checkpoint(
+                            "seq_ingest_rss_abort_expanded",
+                            &format!("before_kmer={kmer_size} haps={}", haplotypes.len()),
+                        );
+                        return Err(crate::runtime_config::rss_abort_memory_error());
+                    }
+                    let last = iter == 6;
+                    if let Some((seq, status, kmer)) = try_build_seq_graph_kmer(
+                        reference,
+                        reads,
+                        kmer_size,
+                        args,
+                        allow_low_complexity_expanded_kmer(args, last),
+                        allow_non_unique_expanded_kmer(args, last),
+                    )? {
+                        match status {
+                            SeqGraphCleanupStatus::AssembledSomeVariation => {
+                                ingest_seq_graph(
+                                    seq,
+                                    kmer,
+                                    &mut variation_kmers,
+                                    &mut haplotypes,
+                                    &mut seen,
+                                    &ref_hap,
+                                )?;
+                            }
+                            SeqGraphCleanupStatus::JustAssembledReference => {
+                                last_just_ref = Some(just_reference_result(kmer, reference));
+                            }
+                        }
+                    }
+                    if haplotypes.iter().any(|h| !h.is_reference) && haplotypes.len() > 1 {
+                        crate::runtime_config::rss_trace_checkpoint(
+                            "seq_ingest_early_stop_expanded",
+                            &format!(
+                                "after_kmer={kmer_size} haps={} variation_kmers={}",
+                                haplotypes.len(),
+                                variation_kmers.len()
+                            ),
+                        );
+                        break;
+                    }
+                    kmer_size += 10;
+                }
             }
         }
     }
@@ -2056,6 +2114,14 @@ pub fn build_threading_graph_for_haplotype_dump(
     )
 }
 
+thread_local! {
+    /// Set by [`build_threading_graph_core`] when it returns `None`: `true` where GATK
+    /// `createGraph` returns `null` (non-unique ref k-mers, low complexity, cycles), `false`
+    /// where GATK would still return a result (ref shorter than k: FAILED; missing ref
+    /// endpoints; Rust's size cap). GATK's k-mer expansion depends on this difference.
+    static CORE_GATK_NULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn build_threading_graph_core(
     reference: &AssemblyRead,
     reads: &[AssemblyRead],
@@ -2066,6 +2132,7 @@ fn build_threading_graph_core(
     abort_cyclic_before_dangling: bool,
 ) -> GatkResult<Option<AssemblyGraph>> {
     if reference.bases.len() < kmer_size {
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 
@@ -2083,6 +2150,7 @@ fn build_threading_graph_core(
         && !args.allow_non_unique_kmers_in_ref
         && reference_has_non_unique_kmers(reference, kmer_size)
     {
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
 
@@ -2102,6 +2170,7 @@ fn build_threading_graph_core(
         ),
     );
     if !allow_low_complexity && !args.allow_low_complexity_graphs && summary.is_low_complexity {
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
     crate::runtime_config::rss_trace_checkpoint(
@@ -2134,6 +2203,7 @@ fn build_threading_graph_core(
             "rt_build_abort_cyclic_before_dangling",
             &format!("kmer={kmer_size}"),
         );
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
 
@@ -2154,6 +2224,7 @@ fn build_threading_graph_core(
                 graph.max_out_degree()
             ),
         );
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 
@@ -2183,6 +2254,7 @@ fn build_threading_graph_core(
     }
 
     if args.recover_all_dangling_branches && graph.has_cycle() {
+        CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
 
@@ -2192,12 +2264,14 @@ fn build_threading_graph_core(
 
     if args.remove_paths_not_connected_to_ref {
         if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+            CORE_GATK_NULL.with(|c| c.set(false));
             return Ok(None);
         }
         graph.remove_paths_not_connected_to_ref()?;
     }
 
     if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 
