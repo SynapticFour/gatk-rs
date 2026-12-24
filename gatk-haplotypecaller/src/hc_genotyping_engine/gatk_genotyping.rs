@@ -575,6 +575,30 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             r0
         )
     });
+    trace(|| {
+        let mut cells = vec![0usize; n_haps];
+        for l in input.likelihoods {
+            if l.haplotype_index.get() < n_haps {
+                cells[l.haplotype_index.get()] += 1;
+            }
+        }
+        let haps: Vec<String> = input
+            .haplotypes
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                format!(
+                    "{}{}:len{}:score{:.1}:cells{}",
+                    i,
+                    if h.is_reference { "R" } else { "" },
+                    h.bases.len(),
+                    h.score,
+                    cells[i]
+                )
+            })
+            .collect();
+        format!("gg hapcells {}", haps.join(" "))
+    });
     let margin = input.config.informative_read_overlap_margin.max(0) as u64;
     // `GenotypeCalculationArgumentCollection.DEFAULT_STANDARD_CONFIDENCE_FOR_CALLING`.
     let stand_call_conf = crate::genotype_gvcfs::DEFAULT_STAND_CALL_CONF;
