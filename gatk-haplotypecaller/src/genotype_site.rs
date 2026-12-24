@@ -1,6 +1,6 @@
 //! Genotype-site orchestration surface (L7-B3).
 //! Input bundle for region genotyping; production calls
-//! [`assign_genotype_likelihoods_for_region`](crate::hc_genotyping_engine::assign_genotype_likelihoods_for_region)
+//! GATK genotyping: [`gatk_genotyping`](crate::hc_genotyping_engine::gatk_genotyping)
 //! directly.
 
 use crate::event_map::VariationEvent;
