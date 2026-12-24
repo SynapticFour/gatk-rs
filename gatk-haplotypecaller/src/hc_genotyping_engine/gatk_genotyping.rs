@@ -507,12 +507,6 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         input.contig,
     );
     let hap_events: Vec<&[VariationEvent]> = (0..n_haps).map(|h| per_hap.events_for(h)).collect();
-    let mut start_positions: Vec<u64> = hap_events
-        .iter()
-        .flat_map(|ev| ev.iter().map(|v| v.start_1based.get()))
-        .collect();
-    start_positions.sort_unstable();
-    start_positions.dedup();
 
     // Dense read × haplotype matrix (reads in matrix order).
     let n_reads = input
@@ -533,6 +527,27 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         }
     }
 
+    // Only haplotypes of the likelihood matrix take part (GATK genotypes
+    // `readLikelihoods.alleles()`); haplotypes appended after PairHMM have no cells.
+    let mut hap_scored = vec![false; n_haps];
+    for l in input.likelihoods {
+        if l.haplotype_index.get() < n_haps {
+            hap_scored[l.haplotype_index.get()] = true;
+        }
+    }
+    let hap_events: Vec<&[VariationEvent]> = hap_events
+        .iter()
+        .enumerate()
+        .filter(|(h, _)| hap_scored[*h])
+        .map(|(_, e)| *e)
+        .collect();
+    let hap_ids: Vec<usize> = (0..n_haps).filter(|h| hap_scored[*h]).collect();
+    let mut start_positions: Vec<u64> = hap_events
+        .iter()
+        .flat_map(|ev| ev.iter().map(|v| v.start_1based.get()))
+        .collect();
+    start_positions.sort_unstable();
+    start_positions.dedup();
     let margin = input.config.informative_read_overlap_margin.max(0) as u64;
     // `GenotypeCalculationArgumentCollection.DEFAULT_STANDARD_CONFIDENCE_FOR_CALLING`.
     let stand_call_conf = crate::genotype_gvcfs::DEFAULT_STAND_CALL_CONF;
@@ -577,7 +592,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 .iter()
                 .map(|haps| {
                     haps.iter()
-                        .map(|&h| matrix[r * n_haps + h])
+                        .map(|&h| matrix[r * n_haps + hap_ids[h]])
                         .fold(f64::NEG_INFINITY, f64::max)
                 })
                 .collect();
