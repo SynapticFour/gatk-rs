@@ -91,10 +91,6 @@ path = "examples/hc_region_size_probe.rs"
 # Integration tests that touch the parity_harness public surface (P12/compat/dumps).
 # Without the feature those modules are crate-private; skip the binaries by default.
 [[test]]
-name = "hc_emit_policy_test"
-required-features = ["parity_harness"]
-
-[[test]]
 name = "l2_may_regression_gate_test"
 required-features = ["parity_harness"]
 
@@ -107,14 +103,6 @@ name = "p12_asm8_production_gate_test"
 required-features = ["parity_harness"]
 
 [[test]]
-name = "p12_cluster_asm1_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_cluster_call_region_test"
-required-features = ["parity_harness"]
-
-[[test]]
 name = "p12_format_parity_test"
 required-features = ["parity_harness"]
 
@@ -124,10 +112,6 @@ required-features = ["parity_harness"]
 
 [[test]]
 name = "p12_java_format_fixup_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_java_site_trace_test"
 required-features = ["parity_harness"]
 
 [[test]]
@@ -144,58 +128,6 @@ required-features = ["parity_harness"]
 
 [[test]]
 name = "p12_rust_only_emit_triage_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92305634_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92305716_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92307324_emit_probe_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92307324_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92307364_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92309492_probe_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92318199_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92318227_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92318244_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92318315_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_site_92318325_pairhmm_trace_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_two_remaining_sites_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_variant_not_confident_pl_dump_test"
 required-features = ["parity_harness"]
 
 [[test]]
