@@ -294,3 +294,87 @@ pub fn dump_variant_format_from_gl_ad_tsv(
         && genotype.format.gq.as_i32() as f64 >= DEFAULT_STAND_EMIT_CONFIDENCE;
     write_variant_format_tsv(out, if emit { Some(&rec) } else { None })
 }
+
+/// Every record the production call path emits for each active region of `interval_cli`, one
+/// line per region and per record, in the same format as Java's `region-calls` dump:
+/// `region <start> <end>` then `call <pos> <ref> <alts> <gt> <ad> <gq> <pl> <qual>`. GT indices
+/// are sorted and unphased (phasing is compared elsewhere); QUAL has two decimals.
+pub fn dump_region_calls_tsv(
+    ref_fasta: &Path,
+    bam_path: &Path,
+    interval_cli: &str,
+    padding: u64,
+    out: &mut impl Write,
+) -> GatkResult<()> {
+    let dict = SequenceDictionary::from_fasta_path(ref_fasta)?;
+    let specs = parse_intervals_cli_string(&dict, interval_cli)?;
+    let filters = ReadFilterParams::gatk_standard_hc();
+    let cfg = WalkerTraversalConfig::gatk_haplotype_caller_production(padding);
+    let walk = traverse_assembly_region_walker(&dict, &specs, ref_fasta, bam_path, &filters, &cfg)?;
+    let regions = flatten_assembly_regions(&walk);
+    let args = CallRegionArgs::default();
+    let io = |e: std::io::Error| GatkError::generic(format!("region-calls write: {e}"));
+    for region in regions.iter().filter(|r| {
+        matches!(
+            call_disposition(r),
+            AssemblyRegionCallDisposition::ActiveFull
+        )
+    }) {
+        writeln!(out, "region\t{}\t{}", region.start.get(), region.end.get()).map_err(io)?;
+        let Some(outcome) = HaplotypeCallerEngine::call_region(region, &dict, ref_fasta, &args)?
+        else {
+            continue;
+        };
+        let records = try_emit_call_region_variants(
+            region,
+            &outcome,
+            "SAMPLE",
+            DEFAULT_STAND_EMIT_CONFIDENCE,
+        )?;
+        for rec in &records {
+            let s = rec.samples.first();
+            let gt = s
+                .and_then(|s| s.gt.as_ref())
+                .map(|g| {
+                    let mut a = g.alleles.clone();
+                    a.sort_unstable();
+                    a.iter()
+                        .map(|x| x.to_string())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .unwrap_or_else(|| ".".into());
+            let csv = |v: Option<&Vec<u32>>| {
+                v.map(|v| {
+                    v.iter()
+                        .map(|x| x.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_else(|| ".".into())
+            };
+            let gq = s
+                .and_then(|s| s.gq)
+                .map(|g| format!("{}", g.round() as i64))
+                .unwrap_or_else(|| ".".into());
+            let qual = rec
+                .quality
+                .map(|q| format!("{q:.2}"))
+                .unwrap_or_else(|| ".".into());
+            writeln!(
+                out,
+                "call\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                rec.position,
+                rec.reference,
+                rec.alternate.join(","),
+                gt,
+                ".", // AD: not compared (Java callRegion genotypes carry none before annotation)
+                gq,
+                csv(s.and_then(|s| s.pl.as_ref())),
+                qual
+            )
+            .map_err(io)?;
+        }
+    }
+    Ok(())
+}
