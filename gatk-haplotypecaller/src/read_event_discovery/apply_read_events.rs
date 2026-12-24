@@ -1,4 +1,8 @@
 pub fn prune_spillover_supplement_haplotypes(assembly: &mut AssemblyResultSet) {
+    // GATK keeps every assembled haplotype; this length cap (C17) drops long insertions.
+    if crate::runtime_config::parity_clean() {
+        return;
+    }
     let ref_len = assembly
         .haplotypes
         .iter()

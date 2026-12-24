@@ -43,6 +43,7 @@ Tests that pinned these components (P12 forensic/source-pin tests) were removed 
 | C14 | Genotyping-engine reshape layers: `SiteReshape` (Class-A/A2/A3 AD/PL reshape), `sparse_pl_shape` (PL→GL templates taken from Java HC VCFs), `SitePileupRescue`, L9/L11 finalize policies, `java_vcf_shape_ad_candidates` | `hc_genotyping_engine/` (~10k lines) | Adjusts genotype likelihoods / AD after PairHMM toward observed Java output | `assignGenotypeLikelihoods` → `calculateGenotypes` (AF calculator) with no reshaping | no (replace by a faithful port, then delete) |
 | C15 | PairHMM skips haplotypes longer than REF+8 bp (`pairhmm_eligible_haplotype_indices`) | `engine.rs` | Long-insertion haplotypes get no likelihoods | GATK scores every haplotype | off under `parity_clean` |
 | C16 | Supplement haplotypes built from read evidence / P12 cluster pushes (score `SUPPLEMENT_HAPLOTYPE_SCORE`=1000), partly appended after PairHMM | `read_event_discovery/`, `engine.rs` | Adds haplotypes the assembler did not produce | GATK genotypes only assembled haplotypes | genotyping ignores unscored ones under `parity_clean`; generation still to delete |
+| C17 | Drops haplotypes longer than REF+40 bp before PairHMM (`prune_spillover_supplement_haplotypes`) | `read_event_discovery/apply_read_events.rs`, `engine.rs` | Assembled long-insertion haplotypes never reach PairHMM | GATK keeps every assembled haplotype | off under `parity_clean` |
 
 
 Next step for C13/C14: port `HaplotypeCallerGenotypingEngine.assignGenotypeLikelihoods` and
