@@ -15,6 +15,7 @@
 //! Unit tests: `tests/genotyping/engine_unit.rs` (Sprint L-1)
 
 mod config;
+pub mod gatk_genotyping;
 mod semantics;
 mod sparse_pl_shape;
 pub use config::{
