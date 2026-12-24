@@ -68,6 +68,8 @@ for entry in "${stages[@]}"; do
   [[ "${stage}" == assembly-region-assembly-stages-finalize ]] && trace=(env GATK_RS_DANGLING_TRACE=1)
   timeout 900 "${trace[@]}" "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
   timeout 900 "${trace[@]}" bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
+  grep '^dbg' "${out}/rust_${stage}.tsv" > "${out}/dbg_${stage}.txt" 2>/dev/null || true
+  sed -i '/^dbg/d' "${out}/rust_${stage}.tsv" 2>/dev/null || true
   jn=$(wc -l < "${out}/java_${stage}.tsv"); rn=$(wc -l < "${out}/rust_${stage}.tsv")
   if [[ "${jn}" -eq 0 || "${rn}" -eq 0 ]]; then
     status="error"; dn=0
@@ -93,6 +95,7 @@ for entry in "${stages[@]}"; do
       {
         echo "--- ${fx}: first difference at ${stage} (< java, > rust; ${dn} lines differ) ---"
         tail -n +2 "${out}/diff_${stage}.txt"
+        head -n 120 "${out}/dbg_${stage}.txt" 2>/dev/null | cut -c1-600
         grep -h '^dangling_reason' "${out}/rust_${stage}.err" 2>/dev/null | cut -c1-200 | head -n 8
         # Head-merge inputs on both sides, where they differ.
         diff <(grep -hE '^(dangling_detail|seq_struct)' "${out}/java_${stage}.err" 2>/dev/null | sort) \

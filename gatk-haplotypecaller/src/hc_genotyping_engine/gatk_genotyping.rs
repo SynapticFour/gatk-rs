@@ -47,6 +47,29 @@ const MAX_ALTERNATE_ALLELES: usize = 6;
 pub const SPAN_DEL: &str = "*";
 
 thread_local! {
+    /// Diagnostic trace (harness only; `None` = off).
+    static TRACE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Start collecting diagnostic lines for the next regions (harness only).
+pub fn trace_begin() {
+    TRACE.with(|t| *t.borrow_mut() = Some(Vec::new()));
+}
+
+/// Take collected diagnostic lines and stop collecting.
+pub fn trace_take() -> Vec<String> {
+    TRACE.with(|t| t.borrow_mut().take().unwrap_or_default())
+}
+
+fn trace(f: impl FnOnce() -> String) {
+    TRACE.with(|t| {
+        if let Some(v) = t.borrow_mut().as_mut() {
+            v.push(f());
+        }
+    });
+}
+
+thread_local! {
     /// `GenotypingEngine.upstreamDeletionsLoc`: engine-lifetime state (contig, start, end).
     static UPSTREAM_DELETIONS: RefCell<Vec<(String, u64, u64)>> = const { RefCell::new(Vec::new()) };
 }
@@ -529,6 +552,25 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         }
     }
 
+    trace(|| {
+        let r0 = input.reads.first().map(|r| {
+            format!(
+                "{}-{}",
+                r.pos() + 1,
+                crate::read_unclip::alignment_end_1based(r)
+            )
+        });
+        format!(
+            "gg haps={n_haps} ll_reads={n_reads} reads={} win={}-{} pad={} reflen={} starts={:?} read0={:?}",
+            input.reads.len(),
+            input.active_start_1based,
+            input.active_end_1based,
+            input.full_reference_pad_1based,
+            input.full_reference.len(),
+            start_positions,
+            r0
+        )
+    });
     let margin = input.config.informative_read_overlap_margin.max(0) as u64;
     // `GenotypeCalculationArgumentCollection.DEFAULT_STANDARD_CONFIDENCE_FOR_CALLING`.
     let stand_call_conf = crate::genotype_gvcfs::DEFAULT_STAND_CALL_CONF;
@@ -595,6 +637,14 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             *g -= denom;
         }
         let pls = gls_to_pls(&gl);
+        trace(|| {
+            format!(
+                "gg loc={loc} alleles={:?} map={:?} rows={}",
+                merged.alleles,
+                mapper.iter().map(|m| m.len()).collect::<Vec<_>>(),
+                rows.len()
+            )
+        });
         // Genotypes carry PLs only: every later step reads -PL/10.
         let pl_gls: Vec<f64> = pls.iter().map(|&p| p as f64 / -10.0).collect();
 
@@ -626,6 +676,12 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             log10_one_minus_pow10(af.log10_p_no_variant) + 0.0
         };
         let phred = -10.0 * log10_conf + 0.0;
+        trace(|| {
+            format!(
+                "gg   pl={pls:?} absent={:?} mono={monomorphic} phred={phred:.2}",
+                af.log10_p_absent
+            )
+        });
         if monomorphic || phred < stand_call_conf {
             continue;
         }

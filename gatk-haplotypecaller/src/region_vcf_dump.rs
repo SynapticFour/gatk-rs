@@ -321,8 +321,13 @@ pub fn dump_region_calls_tsv(
         )
     }) {
         writeln!(out, "region\t{}\t{}", region.start.get(), region.end.get()).map_err(io)?;
-        let Some(outcome) = HaplotypeCallerEngine::call_region(region, &dict, ref_fasta, &args)?
-        else {
+        crate::hc_genotyping_engine::gatk_genotyping::trace_begin();
+        let outcome = HaplotypeCallerEngine::call_region(region, &dict, ref_fasta, &args)?;
+        for l in crate::hc_genotyping_engine::gatk_genotyping::trace_take() {
+            writeln!(out, "dbg\t{l}").map_err(io)?;
+        }
+        let Some(outcome) = outcome else {
+            writeln!(out, "dbg\tcall_region=None").map_err(io)?;
             continue;
         };
         let records = try_emit_call_region_variants(
