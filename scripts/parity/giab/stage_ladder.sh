@@ -40,7 +40,7 @@ stages=(
   "assembly-region-kmer-probe|ref bam interval"
   "assembly-region-haplotypes|ref bam interval"
   "assembly-region-pairhmm-likelihoods|ref bam interval"
-  "call-region-vcf|ref bam interval"
+  "region-calls|ref bam interval"
 )
 
 first=""
@@ -56,7 +56,7 @@ for entry in "${stages[@]}"; do
         # Stages that work on the first active region of their interval run at the core.
         if [[ "${stage}" == assembly-region-pairhmm-likelihoods || "${stage}" == assembly-region-kmer-probe \
               || "${stage}" == assembly-region-haplotypes || "${stage}" == assembly-region-assembly-stages-finalize \
-              || "${stage}" == call-region-vcf ]]; then
+              || "${stage}" == region-calls ]]; then
           args+=("${pairhmm_interval}")
         else
           args+=("${interval}")
