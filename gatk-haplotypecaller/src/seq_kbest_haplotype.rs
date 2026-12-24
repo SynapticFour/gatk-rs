@@ -496,14 +496,6 @@ pub struct SeqKbestProductionLayout {
     pub edge_pair_bytes: usize,
 }
 
-pub fn seq_kbest_production_layout() -> SeqKbestProductionLayout {
-    SeqKbestProductionLayout {
-        path_state_bytes: std::mem::size_of::<PathState>(),
-        heap_item_bytes: std::mem::size_of::<HeapItem>(),
-        edge_pair_bytes: std::mem::size_of::<(usize, usize)>(),
-    }
-}
-
 /// Optional Peak-RSS bounds. `None` means unbounded (Java `PriorityQueue` has no cap).
 #[derive(Debug, Clone, Copy)]
 pub struct SeqKbestCapPolicy {
@@ -706,11 +698,6 @@ pub fn seq_kbest_path_score_terms(graph: &SeqGraph, path: &KBestPath) -> Vec<Seq
         });
     }
     terms
-}
-
-/// Java `GraphBasedKBestHaplotypeFinder` score order on two finite path scores.
-pub fn seq_kbest_score_cmp(lhs: f64, rhs: f64) -> Ordering {
-    cmp_graph_kbest_score(lhs, rhs)
 }
 
 fn sample_frontier_rss(mem: &mut SeqKbestFrontierMem) {

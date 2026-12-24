@@ -723,23 +723,6 @@ pub fn collect_variation_events(
     out
 }
 
-/// GATK `EventMap.buildEventMapsForHaplotypes` — sorted 1-based start positions with variation.
-pub fn build_event_start_positions_1based(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    ref_loc_start_1based: u64,
-    max_mnp_distance: usize,
-) -> BTreeSet<u64> {
-    let cache = build_per_haplotype_variation_events(
-        haplotypes,
-        ref_bytes,
-        ref_loc_start_1based,
-        max_mnp_distance,
-        "",
-    );
-    build_event_start_positions_from_cache(&cache)
-}
-
 /// Per-haplotype variation events (one EventMap walk per hap).
 ///
 /// Observable contract: same events as repeatedly calling [`variation_events_for_haplotype`].
@@ -793,18 +776,6 @@ pub fn build_per_haplotype_variation_events(
         })
         .collect();
     PerHaplotypeVariationEvents { events_by_hap }
-}
-
-pub fn build_event_start_positions_from_cache(
-    cache: &PerHaplotypeVariationEvents,
-) -> BTreeSet<u64> {
-    let mut positions = BTreeSet::new();
-    for events in &cache.events_by_hap {
-        for v in events {
-            positions.insert(v.start_1based.get());
-        }
-    }
-    positions
 }
 
 /// GATK `getVariantContextsFromActiveHaplotypes` → `VariationEvent` list.
@@ -1044,17 +1015,6 @@ pub fn is_same_ref_multi_indel_merged_site(
     }
     let non_star: Vec<&String> = alts.iter().filter(|a| a.as_str() != "*").collect();
     non_star.len() >= 2 && non_star.iter().all(|a| a.len() != long_ref.len())
-}
-
-/// Joint `calculateGLsForThisEvent` VC: 6R.61 SNP+indel **or** 6R.110 same-REF multi-indel.
-pub fn merged_site_uses_joint_gls(
-    events: &[VariationEvent],
-    loc_1based: u64,
-    long_ref: &str,
-    alts: &[String],
-) -> bool {
-    is_colocated_snp_indel_merged_site(long_ref, alts)
-        || is_same_ref_multi_indel_merged_site(events, loc_1based, long_ref, alts)
 }
 
 /// GATK `makeMergedVariantContext` lite: one biallelic site per unique ALT at `loc`.

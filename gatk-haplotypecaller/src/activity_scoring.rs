@@ -90,15 +90,6 @@ impl Default for HaplotypeCallerActivityScoringParams {
 }
 
 impl HaplotypeCallerActivityScoringParams {
-    pub fn from_haplotype_caller_config(cfg: &HaplotypeCallerConfig) -> Self {
-        let mut s = Self::default();
-        s.min_base_quality_score = cfg.min_base_quality_score;
-        let user = cfg
-            .stand_call_confidence
-            .min(ACTIVE_REGION_STANDARD_CONFIDENCE_CAP);
-        s.active_region_standard_confidence_for_calling = user;
-        s
-    }
 
     pub(crate) fn ref_pseudocount(&self) -> f64 {
         self.snp_heterozygosity

@@ -354,19 +354,6 @@ impl AssemblyRegionIteratorConfig {
         }
     }
 
-    /// Reject inverted region size bounds (`min > max`) for user-built configs.
-    pub fn try_validate(self) -> Result<Self, gatk_common::GatkError> {
-        if self.min_region_size > self.max_region_size {
-            return Err(gatk_common::GatkError::invalid_argument(
-                "min_region_size",
-                format!(
-                    "min_region_size ({}) must be ≤ max_region_size ({})",
-                    self.min_region_size, self.max_region_size
-                ),
-            ));
-        }
-        Ok(self)
-    }
 }
 
 impl Default for AssemblyRegionIteratorConfig {

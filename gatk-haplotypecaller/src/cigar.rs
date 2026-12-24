@@ -117,16 +117,6 @@ impl Cigar {
             .sum()
     }
 
-    /// Longest insertion or deletion element (GATK assembly sanity filter).
-    pub fn max_indel_element_length(&self) -> usize {
-        self.elements
-            .iter()
-            .filter(|e| e.operator.is_indel())
-            .map(|e| e.length)
-            .max()
-            .unwrap_or(0)
-    }
-
     pub fn read_length(&self) -> usize {
         self.elements
             .iter()

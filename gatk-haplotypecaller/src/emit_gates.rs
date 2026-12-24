@@ -19,25 +19,10 @@ pub(crate) fn qual_to_error_prob_log10(phred_threshold: f64) -> f64 {
     -(phred_threshold / 10.0)
 }
 
-/// Minimum alt AD to emit hom-alt (cuts weak 1/1 rust-only).
-pub const MIN_HOM_ALT_AD_FOR_EMIT: AlleleDepth = AlleleDepth::new(2);
-
 /// Java sparse-BAM: single alt read sufficient at cluster anchor SNPs.
 /// `alt_ad` / `ref_ad` are non-negative pileup depths (VCF FORMAT AD wire values).
 pub fn passes_cluster_anchor_read_support(alt_ad: i32, ref_ad: i32) -> bool {
     alt_ad >= 1 && alt_ad >= ref_ad
-}
-
-/// Read-style VCF emit: cluster anchors @ AD≥1; other SNPs need ≥2 alt reads (cuts rust-only).
-/// `alt_ad` / `ref_ad` are non-negative pileup depths (VCF FORMAT AD wire values).
-pub fn passes_read_style_sparse_emit(event: &VariationEvent, alt_ad: i32, ref_ad: i32) -> bool {
-    if event.ref_allele.len() != 1 || event.alt_allele.len() != 1 {
-        return false;
-    }
-    if is_cluster_anchor_snp(event) {
-        return passes_cluster_anchor_read_support(alt_ad, ref_ad);
-    }
-    alt_ad >= 2 && alt_ad >= ref_ad
 }
 
 /// GL vector fed to `AlleleFrequencyCalculator` after Java `GenotypeBuilder.PL` round-trip.

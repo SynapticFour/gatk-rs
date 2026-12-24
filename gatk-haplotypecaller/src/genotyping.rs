@@ -1273,16 +1273,6 @@ pub fn diploid_genotype_alleles_from_pl_index(n_alleles: usize, best: usize) -> 
     vec![0, 0]
 }
 
-/// Wire-integer overload for tests / dump helpers that still hold raw PL vectors.
-pub fn biallelic_genotype_index_from_pl_i32(pl: &[i32]) -> crate::bio_ids::DiploidGenotypeIndex {
-    let owned: Vec<_> = pl
-        .iter()
-        .copied()
-        .map(crate::bio_ids::PhredLikelihood::from_i32_saturating)
-        .collect();
-    biallelic_genotype_index_from_pl(&owned)
-}
-
 /// Best diploid genotype index; near-tie het/hom-alt resolves toward hom-alt when AD supports alt.
 pub fn best_biallelic_diploid_genotype_index(
     genotype_log10_likelihoods: &[f64],

@@ -507,24 +507,6 @@ fn select_haplotype_keep_mask(
     Ok(keep)
 }
 
-/// Keep reference + top-scoring non-ref haplotypes (Java filters noisy graph paths).
-pub fn filter_haplotypes_for_genotyping(assembly: &mut AssemblyResultSet) -> GatkResult<()> {
-    ensure_reference_haplotype(&mut assembly.haplotypes);
-    let keep = select_haplotype_keep_mask(
-        assembly,
-        &[],
-        crate::allele_filter_options::AlleleFilterOptions::unrestricted(),
-    )?;
-    let old = std::mem::take(&mut assembly.haplotypes);
-    assembly.haplotypes = old
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| keep[*i])
-        .map(|(_, h)| h)
-        .collect();
-    Ok(())
-}
-
 /// Remap read likelihood rows after haplotype indices were filtered.
 pub fn remap_read_likelihoods_after_hap_filter(
     likelihoods: Vec<RegionReadLikelihood>,

@@ -148,11 +148,6 @@ impl SeqGraph {
         self.edges.len()
     }
 
-    /// Forensic / test inspection of SeqGraph vertices after conversion or cleanup.
-    pub fn vertices(&self) -> &[SeqVertex] {
-        &self.vertices
-    }
-
     /// Forensic / test inspection of SeqGraph edges (support = Java `BaseEdge` multiplicity).
     pub fn edges(&self) -> &[SeqEdge] {
         &self.edges

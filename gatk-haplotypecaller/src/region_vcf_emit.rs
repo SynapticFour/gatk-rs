@@ -17,11 +17,10 @@ use crate::genotyping::{
 };
 use crate::haplotype::Haplotype;
 use crate::hc_emit_policy::{
-    passes_cluster_anchor_read_support, passes_emit_for_genotyped_call,
-    passes_read_style_sparse_emit, passes_strict_java_emit_for_genotyped_call, vcf_emit_key,
+    passes_cluster_anchor_read_support, vcf_emit_key,
 };
 use crate::hc_genotyping_engine::{
-    java_emit_would_pass, strict_asm8_emit_call_eligible, GenotypedSiteCall, HcGenotypingConfig,
+    java_emit_would_pass, GenotypedSiteCall, HcGenotypingConfig,
     RegionGenotypeResult,
 };
 use crate::java_hc_site_semantics::is_cluster_anchor_snp;
@@ -97,8 +96,6 @@ fn strict_java_non_p12_region_supports_emit(
 /// Pipeline id written to VCF header (`GATK_RS_HC_PIPELINE`).
 pub const HC_PIPELINE_ASSEMBLY_REGION_V1: &str = "assembly-region-v1";
 pub const HC_PIPELINE_SCAFFOLD: &str = "scaffold-v1";
-/// Removed in Sprint B — kept for grep/audit scripts that guard against regression.
-pub const HC_PIPELINE_LEGACY_PROVISIONAL: &str = "provisional-output-v1";
 
 /// Populate `##INFO` / `##FORMAT` for non-gVCF HC emission.
 ///

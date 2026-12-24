@@ -109,9 +109,6 @@ impl ThreadingNode {
         self.children.is_empty()
     }
 
-    pub fn is_symbolic_end(&self, symbolic_edge: (usize, usize)) -> bool {
-        self.prev_edge == Some(symbolic_edge)
-    }
 }
 
 /// Junction tree at a fork (GATK `ThreadingTree`).
@@ -135,9 +132,6 @@ impl ThreadingTree {
         &mut self.root
     }
 
-    pub fn is_empty_tree(&self) -> bool {
-        !self.root.children.is_empty()
-    }
 }
 
 /// Assembly graph plus junction trees (GATK `JunctionTreeLinkedDeBruijnGraph`).

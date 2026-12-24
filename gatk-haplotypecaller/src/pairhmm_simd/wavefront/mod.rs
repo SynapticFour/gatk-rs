@@ -130,81 +130,6 @@ pub fn score_haps_wavefront_f32(
     Ok(out)
 }
 
-/// Score with a pre-built [`ReadPrep`] (amortize prep across tiles/benches).
-pub fn score_haps_wavefront_f32_with_prep(
-    prep: &Prep,
-    read_bases: &[u8],
-    haplotypes: &[&[u8]],
-) -> GatkResult<Vec<f64>> {
-    if haplotypes.is_empty() {
-        return Ok(Vec::new());
-    }
-    if prep.read_len() != read_bases.len() {
-        return Err(GatkError::argument(
-            "ReadPrep length must match read_bases length",
-        ));
-    }
-    let mut out = Vec::with_capacity(haplotypes.len());
-    WF_SCRATCH.with(|cell| {
-        let mut scratch = cell.borrow_mut();
-        for &hap in haplotypes {
-            if hap.is_empty() {
-                // Collect error outside — use sentinel then rewrite.
-                out.clear();
-                return;
-            }
-            out.push(score_one_with_prep(prep, read_bases, hap, &mut scratch));
-        }
-    });
-    if out.len() != haplotypes.len() {
-        return Err(GatkError::argument("haplotype must be non-empty"));
-    }
-    Ok(out)
-}
-
-/// Rolling f64 only (oracle layout for tests / retry).
-pub fn score_haps_wavefront_rolling_f64(
-    read_bases: &[u8],
-    read_quals: &[u8],
-    haplotypes: &[&[u8]],
-    insertion_gop: &[u8],
-    deletion_gop: &[u8],
-    overall_gcp: &[u8],
-) -> GatkResult<Vec<f64>> {
-    if haplotypes.is_empty() {
-        return Ok(Vec::new());
-    }
-    validate_read_arrays(
-        read_bases,
-        read_quals,
-        insertion_gop,
-        deletion_gop,
-        overall_gcp,
-    )?;
-    let prep = Prep::build(
-        read_bases,
-        read_quals,
-        insertion_gop,
-        deletion_gop,
-        overall_gcp,
-    );
-    let mut out = Vec::with_capacity(haplotypes.len());
-    WF_SCRATCH.with(|cell| {
-        let mut scratch = cell.borrow_mut();
-        for &hap in haplotypes {
-            if hap.is_empty() {
-                out.clear();
-                return;
-            }
-            out.push(score_one_rolling_f64(&prep, read_bases, hap, &mut scratch));
-        }
-    });
-    if out.len() != haplotypes.len() {
-        return Err(GatkError::argument("haplotype must be non-empty"));
-    }
-    Ok(out)
-}
-
 fn score_one_with_prep(
     prep: &Prep,
     read_bases: &[u8],
@@ -231,55 +156,6 @@ fn validate_read_arrays(
         ));
     }
     Ok(())
-}
-
-/// Score forcing the portable f32 kernel (no AVX2/NEON) — for A/B vs host SIMD.
-pub fn score_haps_wavefront_portable_f32(
-    read_bases: &[u8],
-    read_quals: &[u8],
-    haplotypes: &[&[u8]],
-    insertion_gop: &[u8],
-    deletion_gop: &[u8],
-    overall_gcp: &[u8],
-) -> GatkResult<Vec<f64>> {
-    if haplotypes.is_empty() {
-        return Ok(Vec::new());
-    }
-    validate_read_arrays(
-        read_bases,
-        read_quals,
-        insertion_gop,
-        deletion_gop,
-        overall_gcp,
-    )?;
-    let prep = Prep::build(
-        read_bases,
-        read_quals,
-        insertion_gop,
-        deletion_gop,
-        overall_gcp,
-    );
-    let mut out = Vec::with_capacity(haplotypes.len());
-    WF_SCRATCH.with(|cell| {
-        let mut scratch = cell.borrow_mut();
-        for &hap in haplotypes {
-            if hap.is_empty() {
-                out.clear();
-                return;
-            }
-            let sum = rolling_f32::score_one_portable_f32(&prep, read_bases, hap, &mut scratch);
-            if !sum.is_finite() || sum < 1e-20 {
-                out.push(score_one_rolling_f64(&prep, read_bases, hap, &mut scratch));
-            } else {
-                let s = sum as f64;
-                out.push(s.log10() - rolling_f32::INITIAL_CONDITION_F32_LOG10);
-            }
-        }
-    });
-    if out.len() != haplotypes.len() {
-        return Err(GatkError::argument("haplotype must be non-empty"));
-    }
-    Ok(out)
 }
 
 /// Which wavefront kernel this host will use for M/I striping.

@@ -7,7 +7,6 @@ use gatk_common::{GatkError, GatkResult};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-pub const DEFAULT_OUTGOING_JT_EVIDENCE_THRESHOLD_TO_BELIEVE: i32 = 3;
 const DEFAULT_MAX_ACCEPTABLE_DECISION_EDGES_WITHOUT_JT_GUIDANCE: i32 = 5;
 const DEFAULT_MAX_ACCEPTABLE_REPETITIONS_OF_A_KMER_IN_A_PATH: usize = 1;
 const DEFAULT_MAX_PATHS_TO_CONSIDER_WITHOUT_RESULT: usize = 1000;

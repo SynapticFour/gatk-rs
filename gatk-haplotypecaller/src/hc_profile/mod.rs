@@ -142,16 +142,6 @@ pub fn begin(stage: Stage) -> Option<StageGuard> {
     StageGuard::new(stage)
 }
 
-/// Record wall/cpu for a completed span (when RAII is awkward).
-pub fn record_span(stage: Stage, wall: Duration, cpu: Option<Duration>) {
-    if !enabled() {
-        return;
-    }
-    if let Ok(mut st) = state().lock() {
-        st.stages.add(stage, wall, cpu);
-    }
-}
-
 /// Dual-write from [`crate::runtime_config::rss_trace_checkpoint`] deltas.
 pub fn observe_trace_phase(phase: &str, delta_ms: Option<f64>) {
     if !enabled() {
@@ -248,15 +238,6 @@ fn take_pairhmm_pack_occupancy() -> (u64, u64, u64) {
     }
 }
 
-pub fn record_genotype_site(sample: GenotypeSiteSample) {
-    if !enabled() {
-        return;
-    }
-    if let Ok(mut st) = state().lock() {
-        st.genotype.add(sample);
-    }
-}
-
 pub fn note_region_complete() {
     if !enabled() {
         return;
@@ -291,16 +272,6 @@ fn flush_active_region_tls() {
     }
 }
 
-/// Estimate a large allocation (bytes) for bandwidth accounting — observe-only.
-pub fn note_alloc_bytes(stage: Stage, bytes: u64) {
-    if !enabled() || bytes == 0 {
-        return;
-    }
-    if let Ok(mut st) = state().lock() {
-        st.stages.add_alloc(stage, bytes, 1);
-    }
-}
-
 /// Accumulate AD/annotation wall (thread-local; drained into genotype samples).
 #[inline]
 pub fn note_ad_wall(d: Duration) {
@@ -309,84 +280,6 @@ pub fn note_ad_wall(d: Duration) {
     }
     let ns = d.as_nanos() as u64;
     AD_WALL_NS.with(|c| c.set(c.get().saturating_add(ns)));
-}
-
-/// Accumulate event-rebuild wall (thread-local).
-#[inline]
-pub fn note_event_rebuild_wall(d: Duration) {
-    if !enabled() {
-        return;
-    }
-    let ns = d.as_nanos() as u64;
-    EVENT_REBUILD_WALL_NS.with(|c| c.set(c.get().saturating_add(ns)));
-}
-
-#[inline]
-pub fn note_allele_map_wall(d: Duration) {
-    if !enabled() {
-        return;
-    }
-    let ns = d.as_nanos() as u64;
-    ALLELE_MAP_WALL_NS.with(|c| c.set(c.get().saturating_add(ns)));
-}
-
-#[inline]
-pub fn note_marginalize_wall(d: Duration) {
-    if !enabled() {
-        return;
-    }
-    let ns = d.as_nanos() as u64;
-    MARGINALIZE_WALL_NS.with(|c| c.set(c.get().saturating_add(ns)));
-}
-
-#[inline]
-pub fn note_genotype_enum_wall(d: Duration) {
-    if !enabled() {
-        return;
-    }
-    let ns = d.as_nanos() as u64;
-    GENOTYPE_ENUM_WALL_NS.with(|c| c.set(c.get().saturating_add(ns)));
-}
-
-/// Take-and-reset AD wall ns accumulated on this thread.
-pub fn take_ad_wall_ns() -> u64 {
-    let ns = AD_WALL_NS.with(|c| c.replace(0));
-    if ns > 0 {
-        if let Ok(mut st) = state().lock() {
-            st.stages
-                .add_wall_only(Stage::AdAnnotation, Duration::from_nanos(ns));
-        }
-    }
-    ns
-}
-
-/// Take-and-reset event-rebuild wall ns on this thread.
-pub fn take_event_rebuild_wall_ns() -> u64 {
-    EVENT_REBUILD_WALL_NS.with(|c| c.replace(0))
-}
-
-pub fn take_allele_map_wall_ns() -> u64 {
-    ALLELE_MAP_WALL_NS.with(|c| c.replace(0))
-}
-
-pub fn take_marginalize_wall_ns() -> u64 {
-    MARGINALIZE_WALL_NS.with(|c| c.replace(0))
-}
-
-pub fn take_genotype_enum_wall_ns() -> u64 {
-    GENOTYPE_ENUM_WALL_NS.with(|c| c.replace(0))
-}
-
-/// Reset per-thread genotype nested counters at the start of assignGenotypeLikelihoods.
-pub fn reset_genotype_nested_walls() {
-    if !enabled() {
-        return;
-    }
-    let _ = take_ad_wall_ns();
-    let _ = take_event_rebuild_wall_ns();
-    let _ = take_allele_map_wall_ns();
-    let _ = take_marginalize_wall_ns();
-    let _ = take_genotype_enum_wall_ns();
 }
 
 /// Flush JSON + Markdown reports. Idempotent; safe to call from Drop/atexit paths.

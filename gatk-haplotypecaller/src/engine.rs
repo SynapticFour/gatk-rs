@@ -16,7 +16,6 @@ use crate::given_alleles::{
 };
 use crate::haplotype::Haplotype;
 use crate::hc_genotyping_engine::{
-    assign_genotype_likelihoods_for_region, filter_genotyped_calls_for_strict_java_emit,
     read_overlaps_variant, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
 };
 use crate::likelihood_engine::HcLikelihoodEngineConfig;

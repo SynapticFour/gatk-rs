@@ -16,8 +16,6 @@ mod traces {
     const K: usize = 85;
     const ALT_CORE: &[u8] = b"TATGTG";
     const REF_CORE: &[u8] = b"TTCATG";
-    const ALT_WIN: &[u8] = b"CTTTTATGTGATGTAT";
-    const REF_WIN: &[u8] = b"CTTTTTCATGATGTAT";
     const MIN_Q: u8 = 10;
 
     const REAL_P12_ACTIVE_START: u64 = P12_CLUSTER_TTC_START - 96;

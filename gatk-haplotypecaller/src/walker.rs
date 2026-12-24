@@ -86,14 +86,6 @@ pub fn make_read_shards(
     Ok(shards)
 }
 
-/// Same as [`make_read_shards`] with GATK default padding.
-pub fn make_read_shards_default_padding(
-    dictionary: &SequenceDictionary,
-    specs: &[IntervalSpec],
-) -> GatkResult<Vec<ReadShard>> {
-    make_read_shards(dictionary, specs, GATK_DEFAULT_ASSEMBLY_REGION_PADDING)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

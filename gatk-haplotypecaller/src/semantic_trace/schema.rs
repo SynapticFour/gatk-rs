@@ -9,9 +9,6 @@ pub const SCHEMA_ID: &str = "gatk_rs.hc.semantic_trace/v1";
 /// Implementation label for Rust emitters.
 pub const TRACE_IMPL_RUST: &str = "rust";
 
-/// Implementation label for Java / projected emitters.
-pub const TRACE_IMPL_JAVA: &str = "java";
-
 /// Ordered production checkpoints (earlier stages sort before later for first-divergence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

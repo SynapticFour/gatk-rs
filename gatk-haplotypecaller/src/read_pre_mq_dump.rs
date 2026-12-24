@@ -31,7 +31,3 @@ pub fn dump_read_pre_mq_tsv(
     }
     Ok(())
 }
-
-pub fn dump_read_pre_mq_tsv_default(alignment_path: &Path, out: &mut impl Write) -> GatkResult<()> {
-    dump_read_pre_mq_tsv(alignment_path, GATK_ASSEMBLY_MQ_FILTER_THRESHOLD, out)
-}

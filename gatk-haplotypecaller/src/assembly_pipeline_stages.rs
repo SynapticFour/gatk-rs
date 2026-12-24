@@ -28,17 +28,6 @@ pub enum CallRegionAssemblyStage {
 }
 
 impl CallRegionAssemblyStage {
-    /// Human-readable Java analogue for traces/docs.
-    pub const fn java_analogue(self) -> &'static str {
-        match self {
-            Self::EventMapMaterialized => {
-                "AssemblyResultSet.regenerateVariationEvents / EventMap.buildEventMapsForHaplotypes"
-            }
-            Self::AlleleFiltered => "AlleleFilteringHC.filterAlleles",
-            Self::Realigned => "AssemblyBasedCallerUtils.realignReadsToTheirBestHaplotype",
-            Self::EvidenceChanged => "ReadLikelihoods.changeEvidence",
-        }
-    }
 }
 
 /// Why EventMap sync runs twice around allele filtering (do not “simplify” without Java proof).

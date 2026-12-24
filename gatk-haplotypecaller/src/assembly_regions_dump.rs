@@ -316,27 +316,6 @@ fn dump_smoothed_profile_rows(
     Ok(())
 }
 
-/// Per-locus **raw** `ActivityProfileState` (no band-pass), one row per 1-based position in `-L`.
-/// Schema: `contig`, `pos`, `active_prob`, `original_active_prob`, `kind` (`none` | `hq_soft_clips`).
-/// Parity gate (`hc_full_parity_gate_dump raw-activity`).
-pub fn dump_raw_activity_profile_tsv(
-    reference_fasta: &Path,
-    bam_path: &Path,
-    intervals_cli: &str,
-    out: &mut impl Write,
-    read_filters: &ReadFilterParams,
-) -> GatkResult<()> {
-    dump_raw_activity_profile_tsv_with_force_calling(
-        reference_fasta,
-        bam_path,
-        intervals_cli,
-        GATK_DEFAULT_ASSEMBLY_REGION_PADDING,
-        out,
-        read_filters,
-        None,
-    )
-}
-
 /// [`dump_raw_activity_profile_tsv`] with optional `--force-calling-alleles-present` / `--alleles` features.
 pub fn dump_raw_activity_profile_tsv_with_contamination(
     reference_fasta: &Path,
@@ -456,23 +435,6 @@ pub fn dump_genotype_likelihood_activity_tsv(
         bam_path,
         intervals_cli,
         assembly_region_padding,
-        out,
-        read_filters,
-    )
-}
-
-pub fn dump_genotype_likelihood_activity_tsv_default_padding(
-    reference_fasta: &Path,
-    bam_path: &Path,
-    intervals_cli: &str,
-    out: &mut impl Write,
-    read_filters: &ReadFilterParams,
-) -> GatkResult<()> {
-    dump_genotype_likelihood_activity_tsv(
-        reference_fasta,
-        bam_path,
-        intervals_cli,
-        GATK_DEFAULT_ASSEMBLY_REGION_PADDING,
         out,
         read_filters,
     )
@@ -708,24 +670,6 @@ fn dump_locus_pileup_impl(
     }
 
     Ok(())
-}
-
-/// [`dump_locus_pileup_tsv`] with GATK default assembly-region padding.
-pub fn dump_locus_pileup_tsv_default_padding(
-    reference_fasta: &Path,
-    bam_path: &Path,
-    intervals_cli: &str,
-    out: &mut impl Write,
-    read_filters: &ReadFilterParams,
-) -> GatkResult<()> {
-    dump_locus_pileup_tsv(
-        reference_fasta,
-        bam_path,
-        intervals_cli,
-        GATK_DEFAULT_ASSEMBLY_REGION_PADDING,
-        out,
-        read_filters,
-    )
 }
 
 pub(crate) fn load_contig_records_linear(

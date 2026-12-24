@@ -192,16 +192,6 @@ impl StageAgg {
         self.stats[Self::idx(stage)].add_wall_only(wall);
     }
 
-    pub fn add_alloc(&mut self, stage: Stage, bytes: u64, events: u64) {
-        let s = &mut self.stats[Self::idx(stage)];
-        s.alloc_bytes = s.alloc_bytes.saturating_add(bytes);
-        s.alloc_events = s.alloc_events.saturating_add(events);
-        // Also roll into Allocations bucket.
-        let a = &mut self.stats[Self::idx(Stage::Allocations)];
-        a.alloc_bytes = a.alloc_bytes.saturating_add(bytes);
-        a.alloc_events = a.alloc_events.saturating_add(events);
-    }
-
     pub fn get(&self, stage: Stage) -> &StageStats {
         &self.stats[Self::idx(stage)]
     }

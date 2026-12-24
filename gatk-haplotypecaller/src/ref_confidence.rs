@@ -124,19 +124,6 @@ pub struct InactiveReferenceModelOutcome {
     pub summary: NoVariationRegionSummary,
 }
 
-/// GATK `ReferenceConfidenceModel#calcGenotypeLikelihoodsOfRefVsAny` + PL round-trip.
-pub fn calc_genotype_likelihoods_of_ref_vs_any(
-    pileup: &[PileupObservation],
-    config: &ReferenceConfidenceConfig,
-) -> Vec<f64> {
-    let raw = calc_ref_vs_any_log10_genotype_likelihoods(
-        config.scoring.sample_ploidy.as_u32(),
-        pileup,
-        &config.scoring,
-    );
-    genotype_log10_likelihoods_after_java_genotype_pl_roundtrip(&raw)
-}
-
 /// `RefVsAnyResult#getGenotypeLikelihoodsCappedByHomRefLikelihood` (Java parity dumps).
 pub fn capped_genotype_likelihoods_by_hom_ref(
     pileup: &[PileupObservation],

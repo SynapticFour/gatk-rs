@@ -65,10 +65,6 @@ fn passes_keep_read_group(rec: &Record, keep: Option<&str>) -> bool {
     }
 }
 
-pub fn filter_non_passing_reads_default(region: &mut AssemblyRegion) {
-    filter_non_passing_reads(region, &AssemblyReadFilterConfig::gatk_defaults());
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

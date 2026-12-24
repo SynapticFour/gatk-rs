@@ -38,18 +38,6 @@ thread_local! {
     static TRIM_IO: std::cell::RefCell<Vec<TrimIoRow>> = std::cell::RefCell::new(Vec::new());
 }
 
-/// Enable `trim_to` input/output mapping capture (TEST-ONLY).
-pub fn begin_trim_io_observe() {
-    TRIM_IO_ON.with(|c| c.set(true));
-    TRIM_IO.with(|v| v.borrow_mut().clear());
-}
-
-/// Disable capture and take `trim_to` mapping rows.
-pub fn take_trim_io() -> Vec<TrimIoRow> {
-    TRIM_IO_ON.with(|c| c.set(false));
-    TRIM_IO.with(|v| std::mem::take(&mut *v.borrow_mut()))
-}
-
 fn capture_trim_io(row: TrimIoRow) {
     if !TRIM_IO_ON.with(|c| c.get()) {
         return;

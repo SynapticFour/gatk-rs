@@ -21,8 +21,7 @@ pub use pack::{
     score_haps_logless_packed_f32, score_haps_logless_packed_f64, take_pack_dp_cell_stats,
 };
 pub use wavefront::{
-    score_haps_wavefront_f32, score_haps_wavefront_portable_f32, score_haps_wavefront_rolling_f64,
-    select_wavefront_kernel, ReadPrep, WavefrontKernel,
+    score_haps_wavefront_f32, select_wavefront_kernel, ReadPrep, WavefrontKernel,
 };
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
