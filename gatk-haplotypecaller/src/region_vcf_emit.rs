@@ -571,6 +571,42 @@ fn try_emit_call_region_variants_inner(
             if seen.contains(&key) {
                 continue;
             }
+            if crate::runtime_config::parity_clean() {
+                // GATK-native calls (`gatk_genotyping`): alleles, PL/GQ/AD and QUAL are final;
+                // GT is the first maximum of the subset likelihoods (= first minimum PL).
+                let n_alleles = 2 + call.extra_alt_alleles.len();
+                let best = best_pl_index(&call.genotype.format.pl);
+                let gt = Genotype {
+                    alleles: diploid_genotype_alleles_from_pl_index(n_alleles, best),
+                    phased: false,
+                };
+                let ann = annotate_hc_variant_site(
+                    Some(region),
+                    call.event.start_1based.get(),
+                    &call.event.ref_allele,
+                    &call.event.alt_allele,
+                    &call.genotype,
+                    genotyping_config,
+                    call.qual_log10_p_error,
+                    Some(&site_ann),
+                    retained_annotation_alleles(call),
+                )?;
+                seen.insert(key);
+                let mut rec = build_record_inner(
+                    &region.contig,
+                    call.event.start_1based.get(),
+                    &call.event.ref_allele,
+                    &call.event.alt_allele,
+                    &gt,
+                    &call.genotype.format,
+                    sample_name,
+                    &ann,
+                    false,
+                )?;
+                rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
+                records.push(rec);
+                continue;
+            }
             let ref_ad = call
                 .genotype
                 .format
@@ -935,11 +971,18 @@ fn try_emit_call_region_variants_inner(
         }
         // L7-A2: remap shorter REF onto longest REF, then coalesce same-POS biallelics
         // outside contig 2 (Java createAlleleMapping + multi-allelic rows).
+        if crate::runtime_config::parity_clean() {
+            return Ok(finish_emitted_qd(records, apply_qd_jitter));
+        }
         let merged =
             crate::multiallelic_emit::merge_emitted_multiallelic_records(&region.contig, records)?;
         return Ok(finish_emitted_qd(merged, apply_qd_jitter));
     }
 
+    if crate::runtime_config::parity_clean() {
+        // GATK emits only what assignGenotypeLikelihoods called.
+        return Ok(Vec::new());
+    }
     // No EventMap genotyped sites: ref/alt haplotype diff (p11 when EventMap walk is empty).
     try_emit_call_region_variant_with_config(
         region,

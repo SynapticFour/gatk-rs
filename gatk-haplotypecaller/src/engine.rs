@@ -1977,30 +1977,56 @@ impl HaplotypeCallerEngine {
                 stored_events: &genotyping_events,
                 graph_events: &graph_events,
             };
-            let gt = assign_genotype_likelihoods_for_region(
-                gt_region.likelihoods,
-                gt_region.likelihood_reads,
-                gt_region.pileup_reads,
-                gt_region.supplemental_pileup_reads,
-                gt_region.haplotypes,
-                gt_region.ref_bytes,
-                gt_region.pad_start_1based.get(),
-                gt_region.full_reference_bases,
-                gt_region.full_reference_pad_1based.get(),
-                gt_region.active_start_1based.get(),
-                gt_region.active_end_1based.get(),
-                gt_region.contig,
-                gt_region.max_mnp_distance,
-                &args.genotyping,
-                gt_region.stored_events,
-                gt_region.graph_events,
-            )?;
-            (Some(gt.region_summary), gt.calls)
+            if crate::runtime_config::parity_clean() {
+                let calls =
+                    crate::hc_genotyping_engine::gatk_genotyping::assign_genotype_likelihoods_gatk(
+                        &crate::hc_genotyping_engine::gatk_genotyping::GatkGenotypingInput {
+                            likelihoods: gt_region.likelihoods,
+                            reads: gt_region.likelihood_reads,
+                            haplotypes: gt_region.haplotypes,
+                            full_reference: gt_region.full_reference_bases,
+                            full_reference_pad_1based: gt_region.full_reference_pad_1based.get(),
+                            // `regionForGenotyping.getSpan()` (trimmed), not the original span.
+                            active_start_1based: region_for_genotyping.start.get(),
+                            active_end_1based: region_for_genotyping.end.get(),
+                            contig: gt_region.contig,
+                            max_mnp_distance: gt_region.max_mnp_distance,
+                            config: &args.genotyping,
+                        },
+                    );
+                (
+                    None,
+                    crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
+                        gt_region.contig,
+                        calls,
+                    ),
+                )
+            } else {
+                let gt = assign_genotype_likelihoods_for_region(
+                    gt_region.likelihoods,
+                    gt_region.likelihood_reads,
+                    gt_region.pileup_reads,
+                    gt_region.supplemental_pileup_reads,
+                    gt_region.haplotypes,
+                    gt_region.ref_bytes,
+                    gt_region.pad_start_1based.get(),
+                    gt_region.full_reference_bases,
+                    gt_region.full_reference_pad_1based.get(),
+                    gt_region.active_start_1based.get(),
+                    gt_region.active_end_1based.get(),
+                    gt_region.contig,
+                    gt_region.max_mnp_distance,
+                    &args.genotyping,
+                    gt_region.stored_events,
+                    gt_region.graph_events,
+                )?;
+                (Some(gt.region_summary), gt.calls)
+            }
         } else {
             (None, Vec::new())
         };
         let mut genotyped_calls = genotyped_calls;
-        if args.is_strict_java() {
+        if args.is_strict_java() && !crate::runtime_config::parity_clean() {
             filter_genotyped_calls_for_strict_java_emit(
                 &mut genotyped_calls,
                 &region.reads,
@@ -2195,6 +2221,11 @@ fn log10_min_true_likelihood_for_read(read_len: usize) -> f64 {
 
 /// Hap indices eligible for PairHMM normalize max (drop spillover alts far longer than ref).
 fn pairhmm_eligible_haplotype_indices(haplotypes: &[Haplotype]) -> Vec<usize> {
+    // GATK scores every haplotype. The length cap below is a compensation (C15) that drops
+    // long-insertion haplotypes; the clean line scores all of them.
+    if crate::runtime_config::parity_clean() {
+        return (0..haplotypes.len()).collect();
+    }
     let ref_len = haplotypes
         .iter()
         .find(|h| h.is_reference)
