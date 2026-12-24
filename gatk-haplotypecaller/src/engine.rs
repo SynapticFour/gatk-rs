@@ -1986,8 +1986,9 @@ impl HaplotypeCallerEngine {
                             haplotypes: gt_region.haplotypes,
                             full_reference: gt_region.full_reference_bases,
                             full_reference_pad_1based: gt_region.full_reference_pad_1based.get(),
-                            active_start_1based: gt_region.active_start_1based.get(),
-                            active_end_1based: gt_region.active_end_1based.get(),
+                            // `regionForGenotyping.getSpan()` (trimmed), not the original span.
+                            active_start_1based: region_for_genotyping.start.get(),
+                            active_end_1based: region_for_genotyping.end.get(),
                             contig: gt_region.contig,
                             max_mnp_distance: gt_region.max_mnp_distance,
                             config: &args.genotyping,

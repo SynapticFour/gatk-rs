@@ -489,6 +489,7 @@ pub struct GatkGenotypingInput<'a> {
     /// `assemblyResult.getFullReferenceWithPadding()` and its 1-based start.
     pub full_reference: &'a [u8],
     pub full_reference_pad_1based: u64,
+    /// `regionForGenotyping.getSpan()`.
     pub active_start_1based: u64,
     pub active_end_1based: u64,
     pub contig: &'a str,
@@ -529,7 +530,8 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
     }
 
     let margin = input.config.informative_read_overlap_margin.max(0) as u64;
-    let stand_call_conf = input.config.stand_emit_confidence;
+    // `GenotypeCalculationArgumentCollection.DEFAULT_STANDARD_CONFIDENCE_FOR_CALLING`.
+    let stand_call_conf = crate::genotype_gvcfs::DEFAULT_STAND_CALL_CONF;
     let mut calls = Vec::new();
     for &loc in &start_positions {
         if loc < input.active_start_1based || loc > input.active_end_1based {
@@ -735,7 +737,7 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
             };
             let dp: i32 = c.ad.iter().sum();
             let format =
-                GenotypeFormatFields::from_wire(c.pl.clone(), c.gq.max(0), c.ad.clone(), dp);
+                GenotypeFormatFields::from_wire(c.pl.clone(), c.gq.clamp(0, 99), c.ad.clone(), dp);
             let genotype = RegionGenotypeResult {
                 aggregation: HaplotypeLikelihoodAggregation {
                     haplotype_log10_sums: Vec::new(),
