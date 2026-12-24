@@ -1,9 +1,9 @@
 {
-  "id": "genomewide-afc2e0ceaea0371c9c3d5f7d9001a94506183ca7-ci-subset",
+  "id": "genomewide-ffd22823cea1ab4323d5ba705510ec585f5e1225-ci-subset",
   "workflow": "giab-genomewide",
-  "generated_utc": "2026-12-24T09:31:51Z",
-  "commit_sha": "afc2e0ceaea0371c9c3d5f7d9001a94506183ca7",
-  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/51541804597",
+  "generated_utc": "2026-12-24T13:36:09Z",
+  "commit_sha": "ffd22823cea1ab4323d5ba705510ec585f5e1225",
+  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/51585225406",
   "scope": {
     "kind": "hc_genomewide",
     "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
@@ -49,18 +49,18 @@
       "sample": "HG001",
       "engine": "rust",
       "variant_type": "SNP",
-      "precision": 0.965254,
-      "recall": 0.995096,
-      "f1": 0.979948
+      "precision": 0.965218,
+      "recall": 0.99545,
+      "f1": 0.980101
     },
     {
       "region": "ci-subset:HG001",
       "sample": "HG001",
       "engine": "rust",
       "variant_type": "INDEL",
-      "precision": 0.969711,
-      "recall": 0.964354,
-      "f1": 0.967025
+      "precision": 0.974014,
+      "recall": 0.98707,
+      "f1": 0.980498
     },
     {
       "region": "ci-subset:HG001",
