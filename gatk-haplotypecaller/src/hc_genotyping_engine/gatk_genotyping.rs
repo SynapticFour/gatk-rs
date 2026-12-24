@@ -646,10 +646,12 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         let pls = gls_to_pls(&gl);
         trace(|| {
             format!(
-                "gg loc={loc} alleles={:?} map={:?} rows={}",
+                "gg loc={loc} alleles={:?} map={:?} rows={} inf_rows={} in_matrix={}",
                 merged.alleles,
                 mapper.iter().map(|m| m.len()).collect::<Vec<_>>(),
-                rows.len()
+                rows.len(),
+                rows.iter().filter(|(_, r)| r.iter().any(|v| !v.is_finite())).count(),
+                in_matrix.iter().filter(|b| **b).count()
             )
         });
         // Genotypes carry PLs only: every later step reads -PL/10.
