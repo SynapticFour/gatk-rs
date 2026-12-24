@@ -2221,6 +2221,11 @@ fn log10_min_true_likelihood_for_read(read_len: usize) -> f64 {
 
 /// Hap indices eligible for PairHMM normalize max (drop spillover alts far longer than ref).
 fn pairhmm_eligible_haplotype_indices(haplotypes: &[Haplotype]) -> Vec<usize> {
+    // GATK scores every haplotype. The length cap below is a compensation (C15) that drops
+    // long-insertion haplotypes; the clean line scores all of them.
+    if crate::runtime_config::parity_clean() {
+        return (0..haplotypes.len()).collect();
+    }
     let ref_len = haplotypes
         .iter()
         .find(|h| h.is_reference)
