@@ -5,9 +5,7 @@
 //! Harness-only baseline oracle blocking goes through `p12_baseline_emit_oracle_blocks`
 //! (env + `parity_harness`). See `docs/CLAIM_MATRIX.md`.
 
-pub use crate::emit_gates::{
-    passes_cluster_anchor_read_support, passes_emit_for_variation_event,
-    };
+pub use crate::emit_gates::{passes_cluster_anchor_read_support, passes_emit_for_variation_event};
 
 use crate::compatibility::{is_coupled_indel_for_genotyping, is_ctc_del_for_genotyping};
 use crate::emit_gates::{

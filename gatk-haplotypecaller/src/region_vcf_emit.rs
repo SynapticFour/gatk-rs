@@ -16,12 +16,9 @@ use crate::genotyping::{
     diploid_genotype_alleles_from_pl_index,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_emit_policy::{
-    passes_cluster_anchor_read_support, vcf_emit_key,
-};
+use crate::hc_emit_policy::{passes_cluster_anchor_read_support, vcf_emit_key};
 use crate::hc_genotyping_engine::{
-    java_emit_would_pass, GenotypedSiteCall, HcGenotypingConfig,
-    RegionGenotypeResult,
+    java_emit_would_pass, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
 };
 use crate::java_hc_site_semantics::is_cluster_anchor_snp;
 use crate::p12_java_format_fixup::{

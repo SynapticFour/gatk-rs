@@ -108,7 +108,6 @@ impl ThreadingNode {
     pub fn has_no_evidence(&self) -> bool {
         self.children.is_empty()
     }
-
 }
 
 /// Junction tree at a fork (GATK `ThreadingTree`).
@@ -131,7 +130,6 @@ impl ThreadingTree {
         self.root.increment_count();
         &mut self.root
     }
-
 }
 
 /// Assembly graph plus junction trees (GATK `JunctionTreeLinkedDeBruijnGraph`).

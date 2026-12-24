@@ -353,7 +353,6 @@ impl AssemblyRegionIteratorConfig {
             track_pileups: false,
         }
     }
-
 }
 
 impl Default for AssemblyRegionIteratorConfig {

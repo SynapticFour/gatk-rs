@@ -20,9 +20,7 @@ pub use dispatch::{
 pub use pack::{
     score_haps_logless_packed_f32, score_haps_logless_packed_f64, take_pack_dp_cell_stats,
 };
-pub use wavefront::{
-    score_haps_wavefront_f32, select_wavefront_kernel, ReadPrep, WavefrontKernel,
-};
+pub use wavefront::{score_haps_wavefront_f32, select_wavefront_kernel, ReadPrep, WavefrontKernel};
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub use avx2::{release_pairhmm_avx2_tls_scratch, take_avx2_pack_stats};

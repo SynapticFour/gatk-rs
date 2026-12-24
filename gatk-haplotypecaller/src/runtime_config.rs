@@ -500,4 +500,3 @@ fn macos_task_rss_mib() -> Option<f64> {
     let info = unsafe { info.assume_init() };
     Some(info.resident_size as f64 / (1024.0 * 1024.0))
 }
-

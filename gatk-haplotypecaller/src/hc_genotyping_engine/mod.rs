@@ -36,16 +36,13 @@ pub use crate::emit_gates::{
     gl_for_java_af_calculation, java_emit_would_pass, passes_hc_variant_emit_biallelic,
     passes_java_emit_not_hom_ref,
 };
-use crate::emit_gates::{
-    passes_cluster_anchor_read_support, passes_emit_for_variation_event,
-    };
+use crate::emit_gates::{passes_cluster_anchor_read_support, passes_emit_for_variation_event};
 use crate::emit_gates::{
     passes_hc_variant_emit_biallelic_inner, qual_to_error_prob_log10, AFC_EMIT_EPSILON,
 };
 use crate::event_map::{
-    build_per_haplotype_variation_events,
-    cached_events_support_allele_at, merged_alleles_for_genotyping,
-    merged_biallelic_sites_at_position, overlapping_events,
+    build_per_haplotype_variation_events, cached_events_support_allele_at,
+    merged_alleles_for_genotyping, merged_biallelic_sites_at_position, overlapping_events,
     remap_alt_onto_longer_ref, variation_events_at_position_from_cache, VariationEvent,
 };
 use crate::genome_loc::GenomePosition;
@@ -158,7 +155,6 @@ impl GenotypedSiteCall {
             annotation_output_alleles: None,
         }
     }
-
 }
 
 /// Result of GATK `HaplotypeCallerGenotypingEngine.assignGenotypeLikelihoods`.

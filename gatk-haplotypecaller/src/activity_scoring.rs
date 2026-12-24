@@ -90,7 +90,6 @@ impl Default for HaplotypeCallerActivityScoringParams {
 }
 
 impl HaplotypeCallerActivityScoringParams {
-
     pub(crate) fn ref_pseudocount(&self) -> f64 {
         self.snp_heterozygosity
             / (self.heterozygosity_standard_deviation * self.heterozygosity_standard_deviation)

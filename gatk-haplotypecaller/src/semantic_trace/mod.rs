@@ -7,9 +7,7 @@
 mod schema;
 mod sink;
 
-pub use schema::{
-    RegionKey, SemanticStage, SemanticTraceEvent, SCHEMA_ID, TRACE_IMPL_RUST,
-};
+pub use schema::{RegionKey, SemanticStage, SemanticTraceEvent, SCHEMA_ID, TRACE_IMPL_RUST};
 pub use sink::{is_enabled, try_init_from_runtime, TraceSinkHandle};
 
 use serde_json::{json, Value};

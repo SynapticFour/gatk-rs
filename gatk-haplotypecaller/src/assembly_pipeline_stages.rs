@@ -27,8 +27,7 @@ pub enum CallRegionAssemblyStage {
     EvidenceChanged,
 }
 
-impl CallRegionAssemblyStage {
-}
+impl CallRegionAssemblyStage {}
 
 /// Why EventMap sync runs twice around allele filtering (do not “simplify” without Java proof).
 pub const EVENT_MAP_SYNC_AROUND_FILTER_RATIONALE: &str = "\
