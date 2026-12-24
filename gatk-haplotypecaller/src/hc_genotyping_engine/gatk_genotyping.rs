@@ -545,10 +545,14 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         .max()
         .unwrap_or(0);
     let mut matrix = vec![f64::NEG_INFINITY; n_reads * n_haps];
+    // Reads without any cell were removed from the evidence (e.g. poorly modeled reads);
+    // GATK's AlleleLikelihoods no longer contains them.
+    let mut in_matrix = vec![false; n_reads];
     for l in input.likelihoods {
         let (r, h) = (l.read_index.get(), l.haplotype_index.get());
         if h < n_haps {
             matrix[r * n_haps + h] = l.log10_likelihood;
+            in_matrix[r] = true;
         }
     }
 
@@ -600,6 +604,9 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         // marginalize + retainEvidence
         let mut rows: Vec<(usize, Vec<f64>)> = Vec::new();
         for r in 0..n_reads {
+            if !in_matrix[r] {
+                continue;
+            }
             let Some(rec) = input.reads.get(r) else {
                 continue;
             };
