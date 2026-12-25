@@ -1,1 +1,6 @@
-{}
+{
+ "ci-subset-HG001": {
+  "min_identical_records": 195047,
+  "union_records": 201021
+ }
+}
