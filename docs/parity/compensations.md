@@ -63,13 +63,13 @@ which is now the only genotyping path. The strict emit filter, the haplotype-dif
 | C12 | RT-graph assembly path with Rust scoring / early exits (`assemble_from_ref_and_reads_rt_graph`, `AssemblyScoringContext`) | `ReadThreadingAssembler` always builds the SeqGraph |
 | C16 | Supplement haplotypes from read evidence / P12 cluster pushes (`read_event_discovery/`, score 1000), the emit gates/policy (`emit_gates`, `hc_emit_policy`), `hc_allele_mapping` and the remaining legacy genotyping engine | GATK genotypes only assembled haplotypes; variation events come from `regenerateVariationEvents` (`assembly_events.rs`) |
 | – | Off-by-default bridges: read/pileup event supplements, `AlleleFilteringHC` path (off in GATK 4.4 HC defaults), `CallRegionMode::{ParityAligned, LegacyReadBridges}` and their switches, `p12_java_format_fixup` (FORMAT values pinned from a fixture) | – |
+| C8 | Assembly graph size caps (`assembly_graph_too_bushy`, `MAX_ASSEMBLY_GRAPH_*`) skipped k-best on large graphs | GATK has no caps. Measured without them (GIAB 51786629387 vs 51786535799, same base): SNP/INDEL TP/FN/FP unchanged, java-only records 513 → 167, rust-only 88 → 131, identical records 90.467% → 90.498%; Rust CPU +11%, no job failed |
 | – | Non-exact dangling-branch recovery (retry walks, ASM-1 suffix rescue at `matchingSuffix == 0`, spine-boost edge weight, `DanglingMergeHaplotype`) | `mergeDanglingTail` / `mergeDanglingHead`: one pass, `addEdge` weight 1, `matchingSuffix == 0` → no merge |
 
 ## Active, still to replace
 
 | # | Component | Where | What it does | GATK equivalent | Status |
 |---|---|---|---|---|---|
-| C8 | Graph size caps (`assembly_graph_too_bushy`, `MAX_ASSEMBLY_GRAPH_*`) | `read_threading_assembler.rs` | Skips very large graphs (CI memory guard) | none | measuring without caps (`exp/no-graph-caps`); delete if F1/RSS hold, otherwise make k-best memory-bounded like GATK |
 | C19 | gVCF reference-confidence bands from the P12 interval (`compatibility/p12_constants.rs`, `compatibility/java_hc_site_semantics.rs`, the P12 branches in `ref_confidence.rs` / `reference_vcf_emit.rs`) | gVCF mode only | Java-oracle gradation bands instead of `ReferenceConfidenceModel` | `ReferenceConfidenceModel.calculateRefConfidence` | quarantined (`pub(crate)`, not used by the VCF path); needs a faithful RCM port + Java gVCF comparison |
 
 ## Log

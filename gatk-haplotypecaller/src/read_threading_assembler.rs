@@ -21,25 +21,6 @@ use std::collections::HashSet;
 pub const DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH: usize = 128;
 pub const MIN_HAPLOTYPE_REFERENCE_LENGTH: usize = 30;
 
-/// Fail-closed Peak guard: skip k-best when an RT/SeqGraph exceeds this node count.
-///
-/// Normal HC assembly regions here are ~1–2 k nodes. Bushy graphs (NA12878 spike
-/// `20:10098169`, dense GIAB 1 Mb shards) climb past ~800 MiB / multi‑GiB during
-/// k-best expansion. Applied on primary SeqGraph + RT assemble paths as well as
-/// RT-supplement extract (same threshold).
-pub const MAX_ASSEMBLY_GRAPH_NODES: usize = 8_000;
-/// Edge-count bushiness gate (≤8k-node DAGs can still be edge-dense).
-pub const MAX_ASSEMBLY_GRAPH_EDGES: usize = 16_000;
-/// Max single-vertex out-degree before skipping k-best.
-pub const MAX_ASSEMBLY_OUT_DEGREE: usize = 32;
-
-#[inline]
-fn assembly_graph_too_bushy(nodes: usize, edges: usize, max_out: usize) -> bool {
-    nodes > MAX_ASSEMBLY_GRAPH_NODES
-        || edges > MAX_ASSEMBLY_GRAPH_EDGES
-        || max_out > MAX_ASSEMBLY_OUT_DEGREE
-}
-
 fn cigar_refresh_pad(args: &ReadThreadingAssemblerArgs) -> u64 {
     args.padded_reference_start_1based.unwrap_or(1)
 }
@@ -482,24 +463,6 @@ fn try_build_seq_graph_kmer(
             graph.edge_count()
         ),
     );
-    // Peak-RSS: skip bushy RT graphs before SeqGraph cleanup / k-best (primary path).
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "seq_rt_skip_huge",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        drop(graph);
-        return Ok(None);
-    }
     let mut seq = SeqGraph::from_assembly_graph(&graph);
     drop(graph); // Peak-RSS: free RT graph before SeqGraph cleanup / k-best
     seq.clean_non_ref_paths();
@@ -512,18 +475,6 @@ fn try_build_seq_graph_kmer(
     // GATK `assembleKmerGraphsAndHaplotypeCall`: admit graphs with ASSEMBLED_SOME_VARIATION only
     // (Java does not require KBest path bytes != reference before `nonRefSeqGraphs.add`).
     if seq.reference_source_vertex().is_none() || seq.reference_sink_vertex().is_none() {
-        return Ok(None);
-    }
-    if assembly_graph_too_bushy(seq.node_count(), seq.edge_count(), seq.max_out_degree()) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "seq_skip_huge",
-            &format!(
-                "kmer={kmer_size} seq_nodes={} seq_edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                seq.node_count(),
-                seq.edge_count(),
-                seq.max_out_degree()
-            ),
-        );
         return Ok(None);
     }
     crate::runtime_config::rss_trace_checkpoint(
@@ -811,25 +762,6 @@ fn extract_rt_haplotypes_from_built_graph(
             graph.edge_count()
         ),
     );
-    // Peak-RSS: bushy RT graphs (seen climbing past ~800 MiB on NA12878 20:10098169) —
-    // skip k-best rather than expand a multi-GiB frontier. Normal HC regions here are ~1–2 k nodes.
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_graph_skip_huge",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        drop(graph);
-        return Ok(crate::rt_region_cache::put_cached(cache_key, Vec::new()));
-    }
     let mut ref_hap = Haplotype::new(reference.bases.as_slice(), true);
     let mut ref_cigar = Cigar::new();
     ref_cigar.push(ref_hap.bases.len(), CigarOperator::Match);
@@ -1017,24 +949,6 @@ fn try_assemble_kmer(
             graph.edge_count()
         ),
     );
-    // Peak-RSS: same fail-closed bushiness caps as SeqGraph primary + RT-supplement.
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_primary_skip_huge",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        drop(graph);
-        return Ok(None);
-    }
 
     let mut ref_hap = Haplotype::new(reference.bases.as_slice(), true);
     let mut ref_cigar = Cigar::new();
@@ -1214,27 +1128,6 @@ fn build_threading_graph_core(
             &format!("kmer={kmer_size}"),
         );
         CORE_GATK_NULL.with(|c| c.set(true));
-        return Ok(None);
-    }
-
-    // Peak-RSS / wall: graphs already past the bushy caps never enter k-best
-    // (`rt_graph_skip_huge` / `seq_rt_skip_huge`). Paying dangling SW on them only
-    // burns wall — same empty extract outcome without the SW.
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_build_skip_dangling_bushy",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
 

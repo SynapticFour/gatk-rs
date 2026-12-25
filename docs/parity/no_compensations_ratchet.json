@@ -1,11 +1,11 @@
 {
- "inventory_rows": 2,
+ "inventory_rows": 1,
  "markers": {
   "forensic_tags": 125,
   "java_output_shaping": 0,
   "p12_cluster_hacks": 40,
   "reconcilers": 1,
   "rescue_paths": 0,
-  "supplement_haplotypes": 9
+  "supplement_haplotypes": 7
  }
 }
