@@ -535,9 +535,78 @@ fn try_emit_call_region_variants_inner(
         )?;
         rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
         set_allele_count_info(&mut rec, &gt, &call.mle_ac);
+        set_depth_info(&mut rec, &gt, call, ann.qual);
         records.push(rec);
     }
     Ok(finish_emitted_qd(records, apply_qd_jitter))
+}
+
+/// INFO DP (`Coverage`), MQ (`RMSMappingQuality`) and QD (`QualByDepth`) from the call's own
+/// evidence and its emitted genotype (all alleles, not only the first ALT).
+fn set_depth_info(rec: &mut VcfRecord, gt: &Genotype, call: &GenotypedSiteCall, qual: f64) {
+    if let Some(ev) = call.gatk_annotation.as_ref() {
+        set_info(rec, InfoValue::Integer("DP".to_string(), vec![ev.info_dp]));
+        match ev.mq {
+            Some(mq) => set_info(rec, InfoValue::Float("MQ".to_string(), vec![mq])),
+            None => rec.info.retain(|v| info_key(v) != "MQ"),
+        }
+    }
+    let depth = qual_by_depth_depth(gt, &call.genotype.format, call.gatk_annotation.as_ref());
+    if depth > 0 {
+        set_info(
+            rec,
+            InfoValue::Float("QD".to_string(), vec![qual / depth as f64]),
+        );
+    } else {
+        // `QualByDepth.annotate` returns no QD when the depth is 0.
+        rec.info.retain(|v| info_key(v) != "QD");
+    }
+    // htsjdk writes INFO attributes in key order.
+    rec.info.sort_by(|a, b| info_key(a).cmp(info_key(b)));
+}
+
+fn info_key(v: &InfoValue) -> &str {
+    match v {
+        InfoValue::Flag(k)
+        | InfoValue::Integer(k, _)
+        | InfoValue::Float(k, _)
+        | InfoValue::String(k, _)
+        | InfoValue::Character(k, _) => k,
+    }
+}
+
+/// GATK `QualByDepth.getDepth` for one sample: het / hom-var genotypes only; AD sum, with the
+/// AD-restricted depth winning when more than one read supports a non-reference allele;
+/// without AD the sample's evidence count (`likelihoods.sampleEvidenceCount`).
+fn qual_by_depth_depth(
+    gt: &Genotype,
+    format: &crate::genotyping::GenotypeFormatFields,
+    evidence: Option<&crate::hc_genotyping_engine::gatk_genotyping::GatkCallAnnotationEvidence>,
+) -> i32 {
+    let called: Vec<i32> = gt.alleles.iter().copied().filter(|&a| a >= 0).collect();
+    let is_het = called.len() == 2 && called[0] != called[1];
+    let is_hom_var = called.len() == 2 && called[0] == called[1] && called[0] > 0;
+    if !is_het && !is_hom_var {
+        return 0;
+    }
+    if !format.ad.is_empty() {
+        let total: i32 = format.ad.iter().map(|d| d.as_i32()).sum();
+        if total != 0 {
+            // `if (totalADdepth - AD[0] > 1) ADrestrictedDepth += totalADdepth;
+            //  standardDepth += totalADdepth;` — both are the AD sum for one sample.
+            return total;
+        }
+    }
+    evidence.map(|e| e.info_dp).unwrap_or(0)
+}
+
+fn set_info(rec: &mut VcfRecord, value: InfoValue) {
+    let key = info_key(&value).to_string();
+    if let Some(slot) = rec.info.iter_mut().find(|v| info_key(v) == key) {
+        *slot = value;
+    } else {
+        rec.info.push(value);
+    }
 }
 
 /// AC/AF/AN (`VariantContextUtils.calculateChromosomeCounts`) and MLEAC/MLEAF
