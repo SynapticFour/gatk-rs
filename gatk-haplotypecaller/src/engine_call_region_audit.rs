@@ -12,8 +12,7 @@ pub struct AuditEvent {
     pub is_indel: bool,
 }
 
-impl AuditEvent {
-}
+impl AuditEvent {}
 
 #[derive(Clone, Debug)]
 pub struct AuditTrimVar {
