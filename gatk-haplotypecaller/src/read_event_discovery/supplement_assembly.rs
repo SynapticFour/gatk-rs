@@ -112,7 +112,6 @@ pub fn supplement_assembly_events_from_reads_with_options(
     );
     let full_pad = assembly.padded_reference_start_1based();
     refresh_alt_haplotype_indel_cigars(&mut assembly.haplotypes, &apply_bases, full_pad, sw);
-    prune_spillover_supplement_haplotypes(assembly);
     Ok(())
 }
 
@@ -353,7 +352,6 @@ pub fn supplement_assembly_snps_from_reads(
         }
         assembly.variation_events.sort();
         assembly.variation_events.dedup();
-        prune_spillover_supplement_haplotypes(assembly);
     }
     Ok(())
 }
@@ -434,7 +432,6 @@ pub fn supplement_genotype_emit_events_from_reads(
             sw,
         )?;
     }
-    prune_spillover_supplement_haplotypes(assembly);
     Ok(())
 }
 

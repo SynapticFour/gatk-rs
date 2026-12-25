@@ -155,29 +155,10 @@ pub(crate) fn finalize_owned_bam_records(
     out
 }
 
-/// Re-clip already-finalized records to a (possibly trimmed) region's padded span.
-///
-/// Softclip / adaptor / overlap-quality correction are **not** re-applied — those ran in
-/// [`finalize_region_reads_for_assembly`]. Only hard-clip-to-region + overlap/unmapped filters + sort.
-pub fn clip_finalized_reads_to_region(
-    reads: &[bam::Record],
-    region: &AssemblyRegion,
-) -> Vec<bam::Record> {
-    let mut owned = reads.to_vec();
-    clip_finalized_reads_in_place(&mut owned, region);
-    owned
-}
-
 thread_local! {
     /// Production default is Java `ReadCoordinateComparator`.
     /// `false` restores the pre-6R.312 `(tid, pos, qname)` sort.
     static FORENSIC_6R308_JAVA_ORDER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-/// Production clipped-read order is Java `ReadCoordinateComparator`.
-/// Pass `false` only to restore the pre-6R.312 `(tid, pos, qname)` sort.
-pub fn set_forensic_6r308_java_read_coordinate_order(enabled: bool) {
-    FORENSIC_6R308_JAVA_ORDER.with(|c| c.set(enabled));
 }
 
 fn java_int_cmp(a: i32, b: i32) -> i32 {
@@ -391,16 +372,6 @@ pub fn create_graph_reference_read(
         bases,
         base_quals: vec![30; n],
     }
-}
-
-/// Alias for parity gate dumps (same as production slice).
-#[cfg(any(feature = "dev-dumps", test))]
-pub fn materialize_reference_haplotype_for_dump(
-    reference: &AssemblyRead,
-    region: &AssemblyRegion,
-    dictionary: &SequenceDictionary,
-) -> Haplotype {
-    reference_haplotype_for_assembly_region(reference, region, dictionary)
 }
 
 /// Production `assembleReads` read set (`finalizeRegion` + optional error correction).

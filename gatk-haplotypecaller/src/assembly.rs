@@ -387,10 +387,6 @@ impl AssemblyGraph {
         self.incoming_sources(v).any(|p| self.edge_is_ref(p, v))
     }
 
-    pub fn has_ref_threading(&self) -> bool {
-        !self.ref_nodes.is_empty()
-    }
-
     pub fn reference_source_vertex(&self) -> Option<usize> {
         (0..self.node_count()).find(|&v| self.is_ref_source_vertex(v))
     }

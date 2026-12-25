@@ -63,14 +63,6 @@ impl AlleleFilterOptions {
         }
     }
 
-    /// Unscoped / non-strict (tests and legacy).
-    pub fn unrestricted() -> Self {
-        Self {
-            strict_java_snp_rank_only: false,
-            span: ActiveRegionSpan::Unrestricted,
-        }
-    }
-
     #[inline]
     pub fn active_start_1based(self) -> Option<u64> {
         match self.span {

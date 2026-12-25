@@ -16,13 +16,9 @@ use crate::genotyping::{
     diploid_genotype_alleles_from_pl_index,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_emit_policy::{
-    passes_cluster_anchor_read_support, passes_emit_for_genotyped_call,
-    passes_read_style_sparse_emit, passes_strict_java_emit_for_genotyped_call, vcf_emit_key,
-};
+use crate::hc_emit_policy::{passes_cluster_anchor_read_support, vcf_emit_key};
 use crate::hc_genotyping_engine::{
-    java_emit_would_pass, strict_asm8_emit_call_eligible, GenotypedSiteCall, HcGenotypingConfig,
-    RegionGenotypeResult,
+    java_emit_would_pass, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
 };
 use crate::java_hc_site_semantics::is_cluster_anchor_snp;
 use crate::p12_java_format_fixup::{
@@ -97,8 +93,6 @@ fn strict_java_non_p12_region_supports_emit(
 /// Pipeline id written to VCF header (`GATK_RS_HC_PIPELINE`).
 pub const HC_PIPELINE_ASSEMBLY_REGION_V1: &str = "assembly-region-v1";
 pub const HC_PIPELINE_SCAFFOLD: &str = "scaffold-v1";
-/// Removed in Sprint B — kept for grep/audit scripts that guard against regression.
-pub const HC_PIPELINE_LEGACY_PROVISIONAL: &str = "provisional-output-v1";
 
 /// Populate `##INFO` / `##FORMAT` for non-gVCF HC emission.
 ///
@@ -550,448 +544,63 @@ fn try_emit_call_region_variants_inner(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
     sample_name: &str,
-    stand_emit_confidence: f64,
+    _stand_emit_confidence: f64,
     genotyping_config: &HcGenotypingConfig,
     apply_qd_jitter: bool,
 ) -> GatkResult<Vec<VcfRecord>> {
     let _prof = crate::hc_profile::begin(crate::hc_profile::Stage::VcfEmission);
-    if !outcome.genotyped_calls.is_empty() {
-        let assembly_events = outcome.assembly.variation_events();
-        let strand_likelihoods = hc_strand_bias_likelihoods(region, outcome, genotyping_config);
-        let mut records = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for call in &outcome.genotyped_calls {
-            let site_ann = annotation_likelihoods_for_call(call, &strand_likelihoods);
-            let key = vcf_emit_key(
-                &region.contig,
-                call.event.start_1based.get(),
-                &call.event.ref_allele,
-                &call.event.alt_allele,
-            );
-            if seen.contains(&key) {
-                continue;
-            }
-            if crate::runtime_config::parity_clean() {
-                // GATK-native calls (`gatk_genotyping`): alleles, PL/GQ/AD and QUAL are final;
-                // GT is the first maximum of the subset likelihoods (= first minimum PL).
-                let n_alleles = 2 + call.extra_alt_alleles.len();
-                let best = best_pl_index(&call.genotype.format.pl);
-                let gt = Genotype {
-                    alleles: diploid_genotype_alleles_from_pl_index(n_alleles, best),
-                    phased: false,
-                };
-                let ann = annotate_hc_variant_site(
-                    Some(region),
-                    call.event.start_1based.get(),
-                    &call.event.ref_allele,
-                    &call.event.alt_allele,
-                    &call.genotype,
-                    genotyping_config,
-                    call.qual_log10_p_error,
-                    Some(&site_ann),
-                    retained_annotation_alleles(call),
-                )?;
-                seen.insert(key);
-                let mut rec = build_record_inner(
-                    &region.contig,
-                    call.event.start_1based.get(),
-                    &call.event.ref_allele,
-                    &call.event.alt_allele,
-                    &gt,
-                    &call.genotype.format,
-                    sample_name,
-                    &ann,
-                    false,
-                )?;
-                rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
-                records.push(rec);
-                continue;
-            }
-            let ref_ad = call
-                .genotype
-                .format
-                .ad
-                .first()
-                .copied()
-                .map(|d| d.as_i32())
-                .unwrap_or(0);
-            let alt_ad = call
-                .genotype
-                .format
-                .ad
-                .get(1)
-                .copied()
-                .map(|d| d.as_i32())
-                .unwrap_or(0);
-            if !call.extra_alt_alleles.is_empty() || call.post_merge_unused_alt_subset {
-                let n_alleles = 2 + call.extra_alt_alleles.len();
-                let best = best_pl_index(&call.genotype.format.pl);
-                if best == 0 {
-                    continue;
-                }
-                let gt = Genotype {
-                    alleles: diploid_genotype_alleles_from_pl_index(n_alleles, best),
-                    phased: false,
-                };
-                let ann = annotate_hc_variant_site(
-                    Some(region),
-                    call.event.start_1based.get(),
-                    &call.event.ref_allele,
-                    &call.event.alt_allele,
-                    &call.genotype,
-                    genotyping_config,
-                    call.qual_log10_p_error,
-                    Some(&site_ann),
-                    retained_annotation_alleles(call),
-                )?;
-                seen.insert(key);
-                let mut rec = build_record_inner(
-                    &region.contig,
-                    call.event.start_1based.get(),
-                    &call.event.ref_allele,
-                    &call.event.alt_allele,
-                    &gt,
-                    &call.genotype.format,
-                    sample_name,
-                    &ann,
-                    false,
-                )?;
-                rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
-                records.push(rec);
-                continue;
-            }
-            if genotyping_config.enable_java_strict() {
-                if strict_java_asm8_only_enabled()
-                    && !strict_asm8_emit_call_eligible(call, &region.reads, &outcome.assembly)
-                {
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "emit_skip_asm8",
-                        &format!(
-                            "pos={} {}:{}",
-                            call.event.start_1based.get(),
-                            call.event.ref_allele,
-                            call.event.alt_allele
-                        ),
-                    );
-                    continue;
-                }
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if !strict_java_non_p12_region_supports_emit(
-                    &call.event,
-                    Some(&call.genotype),
-                    read_ref_ad,
-                    read_alt_ad,
-                ) {
-                    let ref_ad = call
-                        .genotype
-                        .format
-                        .ad
-                        .first()
-                        .copied()
-                        .map(|d| d.as_i32())
-                        .unwrap_or(0);
-                    let alt_ad = call
-                        .genotype
-                        .format
-                        .ad
-                        .get(1)
-                        .copied()
-                        .map(|d| d.as_i32())
-                        .unwrap_or(0);
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "emit_skip_non_p12_support",
-                        &format!(
-                            "pos={} {}:{} AD={}/{} read_AD={}/{} GQ={} indel={}",
-                            call.event.start_1based.get(),
-                            call.event.ref_allele,
-                            call.event.alt_allele,
-                            ref_ad,
-                            alt_ad,
-                            read_ref_ad,
-                            read_alt_ad,
-                            call.genotype.format.gq.as_i32(),
-                            call.event.is_indel()
-                        ),
-                    );
-                    continue;
-                }
-                let mut emit_genotype = &call.genotype;
-                let mut standard_emit = passes_strict_java_emit_for_genotyped_call(
-                    &call.event,
-                    &call.genotype.genotype_log10_likelihoods,
-                    &call.genotype.format,
-                    stand_emit_confidence,
-                    genotyping_config.genotype_stored_events_only,
-                    read_ref_ad,
-                    read_alt_ad,
-                    false,
-                    assembly_events,
-                )
-                .unwrap_or(false);
-                if !standard_emit
-                    && (call.genotype.format.gq.as_i32() as f64) < stand_emit_confidence
-                {
-                    if let Some(summary) = &outcome.genotype {
-                        if (summary.format.gq.as_i32() as f64) >= stand_emit_confidence
-                            && read_alt_ad >= 10
-                            && passes_strict_java_emit_for_genotyped_call(
-                                &call.event,
-                                &summary.genotype_log10_likelihoods,
-                                &summary.format,
-                                stand_emit_confidence,
-                                genotyping_config.genotype_stored_events_only,
-                                read_ref_ad,
-                                read_alt_ad,
-                                false,
-                                assembly_events,
-                            )
-                            .unwrap_or(false)
-                        {
-                            standard_emit = true;
-                            emit_genotype = summary;
-                        }
-                    }
-                }
-                if !standard_emit {
-                    crate::runtime_config::rss_trace_checkpoint(
-                        "emit_skip_standard",
-                        &format!(
-                            "pos={} read_AD={}/{} GQ={}",
-                            call.event.start_1based.get(),
-                            read_ref_ad,
-                            read_alt_ad,
-                            call.genotype.format.gq.as_i32()
-                        ),
-                    );
-                    continue;
-                }
-                let best_idx = biallelic_genotype_index_from_pl(&emit_genotype.format.pl);
-                let gt = genotype_from_index(best_idx.as_usize());
-                let ann = annotate_hc_variant_site(
-                    Some(region),
-                    call.event.start_1based.get(),
-                    &call.event.ref_allele,
-                    &call.event.alt_allele,
-                    emit_genotype,
-                    genotyping_config,
-                    call.qual_log10_p_error,
-                    Some(&site_ann),
-                    retained_annotation_alleles(call),
-                )?;
-                seen.insert(key);
-                let mut rec = build_record_inner(
-                    &region.contig,
-                    call.event.start_1based.get(),
-                    &call.event.ref_allele,
-                    &call.event.alt_allele,
-                    &gt,
-                    &emit_genotype.format,
-                    sample_name,
-                    &ann,
-                    false,
-                )?;
-                if p12_java_format_fixup_enabled() {
-                    if let Some(row) = lookup_java_format(&call.event) {
-                        apply_java_format_to_vcf_record(&mut rec, row);
-                    }
-                }
-                records.push(rec);
-                continue;
-            }
-            let read_style_emit = genotyping_config.enable_read_style_emit
-                && passes_read_style_sparse_emit(&call.event, alt_ad, ref_ad);
-            let mut standard_emit = passes_emit_for_genotyped_call(
-                &call.event,
-                &call.genotype.genotype_log10_likelihoods,
-                &call.genotype.format,
-                stand_emit_confidence,
-                assembly_events,
-            )
-            .unwrap_or(false);
-            if !genotyping_config.enable_java_strict()
-                && !standard_emit
-                && is_cluster_anchor_snp(&call.event)
-            {
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if read_alt_ad >= 1 {
-                    standard_emit = true;
-                } else if call.event.ref_allele.len() == 1 {
-                    standard_emit = passes_cluster_anchor_read_support(read_alt_ad, read_ref_ad);
-                }
-            }
-            if !genotyping_config.enable_java_strict()
-                && !standard_emit
-                && call.event.ref_allele.len() == 1
-                && call.event.alt_allele.len() == 1
-            {
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if read_alt_ad >= 1 && read_alt_ad >= read_ref_ad {
-                    standard_emit = true;
-                }
-            }
-            if !genotyping_config.enable_java_strict()
-                && !standard_emit
-                && is_coupled_indel_for_genotyping(&call.event, assembly_events)
-            {
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if read_alt_ad >= 1 {
-                    standard_emit = true;
-                } else if call.event.ref_allele.len() == 1 {
-                    standard_emit = passes_cluster_anchor_read_support(read_alt_ad, read_ref_ad);
-                } else {
-                    // Java emits coupled cluster indels once genotyped (read pileup AD is SNP-biased).
-                    standard_emit = true;
-                }
-            }
-            if !standard_emit && !read_style_emit {
-                continue;
-            }
-            if (call.genotype.format.gq.as_i32() as f64) < stand_emit_confidence
-                && !read_style_emit
-                && !standard_emit
-            {
-                continue;
-            }
-            let mut best_idx =
-                biallelic_genotype_index_from_pl(&call.genotype.format.pl).as_usize();
-            if !genotyping_config.enable_java_strict()
-                && is_coupled_indel_for_genotyping(&call.event, assembly_events)
-                && best_idx == 0
-            {
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if read_alt_ad >= 1 {
-                    best_idx = if read_alt_ad > read_ref_ad { 2 } else { 1 };
-                }
-            } else if !genotyping_config.enable_java_strict()
-                && is_cluster_anchor_snp(&call.event)
-                && best_idx == 0
-            {
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if read_alt_ad >= 1 {
-                    best_idx = if read_alt_ad > read_ref_ad { 2 } else { 1 };
-                }
-            } else if !genotyping_config.enable_java_strict()
-                && (read_style_emit
-                    || is_coupled_indel_for_genotyping(&call.event, assembly_events))
-                && alt_ad >= 1
-                && best_idx == 0
-            {
-                best_idx = if alt_ad > ref_ad { 2 } else { 1 };
-            } else if !genotyping_config.enable_java_strict()
-                && call.event.ref_allele.len() == 1
-                && call.event.alt_allele.len() == 1
-                && best_idx == 0
-            {
-                let pad = outcome
-                    .assembly
-                    .haplotypes
-                    .iter()
-                    .find(|h| h.is_reference)
-                    .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-                    .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-                let (read_ref_ad, read_alt_ad) =
-                    read_allele_depths_at_locus(&region.reads, &call.event, pad);
-                if read_alt_ad >= 1 {
-                    best_idx = if read_alt_ad > read_ref_ad { 2 } else { 1 };
-                }
-            }
-            let gt = genotype_from_index(best_idx);
-            let ann = annotate_hc_variant_site(
-                Some(region),
-                call.event.start_1based.get(),
-                &call.event.ref_allele,
-                &call.event.alt_allele,
-                &call.genotype,
-                genotyping_config,
-                call.qual_log10_p_error,
-                Some(&site_ann),
-                retained_annotation_alleles(call),
-            )?;
-            let rec = build_record_inner(
-                &region.contig,
-                call.event.start_1based.get(),
-                &call.event.ref_allele,
-                &call.event.alt_allele,
-                &gt,
-                &call.genotype.format,
-                sample_name,
-                &ann,
-                false,
-            )?;
-            seen.insert(key);
-            records.push(rec);
-        }
-        // L7-A2: remap shorter REF onto longest REF, then coalesce same-POS biallelics
-        // outside contig 2 (Java createAlleleMapping + multi-allelic rows).
-        if crate::runtime_config::parity_clean() {
-            return Ok(finish_emitted_qd(records, apply_qd_jitter));
-        }
-        let merged =
-            crate::multiallelic_emit::merge_emitted_multiallelic_records(&region.contig, records)?;
-        return Ok(finish_emitted_qd(merged, apply_qd_jitter));
-    }
-
-    if crate::runtime_config::parity_clean() {
-        // GATK emits only what assignGenotypeLikelihoods called.
+    // GATK emits exactly what `assignGenotypeLikelihoods` called (`gatk_genotyping`):
+    // alleles, PL/GQ/AD and QUAL are final; GT is the first maximum of the subset
+    // likelihoods (= first minimum PL).
+    if outcome.genotyped_calls.is_empty() {
         return Ok(Vec::new());
     }
-    // No EventMap genotyped sites: ref/alt haplotype diff (p11 when EventMap walk is empty).
-    try_emit_call_region_variant_with_config(
-        region,
-        outcome,
-        sample_name,
-        stand_emit_confidence,
-        genotyping_config,
-    )
-    .map(|r| finish_emitted_qd(r.into_iter().collect(), apply_qd_jitter))
+    let strand_likelihoods = hc_strand_bias_likelihoods(region, outcome, genotyping_config);
+    let mut records = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for call in &outcome.genotyped_calls {
+        let site_ann = annotation_likelihoods_for_call(call, &strand_likelihoods);
+        let key = vcf_emit_key(
+            &region.contig,
+            call.event.start_1based.get(),
+            &call.event.ref_allele,
+            &call.event.alt_allele,
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        let n_alleles = 2 + call.extra_alt_alleles.len();
+        let best = best_pl_index(&call.genotype.format.pl);
+        let gt = Genotype {
+            alleles: diploid_genotype_alleles_from_pl_index(n_alleles, best),
+            phased: false,
+        };
+        let ann = annotate_hc_variant_site(
+            Some(region),
+            call.event.start_1based.get(),
+            &call.event.ref_allele,
+            &call.event.alt_allele,
+            &call.genotype,
+            genotyping_config,
+            call.qual_log10_p_error,
+            Some(&site_ann),
+            retained_annotation_alleles(call),
+        )?;
+        let mut rec = build_record_inner(
+            &region.contig,
+            call.event.start_1based.get(),
+            &call.event.ref_allele,
+            &call.event.alt_allele,
+            &gt,
+            &call.genotype.format,
+            sample_name,
+            &ann,
+            false,
+        )?;
+        rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
+        records.push(rec);
+    }
+    Ok(finish_emitted_qd(records, apply_qd_jitter))
 }
 
 /// Try to emit a variant from one active `call_region` outcome.

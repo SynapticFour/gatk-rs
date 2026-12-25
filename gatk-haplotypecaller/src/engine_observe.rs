@@ -96,16 +96,6 @@ pub(super) fn observe_cigar_string(rec: &rust_htslib::bam::Record) -> String {
     out
 }
 
-/// Enable per-read poorly-modeled input capture for this thread (TEST-ONLY dump).
-pub fn begin_poorly_modeled_observe() {
-    POORLY_MODELED_OBSERVE_ON.with(|c| c.set(true));
-    POORLY_MODELED_OBSERVE.with(|v| v.borrow_mut().clear());
-    POORLY_MODELED_PASS.with(|c| c.set(0));
-    POORLY_MODELED_PENDING_HAPS.with(|v| v.borrow_mut().clear());
-    POORLY_MODELED_HAPS.with(|v| v.borrow_mut().clear());
-    POORLY_MODELED_CELLS.with(|v| v.borrow_mut().clear());
-}
-
 /// Snapshot haplotype columns used by the next poorly-modeled filter (TEST-ONLY).
 pub fn observe_poorly_modeled_haplotypes(haps: &[Haplotype]) {
     if !POORLY_MODELED_OBSERVE_ON.with(|c| c.get()) {
@@ -117,22 +107,6 @@ pub fn observe_poorly_modeled_haplotypes(haps: &[Haplotype]) {
             .map(|h| (h.is_reference, h.bases.len(), fnv1a64_hap_bases(&h.bases)))
             .collect();
     });
-}
-
-/// Disable capture and take accumulated rows.
-pub fn take_poorly_modeled_observe() -> Vec<PoorlyModeledObserveRow> {
-    POORLY_MODELED_OBSERVE_ON.with(|c| c.set(false));
-    POORLY_MODELED_OBSERVE.with(|v| std::mem::take(&mut *v.borrow_mut()))
-}
-
-/// Take haplotype-column snapshots captured during observe.
-pub fn take_poorly_modeled_haplotypes() -> Vec<PoorlyModeledHapColumn> {
-    POORLY_MODELED_HAPS.with(|v| std::mem::take(&mut *v.borrow_mut()))
-}
-
-/// Take per-cell likelihoods captured during observe (6R.95).
-pub fn take_poorly_modeled_cells() -> Vec<PoorlyModeledObserveCell> {
-    POORLY_MODELED_CELLS.with(|v| std::mem::take(&mut *v.borrow_mut()))
 }
 
 pub(super) fn start_poorly_modeled_filter_pass() -> u32 {
@@ -270,27 +244,6 @@ thread_local! {
         std::cell::RefCell::new(Vec::new());
     static PIPELINE_SNAPS: std::cell::RefCell<Vec<LikelihoodPipelineSnap>> =
         std::cell::RefCell::new(Vec::new());
-}
-
-/// Enable post-kernel likelihood-pipeline capture for this thread (TEST-ONLY dump).
-pub fn begin_likelihood_pipeline_observe() {
-    PIPELINE_OBSERVE_ON.with(|c| c.set(true));
-    PIPELINE_SEQ.with(|c| c.set(0));
-    PIPELINE_KERNEL_N.with(|c| c.set(0));
-    PIPELINE_READ_ID.with(|v| v.borrow_mut().clear());
-    PIPELINE_CELLS.with(|v| v.borrow_mut().clear());
-    PIPELINE_SNAPS.with(|v| v.borrow_mut().clear());
-}
-
-/// Disable capture and take accumulated post-kernel pipeline cells.
-pub fn take_likelihood_pipeline_cells() -> Vec<LikelihoodPipelineCell> {
-    PIPELINE_OBSERVE_ON.with(|c| c.set(false));
-    PIPELINE_CELLS.with(|v| std::mem::take(&mut *v.borrow_mut()))
-}
-
-/// Take stage-dimension snapshots captured during pipeline observe.
-pub fn take_likelihood_pipeline_snaps() -> Vec<LikelihoodPipelineSnap> {
-    PIPELINE_SNAPS.with(|v| std::mem::take(&mut *v.borrow_mut()))
 }
 
 fn pipeline_observe_on() -> bool {
@@ -438,19 +391,6 @@ thread_local! {
         std::cell::RefCell::new(None);
 }
 
-/// Enable haplotype-list stage capture for this thread (TEST-ONLY dump).
-pub fn begin_hap_list_observe() {
-    HAP_LIST_OBSERVE_ON.with(|c| c.set(true));
-    HAP_LIST_SNAPS.with(|v| v.borrow_mut().clear());
-    HAP_LIST_TRIM_SPAN.with(|v| *v.borrow_mut() = None);
-}
-
-/// Disable capture and take accumulated haplotype-list snapshots.
-pub fn take_hap_list_snaps() -> Vec<HapListSnap> {
-    HAP_LIST_OBSERVE_ON.with(|c| c.set(false));
-    HAP_LIST_SNAPS.with(|v| std::mem::take(&mut *v.borrow_mut()))
-}
-
 /// One assembled event or trim-input interval (TEST-ONLY).
 #[derive(Clone, Debug)]
 pub struct TrimCalcVar {
@@ -492,24 +432,6 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
-/// Diagnostic counter for mate-contig exclusions. Production always omits
-/// those reads from PairHMM evidence. The flag only records the count.
-pub fn set_forensic_6r306_exclude_failed_mate(enabled: bool) {
-    FORENSIC_6R306_ON.with(|c| c.set(enabled));
-    FORENSIC_6R306_EXCLUDED.with(|s| s.borrow_mut().clear());
-    if !enabled {
-        FORENSIC_6R306_MATE_FAIL.with(|s| s.borrow_mut().clear());
-    }
-}
-
-pub fn forensic_6r306_excluded_count() -> usize {
-    FORENSIC_6R306_EXCLUDED.with(|s| s.borrow().len())
-}
-
-pub fn forensic_6r306_mate_fail_noted() -> usize {
-    FORENSIC_6R306_MATE_FAIL.with(|s| s.borrow().len())
-}
-
 /// One read in native container order. Diagnostic capture only.
 #[derive(Clone, Debug)]
 pub struct Forensic6r307Read {
@@ -528,17 +450,6 @@ thread_local! {
     static FORENSIC_6R307_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FORENSIC_6R307_STAGES: std::cell::RefCell<Vec<(String, Vec<Forensic6r307Read>)>> =
         std::cell::RefCell::new(Vec::new());
-}
-
-/// Record native read order at pipeline boundaries. Default off.
-pub fn begin_forensic_6r307_order_observe() {
-    FORENSIC_6R307_ON.with(|c| c.set(true));
-    FORENSIC_6R307_STAGES.with(|s| s.borrow_mut().clear());
-}
-
-pub fn take_forensic_6r307_order() -> Vec<(String, Vec<Forensic6r307Read>)> {
-    FORENSIC_6R307_ON.with(|c| c.set(false));
-    FORENSIC_6R307_STAGES.with(|s| std::mem::take(&mut *s.borrow_mut()))
 }
 
 pub(super) fn note_forensic_6r307_records<R: std::borrow::Borrow<rust_htslib::bam::Record>>(
@@ -577,13 +488,6 @@ pub fn failed_mate_key_of(rec: &rust_htslib::bam::Record) -> Option<(Vec<u8>, u1
     } else {
         Some((rec.qname().to_vec(), rec.flags()))
     }
-}
-
-/// QNAME+FLAG keys that fail `passes_mate_on_same_contig_or_no_mapped_mate`.
-pub fn failed_mate_evidence_keys(
-    reads: &[rust_htslib::bam::Record],
-) -> std::collections::HashSet<(Vec<u8>, u16)> {
-    reads.iter().filter_map(failed_mate_key_of).collect()
 }
 
 pub(crate) fn forensic_6r306_note_pre_filter_reads(reads: &[crate::shared_bam::SharedBamRecord]) {
@@ -630,35 +534,12 @@ pub(super) fn forensic_6r306_exclude_zero_row(qname: &[u8], flags: u16) -> bool 
     hit
 }
 
-/// Force the post-trim padded span for this thread. `None` restores production.
-/// Does not change `trim_modern`, padding constants, or the active variant span.
-pub fn set_forensic_6r294_padded_span(start: Option<u64>, end: Option<u64>) {
-    FORENSIC_6R294_PADDED.with(|c| {
-        c.set(match (start, end) {
-            (Some(start), Some(end)) if start <= end => Some((start, end)),
-            _ => None,
-        });
-    });
-}
-
 pub(super) fn apply_forensic_6r294_padded_span(region: &mut AssemblyRegion) {
     let Some((start, end)) = FORENSIC_6R294_PADDED.with(|c| c.get()) else {
         return;
     };
     region.extended_start = crate::genome_loc::GenomePosition::new_1based(start);
     region.extended_end = crate::genome_loc::GenomePosition::new_1based(end);
-}
-
-/// Enable capture of the trimmer's event list and spans. Idle in production.
-pub fn begin_trim_calc_observe() {
-    TRIM_CALC_ON.with(|c| c.set(true));
-    TRIM_CALC_SNAP.with(|v| *v.borrow_mut() = None);
-}
-
-/// Take the trim-calculation snapshot and disable capture.
-pub fn take_trim_calc_snap() -> Option<TrimCalcSnap> {
-    TRIM_CALC_ON.with(|c| c.set(false));
-    TRIM_CALC_SNAP.with(|v| v.borrow_mut().take())
 }
 
 pub(super) fn capture_trim_calc(
@@ -704,11 +585,6 @@ pub(super) fn capture_trim_calc(
             padded_end: trim_result.padded_variant_end.unwrap_or(0),
         });
     });
-}
-
-/// Trim interval used by `trim_to` (TEST-ONLY). `None` unless observe is on.
-pub fn take_hap_list_trim_span() -> Option<HapListTrimSpan> {
-    HAP_LIST_TRIM_SPAN.with(|v| v.borrow_mut().take())
 }
 
 /// Record the active and padded-variant spans used for `trim_to`. Idle unless observe is on.
@@ -854,12 +730,6 @@ fn snap_one(rec: &rust_htslib::bam::Record) -> RealignOrigSnap {
     }
 }
 
-/// Enable realign input/output capture for this thread (TEST-ONLY).
-pub fn begin_realign_observe() {
-    REALIGN_OBSERVE_ON.with(|c| c.set(true));
-    REALIGN_OBSERVE.with(|v| v.borrow_mut().clear());
-}
-
 pub(super) fn realign_observe_on() -> bool {
     REALIGN_OBSERVE_ON.with(|c| c.get())
 }
@@ -868,12 +738,6 @@ pub(super) fn snapshot_realign_orig(
     reads: &[impl crate::shared_bam::BamRecordSlot],
 ) -> Vec<RealignOrigSnap> {
     reads.iter().map(|s| snap_one(s.as_record())).collect()
-}
-
-/// Disable capture and take accumulated realign rows.
-pub fn take_realign_observe() -> Vec<RealignObserveRow> {
-    REALIGN_OBSERVE_ON.with(|c| c.set(false));
-    REALIGN_OBSERVE.with(|v| std::mem::take(&mut *v.borrow_mut()))
 }
 
 pub(super) fn record_realign_observe(

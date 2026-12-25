@@ -500,11 +500,3 @@ fn macos_task_rss_mib() -> Option<f64> {
     let info = unsafe { info.assume_init() };
     Some(info.resident_size as f64 / (1024.0 * 1024.0))
 }
-
-/// `GATK_RS_PARITY_CLEAN=1`: switch off every Rust-only compensation that GATK does not have
-/// (inventory and removal criteria: `docs/parity/compensations.md`), so the main algorithmic
-/// path is measured against Java on its own. Default off; production behaviour unchanged.
-pub fn parity_clean() -> bool {
-    static CLEAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *CLEAN.get_or_init(|| std::env::var("GATK_RS_PARITY_CLEAN").is_ok_and(|v| v == "1"))
-}

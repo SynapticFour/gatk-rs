@@ -195,11 +195,6 @@ pub fn flatten_assembly_regions(walk: &WalkerTraversal) -> Vec<AssemblyRegion> {
         .collect()
 }
 
-/// Move regions out of a traversal (no BAM record clones).
-pub fn into_assembly_regions(walk: WalkerTraversal) -> Vec<AssemblyRegion> {
-    walk.shards.into_iter().flat_map(|s| s.regions).collect()
-}
-
 /// Stream assembly regions shard-by-shard, invoking `on_region` as each region is finalized.
 ///
 /// Unlike [`collect_assembly_regions`] / [`into_assembly_regions`], this does **not** retain
@@ -258,25 +253,6 @@ where
         }
     }
     Ok(())
-}
-
-/// Convenience: full walker traversal then flattened region list (B.2 dumps / multi-span fixtures).
-pub fn collect_assembly_regions(
-    dictionary: &SequenceDictionary,
-    interval_specs: &[IntervalSpec],
-    reference_fasta: &Path,
-    alignment_path: &Path,
-    read_filters: &ReadFilterParams,
-    cfg: &WalkerTraversalConfig,
-) -> GatkResult<Vec<AssemblyRegion>> {
-    Ok(into_assembly_regions(traverse_assembly_region_walker(
-        dictionary,
-        interval_specs,
-        reference_fasta,
-        alignment_path,
-        read_filters,
-        cfg,
-    )?))
 }
 
 #[cfg(test)]

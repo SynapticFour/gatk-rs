@@ -311,22 +311,6 @@ pub fn assemble_for_java_gate_dump(
     }))
 }
 
-/// Observe-only: k-mer at which the retired Peak-RSS helper
-/// [`crate::rt_first_configured::try_rt_configured_alts_before_seq_graph`] **would have**
-/// returned alt haplotypes. Production assemble no longer uses that result to skip SeqGraph.
-pub fn diagnostic_rt_first_skip_seq_graph_kmer(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-) -> GatkResult<Option<usize>> {
-    Ok(
-        crate::rt_first_configured::try_rt_configured_alts_before_seq_graph(
-            reference, reads, args,
-        )?
-        .map(|r| r.kmer_size),
-    )
-}
-
 /// Test-only: how many times [`assemble_from_ref_and_reads_seq_graph`] ran on this thread.
 #[cfg(test)]
 pub(crate) mod seq_graph_assemble_probe {
@@ -931,26 +915,6 @@ fn kmer_sizes_for_rt_merge(
     sizes
 }
 
-/// RT k-best after GATK `removePathsNotConnectedToRef` (production `assembleReads` / Java dump graph).
-pub fn extract_rt_haplotypes_after_remove_paths(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-    kmer_size: usize,
-    allow_low_complexity: bool,
-    allow_non_unique_ref: bool,
-) -> GatkResult<Vec<Haplotype>> {
-    extract_rt_haplotypes_from_built_graph(
-        reference,
-        reads,
-        args,
-        kmer_size,
-        allow_low_complexity,
-        allow_non_unique_ref,
-        false,
-    )
-}
-
 /// RT graph for supplement: dangling recovery on, but keep off-spine branches until k-best (ASM-2).
 pub fn extract_rt_haplotypes_before_remove_paths(
     reference: &AssemblyRead,
@@ -1534,9 +1498,6 @@ fn build_threading_graph_core(
     Ok(Some(graph))
 }
 
-/// GATK `AbstractReadThreadingGraph.postProcessForHaplotypeFinding` (RT graph: no-op).
-pub fn post_process_for_haplotype_finding(_graph: &AssemblyGraph) {}
-
 /// ASM-1 parity probe: edge count before/after dangling recovery on a pruned RT graph.
 /// # Invariants
 /// `edges_after` ≥ `edges_before` when dangling recovery adds edges.
@@ -1557,57 +1518,6 @@ pub struct ThreadingDanglingAudit {
     pub tails_attempted: u32,
     pub heads_recovered: u32,
     pub heads_attempted: u32,
-}
-
-pub fn audit_threading_dangling_recovery(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    kmer_size: usize,
-    args: &ReadThreadingAssemblerArgs,
-    allow_low_complexity: bool,
-    allow_non_unique_ref: bool,
-) -> GatkResult<Option<ThreadingDanglingAudit>> {
-    let mut local = args.clone();
-    local.recover_dangling_branches = false;
-    local.remove_paths_not_connected_to_ref = false;
-    let Some(mut graph) = build_threading_graph_core(
-        reference,
-        reads,
-        kmer_size,
-        &local,
-        allow_low_complexity,
-        allow_non_unique_ref,
-        false,
-    )?
-    else {
-        return Ok(None);
-    };
-    let edges_before = graph.edge_count() as u32;
-    if args.recover_dangling_branches && !graph.ref_nodes.is_empty() {
-        let dangling = DanglingRecoveryParams::from_assembler_args(args);
-        let summary = graph.recover_dangling_branches(&dangling)?;
-        return Ok(Some(ThreadingDanglingAudit {
-            edges_before,
-            edges_after: graph.edge_count() as u32,
-            tails_recovered: summary.tails_recovered,
-            tails_attempted: summary.tails_attempted,
-            heads_recovered: summary.heads_recovered,
-            heads_attempted: summary.heads_attempted,
-        }));
-    }
-    Ok(Some(ThreadingDanglingAudit {
-        edges_before,
-        edges_after: edges_before,
-        tails_recovered: 0,
-        tails_attempted: 0,
-        heads_recovered: 0,
-        heads_attempted: 0,
-    }))
-}
-
-/// Single reference haplotype for ref-only assembly (Java `just_assembled_reference` dump slice).
-pub fn reference_only_haplotypes(reference: &AssemblyRead, kmer_size: usize) -> Vec<Haplotype> {
-    just_reference_result(kmer_size, reference).haplotypes
 }
 
 pub(crate) fn just_reference_result(kmer_size: usize, reference: &AssemblyRead) -> AssemblyResult {
@@ -1670,53 +1580,6 @@ pub struct KbestExtractAuditRow {
 /// GATK `pathIsTooDivergentFromReference` — skip paths whose SW CIGAR would contain `N`.
 pub fn path_is_too_divergent_from_reference(_cigar: &Cigar) -> bool {
     false
-}
-
-/// Audit KBest → haplotype extraction (GATK `findBestPaths` SW/CIGAR gates).
-pub fn audit_kbest_extract(
-    paths: &[KBestPath],
-    graph: &AssemblyGraph,
-    ref_haplotype: &Haplotype,
-    ref_cigar_length: usize,
-    sw: &SwParameters,
-) -> Vec<KbestExtractAuditRow> {
-    let ref_bytes = &ref_haplotype.bases;
-    let mut seen = HapSeqSet::new();
-    let mut seen_haps = Vec::new();
-    let mut rows = Vec::new();
-    for (path_index, path) in paths.iter().enumerate() {
-        let bases = path.bases(graph);
-        let eq_ref_bases = bases.as_slice() == ref_bytes.as_slice();
-        let outcome = if seen.contains(&seen_haps, &bases, path.is_reference) {
-            Err(KbestExtractReject::DuplicateBasesLabel)
-        } else {
-            seen.insert(
-                &mut seen_haps,
-                Haplotype::new(bases.clone(), path.is_reference),
-            );
-            match calculate_haplotype_cigar_for_assembly(ref_bytes, &bases, ref_cigar_length, sw) {
-                None => Err(KbestExtractReject::SwFailed),
-                Some(cigar) if path_is_too_divergent_from_reference(&cigar) => {
-                    Err(KbestExtractReject::TooDivergent)
-                }
-                Some(cigar)
-                    if ref_cigar_length >= MIN_HAPLOTYPE_REFERENCE_LENGTH
-                        && cigar.reference_length() < MIN_HAPLOTYPE_REFERENCE_LENGTH =>
-                {
-                    Err(KbestExtractReject::RefLengthTooShort)
-                }
-                Some(_) => Ok(()),
-            }
-        };
-        rows.push(KbestExtractAuditRow {
-            path_index,
-            is_reference: path.is_reference,
-            bases_len: bases.len(),
-            eq_ref_bases,
-            outcome,
-        });
-    }
-    rows
 }
 
 /// SW + CIGAR filter on KBest paths (GATK `findBestPaths` cigar checks).

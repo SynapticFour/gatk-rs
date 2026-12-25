@@ -24,41 +24,6 @@ pub use config::{
 pub use semantics::GenotypingSemantics;
 pub use sparse_pl_shape::SparsePlShape;
 
-/// After PairHMM `calculateGLsForThisEvent` failed Java emit, L9 may replace those
-/// GLs with [`SparsePlShape`] only when pileup support is still present **and** (for
-/// SNPs) the pileup is the documented hom-alt / strong-alt class.
-///
-/// `calculator_is_hom_ref` is true when the calculator produced a non-empty PL
-/// vector whose best genotype is hom-ref (index 0). Java 4.4 preserves a valid
-/// calculator GL result after an emit failure; the genome-wide L9 fallback must
-/// not overwrite that result. Empty / missing calculator GLs keep the existing
-/// indel genome-wide fallback. SNP HomAltStrong is unchanged.
-///
-/// Java 4.4 has no equivalent overwrite of valid calculator GLs from `alt_ad >= 1`.
-/// Empty-mapper / empty-subset L9 (no PairHMM GLs) does not use this gate.
-///
-/// P12 (`contig == 2` / `chr2`) never takes this L9.
-pub fn l9_may_overwrite_pairhmm_gls_after_emit_fail(
-    event: &VariationEvent,
-    read_ref_ad: i32,
-    read_alt_ad: i32,
-    calculator_is_hom_ref: bool,
-) -> bool {
-    if is_strict_java_p12_production_emit_scope(event) {
-        return false;
-    }
-    if !genome_wide_genotype_read_support(event, read_ref_ad, read_alt_ad) {
-        return false;
-    }
-    if event.is_snp() {
-        SparsePlShape::pileup_is_hom_alt_strong(read_ref_ad, read_alt_ad)
-    } else if calculator_is_hom_ref {
-        false
-    } else {
-        true
-    }
-}
-
 use crate::activity_scoring::{
     approximate_log10_sum_log10_pair, genotype_log10_likelihoods_after_java_genotype_pl_roundtrip,
 };
@@ -71,17 +36,13 @@ pub use crate::emit_gates::{
     gl_for_java_af_calculation, java_emit_would_pass, passes_hc_variant_emit_biallelic,
     passes_java_emit_not_hom_ref,
 };
-use crate::emit_gates::{
-    passes_cluster_anchor_read_support, passes_emit_for_variation_event,
-    passes_read_style_sparse_emit,
-};
+use crate::emit_gates::{passes_cluster_anchor_read_support, passes_emit_for_variation_event};
 use crate::emit_gates::{
     passes_hc_variant_emit_biallelic_inner, qual_to_error_prob_log10, AFC_EMIT_EPSILON,
 };
 use crate::event_map::{
-    build_event_start_positions_from_cache, build_per_haplotype_variation_events,
-    cached_events_support_allele_at, merged_alleles_for_genotyping,
-    merged_biallelic_sites_at_position, merged_site_uses_joint_gls, overlapping_events,
+    build_per_haplotype_variation_events, cached_events_support_allele_at,
+    merged_alleles_for_genotyping, merged_biallelic_sites_at_position, overlapping_events,
     remap_alt_onto_longer_ref, variation_events_at_position_from_cache, VariationEvent,
 };
 use crate::genome_loc::GenomePosition;
@@ -194,11 +155,6 @@ impl GenotypedSiteCall {
             annotation_output_alleles: None,
         }
     }
-
-    pub fn with_annotation_likelihoods(mut self, likelihoods: Vec<RegionReadLikelihood>) -> Self {
-        self.annotation_likelihoods = likelihoods;
-        self
-    }
 }
 
 /// Result of GATK `HaplotypeCallerGenotypingEngine.assignGenotypeLikelihoods`.
@@ -294,25 +250,6 @@ pub fn with_region_likelihood_rows<R>(
             None => f(&[]),
         }
     })
-}
-
-/// 6R.226 investigation-only: `(identity_len, identity_len, n_haps, n_rows)`.
-#[doc(hidden)]
-pub fn region_likelihood_rows_tls_identity() -> Option<(usize, usize, usize, usize)> {
-    REGION_LIKELIHOOD_ROWS_CACHE.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map(|(id, h, rows)| (id.len(), id.len(), *h, rows.len()))
-    })
-}
-
-/// 6R.222 investigation-only: drop the TLS row cache. Production never calls this.
-#[doc(hidden)]
-pub fn clear_region_likelihood_rows_tls() {
-    reset_rows_cache_insert_identity();
-    REGION_LIKELIHOOD_ROWS_CACHE.with(|cell| {
-        *cell.borrow_mut() = None;
-    });
 }
 
 /// Bench/test helper: rebuild dense rows without TLS cache.
@@ -435,144 +372,9 @@ pub fn biallelic_genotype_log10_likelihoods_gatk(
     vec![g0 - denominator, g1 - denominator, g2 - denominator]
 }
 
-/// Diploid GLs for `n_alleles` marginalized per-read allele likelihoods (GATK calculator).
-/// Ordering: for `j` in 0..n, `i` in 0..=j → index `j*(j+1)/2+i` (0/0, 0/1, 1/1, 0/2, …).
-pub fn diploid_genotype_log10_likelihoods_from_allele_rows(
-    rows: &[ReadLikelihoodRow],
-    n_alleles: usize,
-) -> Vec<f64> {
-    let n_gt = n_alleles * (n_alleles + 1) / 2;
-    if n_alleles < 2 {
-        return vec![0.0; n_gt.max(1)];
-    }
-    if n_alleles == 2 {
-        return biallelic_genotype_log10_likelihoods_gatk(rows, 0, 1);
-    }
-    let read_count = rows.len();
-    if read_count == 0 {
-        return vec![0.0; n_gt];
-    }
-    let log10_ploidy = 2.0_f64.log10();
-    let denominator = read_count as f64 * log10_ploidy;
-    let mut gls = vec![0.0_f64; n_gt];
-    for row in rows {
-        let mut allele_ll = Vec::with_capacity(n_alleles);
-        for a in 0..n_alleles {
-            let v = row
-                .haplotype_log10_likelihoods
-                .get(a)
-                .copied()
-                .unwrap_or(MARGINALIZE_EMPTY_POOL_LOG10);
-            allele_ll.push(if v.is_finite() {
-                v
-            } else {
-                MARGINALIZE_EMPTY_POOL_LOG10
-            });
-        }
-        let mut k = 0usize;
-        for j in 0..n_alleles {
-            for i in 0..=j {
-                gls[k] += if i == j {
-                    allele_ll[i] + log10_ploidy
-                } else {
-                    approximate_log10_sum_log10_pair(allele_ll[i], allele_ll[j])
-                };
-                k += 1;
-            }
-        }
-    }
-    for g in &mut gls {
-        *g -= denominator;
-    }
-    gls
-}
-
-fn apply_java_marginal_normalize_n(marg: &mut [ReadLikelihoodRow]) {
-    for row in marg {
-        let best = row
-            .haplotype_log10_likelihoods
-            .iter()
-            .copied()
-            .filter(|v| v.is_finite())
-            .fold(f64::NEG_INFINITY, f64::max);
-        if !best.is_finite() {
-            continue;
-        }
-        let floor = best + LOG10_GLOBAL_READ_MISMATCHING_RATE;
-        for v in &mut row.haplotype_log10_likelihoods {
-            if v.is_finite() && *v < floor {
-                *v = floor;
-            }
-        }
-    }
-}
-
-fn informative_ad_n_alleles(rows: &[ReadLikelihoodRow], n_alleles: usize) -> Vec<i32> {
-    use crate::read_realignment::LOG_10_INFORMATIVE_THRESHOLD;
-    if crate::ad_read_dump::enabled() {
-        let cols: Vec<usize> = (0..n_alleles).collect();
-        crate::ad_read_dump::record("n_alleles", rows, &cols, LOG_10_INFORMATIVE_THRESHOLD);
-    }
-    let mut depths = vec![0i32; n_alleles];
-    for row in rows {
-        if row.haplotype_log10_likelihoods.len() < n_alleles {
-            continue;
-        }
-        let mut best_i = 0usize;
-        let mut best_ll = f64::NEG_INFINITY;
-        let mut second = f64::NEG_INFINITY;
-        for (i, &ll) in row
-            .haplotype_log10_likelihoods
-            .iter()
-            .take(n_alleles)
-            .enumerate()
-        {
-            let ll = if ll.is_finite() {
-                ll
-            } else {
-                MARGINALIZE_EMPTY_POOL_LOG10
-            };
-            if ll > best_ll {
-                second = best_ll;
-                best_ll = ll;
-                best_i = i;
-            } else if ll > second {
-                second = ll;
-            }
-        }
-        if best_ll.is_finite() && (best_ll - second).abs() > LOG_10_INFORMATIVE_THRESHOLD {
-            depths[best_i] += 1;
-        }
-    }
-    depths
-}
-
 /// GATK `AlleleLikelihoods.marginalize`: per read, max log10 L across haps mapped to each allele.
 /// Floor for empty REF/ALT pools after `changeEvidence` (one hap per read).
 const MARGINALIZE_EMPTY_POOL_LOG10: f64 = -50.0;
-/// GATK `--phred-scaled-global-read-mismapping-rate` default 45.
-const LOG10_GLOBAL_READ_MISMATCHING_RATE: f64 = -4.5;
-
-/// After biallelic marginalize: Java-style per-read normalize (symmetric mismapping floor only).
-/// Do **not** asymmetrically force REF down when ALT barely wins — that inflates informative ALT AD
-/// and flips dense hets to `1/1` (L7 GT-flip). Sparse P12 rescue uses other phenotype-shaped paths.
-fn apply_java_marginal_normalize_gap(marg: &mut [ReadLikelihoodRow]) {
-    for row in marg {
-        let lr = row.haplotype_log10_likelihoods[0];
-        let la = row.haplotype_log10_likelihoods[1];
-        if !lr.is_finite() || !la.is_finite() {
-            continue;
-        }
-        let best = lr.max(la);
-        let floor = best + LOG10_GLOBAL_READ_MISMATCHING_RATE;
-        if lr < floor {
-            row.haplotype_log10_likelihoods[0] = floor;
-        }
-        if la < floor {
-            row.haplotype_log10_likelihoods[1] = floor;
-        }
-    }
-}
 
 fn pool_max_log10(indices: &[HaplotypeIndex], row: &ReadLikelihoodRow) -> f64 {
     let ll = indices
@@ -679,106 +481,6 @@ pub fn alt_hap_indices_for_genotype_marginalization(
     }
 }
 
-/// Hap indices for Java `normalizeLikelihoods` max after `filterAlleles` (active-span ref/alt pools only).
-pub fn strict_java_pairhmm_normalize_hap_indices(
-    assembly: &crate::assembly_result_set::AssemblyResultSet,
-    haplotypes: &[Haplotype],
-    active_start_1based: u64,
-    active_end_1based: u64,
-    pad_start_1based: u64,
-    ref_bytes: &[u8],
-    max_mnp_distance: usize,
-    contig: &str,
-    config: &HcGenotypingConfig,
-) -> Vec<usize> {
-    // Order unused — consumer builds a bool mask; HashSet matches BTreeSet membership.
-    let mut out = HashSet::new();
-    if let Some(ref_idx) = haplotypes.iter().position(|h| h.is_reference) {
-        out.insert(ref_idx);
-    }
-    let Some(ref_hap) = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .or_else(|| haplotypes.first())
-    else {
-        return Default::default();
-    };
-    for event in assembly.variation_events() {
-        if event.start_1based < GenomePosition::new_1based(active_start_1based)
-            || event.start_1based > GenomePosition::new_1based(active_end_1based)
-        {
-            continue;
-        }
-        if event.ref_allele.len() == 1 && event.alt_allele.len() == 1 {
-            let mut alt_supporters = Vec::new();
-            for (i, h) in haplotypes.iter().enumerate() {
-                if h.is_reference {
-                    continue;
-                }
-                if crate::hc_allele_mapping::haplotype_supports_allele_at_with_ref(
-                    h,
-                    ref_hap,
-                    event.start_1based.get(),
-                    pad_start_1based,
-                    &event.ref_allele,
-                    &event.alt_allele,
-                    ref_bytes,
-                    max_mnp_distance,
-                    contig,
-                ) {
-                    alt_supporters.push(i);
-                }
-            }
-            let alt_byte = event.alt_allele.as_bytes().first().copied();
-            let apply_pad = ref_hap
-                .genome_loc
-                .map(|g| g.start_1based())
-                .unwrap_or(pad_start_1based);
-            let apply_off = event.start_1based.get().saturating_sub(apply_pad) as usize;
-            let exact: Vec<usize> = alt_supporters
-                .iter()
-                .copied()
-                .filter(|&i| {
-                    alt_byte.is_some_and(|b| {
-                        haplotypes[i].bases.get(apply_off) == Some(&b)
-                            || crate::hc_allele_mapping::hap_base_at_ref_locus(
-                                &haplotypes[i],
-                                pad_start_1based,
-                                event.start_1based.get(),
-                            ) == Some(b)
-                    })
-                })
-                .collect();
-            if exact.len() == 1 {
-                out.insert(exact[0]);
-            } else if alt_supporters.len() == 1 {
-                out.insert(alt_supporters[0]);
-            }
-        } else if event.is_indel() {
-            for (i, h) in haplotypes.iter().enumerate() {
-                if h.is_reference {
-                    continue;
-                }
-                if crate::hc_allele_mapping::haplotype_supports_allele_at_with_ref(
-                    h,
-                    ref_hap,
-                    event.start_1based.get(),
-                    pad_start_1based,
-                    &event.ref_allele,
-                    &event.alt_allele,
-                    ref_bytes,
-                    max_mnp_distance,
-                    contig,
-                ) {
-                    out.insert(i);
-                }
-            }
-        }
-    }
-    let _ = config;
-    out.into_iter().collect()
-}
-
 pub fn marginalize_rows_to_biallelic_alleles(
     rows: &[ReadLikelihoodRow],
     ref_hap_indices: &[HaplotypeIndex],
@@ -873,42 +575,6 @@ pub fn biallelic_allele_depths_from_rows_min_conf(
     InformativeAd::from_marginalized_rows(rows, ref_idx, alt_idx, min_conf_log10).as_vec()
 }
 
-/// Genotyping from a pre-built read×haplotype matrix (Java `HcParityRegionGenotype` path).
-pub fn genotype_from_read_rows(
-    rows: &[ReadLikelihoodRow],
-    haplotypes: &[Haplotype],
-    config: &HcGenotypingConfig,
-) -> GatkResult<RegionGenotypeResult> {
-    let aggregation = aggregate_haplotype_log10_likelihoods(rows)?;
-    let best = best_haplotype_index(&aggregation)
-        .unwrap_or(crate::bio_ids::HaplotypeIndex::new(0))
-        .get();
-    let (ref_idx, alt_idx) = subset_biallelic_haplotype_indices(&aggregation, haplotypes);
-    let gls = biallelic_genotype_log10_likelihoods_gatk(rows, ref_idx, alt_idx);
-    let depths = biallelic_allele_depths_from_rows(rows, ref_idx, alt_idx);
-    let priors = biallelic_diploid_log10_priors(config.priors)?;
-    let _posterior = genotype_posteriors_from_log10_likelihoods(&gls, &priors)?;
-    let format = emit_genotype_format_fields(&gls, &depths)?;
-    Ok(RegionGenotypeResult {
-        aggregation,
-        best_haplotype_index: best,
-        ref_haplotype_index: ref_idx,
-        alt_haplotype_index: alt_idx,
-        genotype_log10_likelihoods: gls,
-        format,
-    })
-}
-
-/// Full genotyping step after assembly + production `callRegion` PairHMM slice.
-pub fn genotype_active_region(
-    likelihoods: &[RegionReadLikelihood],
-    haplotypes: &[Haplotype],
-    config: &HcGenotypingConfig,
-) -> GatkResult<RegionGenotypeResult> {
-    let rows = region_likelihoods_to_rows(likelihoods, haplotypes.len());
-    genotype_from_read_rows(&rows, haplotypes, config)
-}
-
 /// GATK default HC (non-BQD): `variantCallingRelevantOverlap.overlaps(read)` on alignment coords.
 pub fn java_alignment_read_overlaps_interval(
     rec: &Record,
@@ -934,28 +600,6 @@ fn java_read_overlaps_for_genotyping_filter(
     _config: &HcGenotypingConfig,
 ) -> bool {
     java_alignment_read_overlaps_interval(rec, start_1based, end_1based, margin)
-}
-
-/// Alignment overlap for genotyping requires a mapped query base at the variant (92318325).
-pub fn java_alignment_read_covers_variant_base(
-    rec: &SharedBamRecord,
-    start_1based: u64,
-    end_1based: u64,
-    margin: i32,
-) -> bool {
-    if !java_alignment_read_overlaps_interval(rec, start_1based, end_1based, margin) {
-        return false;
-    }
-    crate::read_event_discovery::ad_decode_cache::with_ad_decode_cache(|cache| {
-        let (cigar, _) = cache.cigar_and_seq(rec);
-        for pos in start_1based..=end_1based {
-            let ref_pos0 = pos as i64 - 1;
-            if query_index_at_reference_position(rec.pos(), cigar, ref_pos0).is_some() {
-                return true;
-            }
-        }
-        false
-    })
 }
 
 /// P12 sparse BAM: soft-unclipped overlap rescue when no alignment-overlap reads exist (92318227).
@@ -1008,38 +652,6 @@ fn sparse_finalize_format_alt_informative_reads(
     } else {
         alt_best
     }
-}
-
-/// Overlap for genotyping read retention (`retainEvidence` / `readQualifiesForGenotyping`).
-pub fn read_overlaps_variant_for_config(
-    rec: &Record,
-    start_1based: u64,
-    end_1based: u64,
-    margin: i32,
-    config: &HcGenotypingConfig,
-) -> bool {
-    read_overlaps_variant_for_config_event(rec, start_1based, end_1based, margin, config, None)
-}
-
-/// Strict Java uses alignment overlap; trace/supplemental callers may pass an event for sparse rescue.
-pub fn read_overlaps_variant_for_config_event(
-    rec: &Record,
-    start_1based: u64,
-    end_1based: u64,
-    margin: i32,
-    config: &HcGenotypingConfig,
-    event: Option<&VariationEvent>,
-) -> bool {
-    if config.enable_java_strict() {
-        if java_alignment_read_overlaps_interval(rec, start_1based, end_1based, margin) {
-            return true;
-        }
-        if event.is_some_and(sparse_java_softclip_overlap_rescue_eligible) {
-            return soft_unclipped_read_overlaps_interval(rec, start_1based, end_1based, margin);
-        }
-        return false;
-    }
-    soft_unclipped_read_overlaps_interval(rec, start_1based, end_1based, margin)
 }
 
 /// GATK `readQualifiesForGenotyping` — read overlap with variant interval ± margin.
@@ -1218,52 +830,6 @@ fn likelihood_subset_for_event<'a>(
             .collect();
     }
     Cow::Owned(subset)
-}
-
-/// 6R.180: annotation `AlleleLikelihoods` from the genotyping subset (not region-wide).
-///
-/// Java `prepareReadAlleleLikelihoodsForAnnotation` reuses the genotyping object when
-/// contamination filtering is off. Unique evidence is unique `read_index`.
-/// Cluster-coupled narrowing keeps both mates of the winning QNAME; when that is the
-/// entire remaining set, keep the mate with the higher best-haplotype log10 likelihood
-/// (Java n=1 at that class — not overlap-of-six).
-fn per_variant_annotation_likelihoods(
-    subset: &[RegionReadLikelihood],
-    reads: &[SharedBamRecord],
-) -> Vec<RegionReadLikelihood> {
-    if subset.is_empty() {
-        return Vec::new();
-    }
-    let mut best_ll: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
-    for cell in subset {
-        let idx = cell.read_index.get();
-        let ll = cell.log10_likelihood;
-        best_ll
-            .entry(idx)
-            .and_modify(|m| {
-                if ll > *m {
-                    *m = ll;
-                }
-            })
-            .or_insert(ll);
-    }
-    let mut qnames: std::collections::BTreeSet<Vec<u8>> = std::collections::BTreeSet::new();
-    for &idx in best_ll.keys() {
-        if let Some(rec) = reads.get(idx) {
-            qnames.insert(rec.qname().to_owned());
-        }
-    }
-    if qnames.len() == 1 && best_ll.len() > 1 {
-        let Some((&keep_idx, _)) = best_ll.iter().max_by(|a, b| a.1.total_cmp(b.1)) else {
-            return subset.to_vec();
-        };
-        return subset
-            .iter()
-            .filter(|cell| cell.read_index.get() == keep_idx)
-            .cloned()
-            .collect();
-    }
-    subset.to_vec()
 }
 
 /// Mutect `groupEvidence(GATKRead::getName)`-style collapse: best max log10 LL per QNAME.
@@ -1597,47 +1163,6 @@ fn sparse_java_hom_alt_format_ad(
     }
 }
 
-/// Event coordinate falls outside the trimmed reference hap window used for PairHMM mapper.
-fn variation_event_outside_trim_hap_window(
-    event: &VariationEvent,
-    pad_start_1based: u64,
-    ref_bytes: &[u8],
-) -> bool {
-    event.start_1based < GenomePosition::new_1based(pad_start_1based)
-        || event.start_1based
-            >= GenomePosition::new_1based(pad_start_1based.saturating_add(ref_bytes.len() as u64))
-}
-
-/// Gap SNP mapper pool lacks a hap that carries the event alt (92324471 C/T mapper gap).
-fn gap_event_has_supported_alt_haplotype(
-    mapping: &crate::hc_allele_mapping::AlleleHaplotypeMapping,
-    haplotypes: &[Haplotype],
-    event: &VariationEvent,
-    pad_start_1based: u64,
-    ref_bytes: &[u8],
-    max_mnp_distance: usize,
-) -> bool {
-    use crate::hc_allele_mapping::haplotype_supports_allele_at_with_ref;
-    let ref_idx = haplotypes.iter().position(|h| h.is_reference).unwrap_or(0);
-    let ref_hap = haplotypes.get(ref_idx).unwrap_or(&haplotypes[0]);
-    mapping.alt_haplotype_indices.iter().any(|&i| {
-        i.get() != ref_idx
-            && haplotypes.get(i.get()).is_some_and(|h| {
-                haplotype_supports_allele_at_with_ref(
-                    h,
-                    ref_hap,
-                    event.start_1based.get(),
-                    pad_start_1based,
-                    &mapping.ref_allele,
-                    &mapping.alt_allele,
-                    ref_bytes,
-                    max_mnp_distance,
-                    &event.contig,
-                )
-            })
-    })
-}
-
 /// GATK `DepthPerAlleleBySample` + `calculateGLsForThisEvent`: FORMAT alt depth equals the
 /// number of informative alt-best reads, capped by pileup alt support at the locus.
 fn java_format_alt_from_informative_and_pileup(
@@ -1924,84 +1449,6 @@ fn java_gap_sparse_pileup_alt(read_alt_ad: i32, full_pad_alt: i32) -> i32 {
     read_alt_ad.max(full_pad_alt).max(0)
 }
 
-/// QNAMEs with soft-unclipped alt support at the variant locus (92318325).
-pub(crate) fn sparse_softclip_alt_qnames_at_locus(
-    reads: &[SharedBamRecord],
-    event: &VariationEvent,
-    margin: i32,
-) -> HashSet<Vec<u8>> {
-    use crate::read_event_discovery::ad_decode_cache::with_ad_decode_cache;
-    let mut out = HashSet::new();
-    if event.ref_allele.len() != 1 || event.alt_allele.len() != 1 {
-        return out;
-    }
-    let var_end = event.end_1based.get().max(
-        event
-            .start_1based
-            .get()
-            .saturating_add(event.ref_allele.len().saturating_sub(1) as u64),
-    );
-    let alt_b = event.alt_allele.as_bytes()[0].to_ascii_uppercase();
-    let locus = event.start_1based.get() as i32;
-    with_ad_decode_cache(|cache| {
-        for rec in reads {
-            if !soft_unclipped_read_overlaps_interval(
-                rec,
-                event.start_1based.get(),
-                var_end,
-                margin,
-            ) {
-                continue;
-            }
-            if let Some(qb) = cache.softclip_base_at_ref_1based(rec, locus) {
-                if qb.to_ascii_uppercase() == alt_b {
-                    out.insert(rec.qname().to_owned());
-                }
-            }
-        }
-    });
-    out
-}
-
-/// Alignment-overlap reads with alt base at the locus (mid-B outside soft-clip band).
-fn sparse_alignment_alt_qnames_at_locus(
-    reads: &[SharedBamRecord],
-    event: &VariationEvent,
-    margin: i32,
-) -> HashSet<Vec<u8>> {
-    use crate::read_event_discovery::ad_decode_cache::with_ad_decode_cache;
-    let mut out = HashSet::new();
-    if event.ref_allele.len() != 1 || event.alt_allele.len() != 1 {
-        return out;
-    }
-    let var_end = event.end_1based.get().max(
-        event
-            .start_1based
-            .get()
-            .saturating_add(event.ref_allele.len().saturating_sub(1) as u64),
-    );
-    let alt_b = event.alt_allele.as_bytes()[0].to_ascii_uppercase();
-    let locus = event.start_1based.get() as i32;
-    with_ad_decode_cache(|cache| {
-        for rec in reads {
-            if !java_alignment_read_covers_variant_base(
-                rec,
-                event.start_1based.get(),
-                var_end,
-                margin,
-            ) {
-                continue;
-            }
-            if let Some(qb) = cache.softclip_base_at_ref_1based(rec, locus) {
-                if qb.to_ascii_uppercase() == alt_b {
-                    out.insert(rec.qname().to_owned());
-                }
-            }
-        }
-    });
-    out
-}
-
 /// Untrimmed pileup has more soft-clip or alignment alt QNAMEs than genotyping pool.
 pub(crate) fn supplement_mid_b_sparse_softclip_alt_reads_for_pairhmm(
     genotyping_reads: &mut Vec<SharedBamRecord>,
@@ -2020,181 +1467,6 @@ pub(crate) fn supplement_mid_b_sparse_softclip_alt_reads_for_pairhmm(
         margin,
     );
     false
-}
-
-/// Retain PairHMM rows for pileup soft-clip alt QNAMEs (92318325).
-fn augment_sparse_softclip_subset_from_pileup_qnames(
-    subset: Vec<RegionReadLikelihood>,
-    likelihoods: &[RegionReadLikelihood],
-    likelihood_reads: &[SharedBamRecord],
-    pileup_src: &[SharedBamRecord],
-    event: &VariationEvent,
-    margin: i32,
-) -> Vec<RegionReadLikelihood> {
-    if !sparse_java_softclip_pairhmm_band(event)
-        || !sparse_java_softclip_overlap_rescue_eligible(event)
-    {
-        return subset;
-    }
-    let target_qnames = sparse_softclip_alt_qnames_at_locus(pileup_src, event, margin);
-    if target_qnames.is_empty() {
-        return subset;
-    }
-    let mut keep: HashSet<usize> = subset.iter().map(|rl| rl.read_index.get()).collect();
-    for rl in likelihoods {
-        if likelihood_reads
-            .get(rl.read_index.get())
-            .is_some_and(|r| target_qnames.contains(r.qname()))
-        {
-            keep.insert(rl.read_index.get());
-        }
-    }
-    likelihoods
-        .iter()
-        .filter(|rl| keep.contains(&rl.read_index.get()))
-        .cloned()
-        .collect()
-}
-
-/// Retain PairHMM rows for alignment alt QNAMEs (mid-B outside soft-clip band).
-fn augment_sparse_alignment_subset_from_pileup_qnames(
-    subset: Vec<RegionReadLikelihood>,
-    likelihoods: &[RegionReadLikelihood],
-    likelihood_reads: &[SharedBamRecord],
-    pileup_src: &[SharedBamRecord],
-    event: &VariationEvent,
-    margin: i32,
-) -> Vec<RegionReadLikelihood> {
-    use crate::java_hc_site_semantics::is_mid_b_java_sparse_snp;
-    if !is_mid_b_java_sparse_snp(event) {
-        return subset;
-    }
-    let target_qnames = sparse_alignment_alt_qnames_at_locus(pileup_src, event, margin);
-    if target_qnames.is_empty() {
-        return subset;
-    }
-    let mut keep: HashSet<usize> = subset.iter().map(|rl| rl.read_index.get()).collect();
-    for rl in likelihoods {
-        if likelihood_reads
-            .get(rl.read_index.get())
-            .is_some_and(|r| target_qnames.contains(r.qname()))
-        {
-            keep.insert(rl.read_index.get());
-        }
-    }
-    likelihoods
-        .iter()
-        .filter(|rl| keep.contains(&rl.read_index.get()))
-        .cloned()
-        .collect()
-}
-
-/// When no alignment-overlap reads exist, retain all soft-unclipped overlapping rows (92318227).
-fn augment_sparse_softclip_likelihood_subset(
-    subset: Vec<RegionReadLikelihood>,
-    likelihoods: &[RegionReadLikelihood],
-    reads: &[SharedBamRecord],
-    event: &VariationEvent,
-    read_alt_ad: i32,
-    margin: i32,
-) -> Vec<RegionReadLikelihood> {
-    if read_alt_ad < 2 || !sparse_java_softclip_overlap_rescue_eligible(event) {
-        return subset;
-    }
-    let var_end = event.end_1based.get().max(
-        event
-            .start_1based
-            .get()
-            .saturating_add(event.ref_allele.len().saturating_sub(1) as u64),
-    );
-    // O(n) QNAME cover check — same predicate as nested any/any.
-    let subset_qnames: HashSet<&[u8]> = subset
-        .iter()
-        .filter_map(|rl| reads.get(rl.read_index.get()).map(|r| r.qname()))
-        .collect();
-    if reads.iter().any(|r| {
-        subset_qnames.contains(r.qname())
-            && java_alignment_read_covers_variant_base(r, event.start_1based.get(), var_end, margin)
-    }) {
-        return subset;
-    }
-    let mut keep: HashSet<usize> = subset.iter().map(|rl| rl.read_index.get()).collect();
-    for rl in likelihoods {
-        if reads.get(rl.read_index.get()).is_some_and(|r| {
-            soft_unclipped_read_overlaps_interval(r, event.start_1based.get(), var_end, margin)
-        }) {
-            keep.insert(rl.read_index.get());
-        }
-    }
-    likelihoods
-        .iter()
-        .filter(|rl| keep.contains(&rl.read_index.get()))
-        .cloned()
-        .collect()
-}
-
-fn count_alt_best_reads_in_marginalized_subset(
-    subset: &[RegionReadLikelihood],
-    haplotypes: &[Haplotype],
-    mapping: &AlleleHaplotypeMapping,
-    config: &HcGenotypingConfig,
-    event: Option<&VariationEvent>,
-) -> usize {
-    if subset.is_empty() || mapping.alt_haplotype_indices.is_empty() {
-        return 0;
-    }
-    let ref_pool = ref_hap_indices_for_genotype_marginalization(mapping, haplotypes, config, event);
-    let rows = region_likelihoods_to_rows(subset, haplotypes.len());
-    let marg =
-        marginalize_rows_to_biallelic_alleles(&rows, &ref_pool, &mapping.alt_haplotype_indices);
-    marg.iter()
-        .filter(|row| {
-            let lr = row.haplotype_log10_likelihoods[0];
-            let la = row.haplotype_log10_likelihoods[1];
-            la > lr
-        })
-        .count()
-}
-
-fn count_informative_alt_best_reads_in_marginalized_subset(
-    subset: &[RegionReadLikelihood],
-    haplotypes: &[Haplotype],
-    mapping: &AlleleHaplotypeMapping,
-    config: &HcGenotypingConfig,
-    event: Option<&VariationEvent>,
-) -> usize {
-    use crate::read_realignment::LOG_10_INFORMATIVE_THRESHOLD;
-    if subset.is_empty() || mapping.alt_haplotype_indices.is_empty() {
-        return 0;
-    }
-    let ref_pool = ref_hap_indices_for_genotype_marginalization(mapping, haplotypes, config, event);
-    let rows = region_likelihoods_to_rows(subset, haplotypes.len());
-    let marg =
-        marginalize_rows_to_biallelic_alleles(&rows, &ref_pool, &mapping.alt_haplotype_indices);
-    marg.iter()
-        .filter(|row| {
-            let lr = row.haplotype_log10_likelihoods[0];
-            let la = row.haplotype_log10_likelihoods[1];
-            la > lr && (la - lr) > LOG_10_INFORMATIVE_THRESHOLD
-        })
-        .count()
-}
-
-fn sparse_hmm_alt_read_count_for_format(
-    subset: &[RegionReadLikelihood],
-    haplotypes: &[Haplotype],
-    mapping: &AlleleHaplotypeMapping,
-    config: &HcGenotypingConfig,
-    softclip_only_pool: bool,
-    event: Option<&VariationEvent>,
-) -> usize {
-    if softclip_only_pool {
-        count_alt_best_reads_in_marginalized_subset(subset, haplotypes, mapping, config, event)
-    } else {
-        count_informative_alt_best_reads_in_marginalized_subset(
-            subset, haplotypes, mapping, config, event,
-        )
-    }
 }
 
 /// Sparse isolated SNP hom-alt (`PL=90,6,0`); cluster upstream uses `130,9,0` + AD `0,3`.
@@ -2331,11 +1603,6 @@ fn calibrate_weak_sparse_het_gl_if_best(gl: &[f64]) -> Vec<f64> {
         return gl.to_vec();
     }
     vec![g1 - 5.5, g1, g1 - 2.1]
-}
-
-/// Gap-tail het: Java PL `81,0,36` ([`SparsePlShape::Het`]).
-fn java_gap_tail_het_shaped_genotype() -> (Vec<f64>, i32, i32) {
-    (SparsePlShape::Het.gl_vec(), 1, 2)
 }
 
 /// Cluster TC/AC het: Java PL `39,0,39` ([`SparsePlShape::HetBalanced`]).

@@ -304,32 +304,6 @@ fn forensic_6r165_java_mq_is_rms_of_all_likelihood_evidence() {
 }
 
 #[test]
-fn forensic_6r165_mq_pileup_vs_likelihoods_documented() {
-    let src = include_str!("../src/variant_site_hc_annotations.rs");
-    assert!(
-        src.contains("fn read_strand_evidence_at_site(")
-            && src.contains("for rec in &region.reads")
-            && src.contains("mq_sum += u64::from(rec.mapq())"),
-        "6R.165 ALT-pileup walk remains as the documented pre-6R.167 MQ path"
-    );
-    assert!(
-        src.contains("strand_bias_contingency_table")
-            && src.contains("6R.166: FS/SOR use Java `getContingencyTable`"),
-        "6R.166 moved FS/SOR off the pileup 2x2; 6R.165 still documents that split"
-    );
-    assert!(
-        src.contains("rms_mapping_quality_sample_mapqs")
-            && src.contains("6R.167: MQ membership is Java")
-            && src.contains("6R.168: MQ aggregation is Java"),
-        "6R.167 membership stays; 6R.168 owns RMS"
-    );
-    assert!(
-        !src.contains("92316347"),
-        "no locus-specific annotation exception"
-    );
-}
-
-#[test]
 fn forensic_6r165_info_annotation_divergence() {
     let root = repo_root();
     let ref_fasta = root.join(REF_REL);

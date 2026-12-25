@@ -5,10 +5,11 @@ components GATK does not have. The components below were added to make observed 
 while the real cause sat earlier in the algorithm. They stay in `main` until the main path covers
 what each one compensates for, then they are deleted. Every one of them must go.
 
-Method: run with `GATK_RS_PARITY_CLEAN=1` (workflow input `parity_clean` in `giab-genomewide`
-and `divergence-census`). It switches off the rows marked "switch" below. Then trace each Java/Rust divergence to
-its earliest point in the stage ladder and fix it there. A compensation is deleted when the
-clean line is at least as close to Java as the default line on the ladder and on GIAB F1.
+Method: trace each Java/Rust divergence to its earliest point in the stage ladder
+(`divergence-census`, `stage_ladder=true`) and fix it there. While a replacement is being
+measured, the compensation is switched off behind a temporary env switch; it is deleted once the
+clean line is at least as close to Java on the ladder and on GIAB F1. (The `GATK_RS_PARITY_CLEAN`
+switch used for C13–C17 was removed together with them.)
 
 ## Removed (2026-12-23)
 
@@ -30,26 +31,29 @@ C1–C7 are deleted (#192); C9 and C11 follow (2026-12-23). The main path now ma
 
 Tests that pinned these components (P12 forensic/source-pin tests) were removed with them.
 
-## Active in the default path, still to replace
+## Removed (2026-12-24)
 
-`GATK_RS_PARITY_CLEAN=1` now switches off the rows marked "switch".
+Replaced by a faithful port of GATK genotyping (`hc_genotyping_engine/gatk_genotyping.rs`, #198),
+which is now the only genotyping path. The strict emit filter, the haplotype-diff emit fallback
+("p11") and everything that became dead with them were deleted as well.
+
+| # | Component | GATK equivalent |
+|---|---|---|
+| C13 | Emit-time multi-allelic coalesce with synthetic GLs (`multiallelic_emit`) | `HaplotypeCallerGenotypingEngine` genotypes all alleles at a start position together |
+| C14 | Genotyping reshape layers (`SiteReshape`, `sparse_pl_shape` PL templates from Java VCFs, `SitePileupRescue`, L9/L11 finalize policies) and the old biallelic genotyping path | `assignGenotypeLikelihoods` → `calculateGenotypes` |
+| C15 | PairHMM skipped haplotypes longer than REF+8 bp | GATK scores every haplotype |
+| C17 | Dropped haplotypes longer than REF+40 bp before PairHMM (`prune_spillover_supplement_haplotypes`) | GATK keeps every assembled haplotype |
+
+## Active in the default path, still to replace
 
 | # | Component | Where | What it does | GATK equivalent | Switch |
 |---|---|---|---|---|---|
 | C8 | Graph size caps (`assembly_graph_too_bushy`, Peak-RSS guards) | `read_threading_assembler.rs` | Skips large graphs (CI memory guard) | none | no (resource guard; counted as a non-null result) |
 | C10 | `reconcile_fragmented_dense_cluster_bands` | `run.rs`, `reference_vcf_emit.rs` | Post-walk gVCF reference-block reconcile | none | no (gVCF only; next) |
 | C12 | RT-graph assembly path with Rust scoring/early exits (`assemble_from_ref_and_reads_rt_graph`) | `read_threading_assembler.rs` | Only when `use_seq_graph=false` (not the default) | junction-tree mode, different algorithm | no |
-| C13 | Emit-time multi-allelic coalesce with synthetic GLs (`multiallelic_emit::merge_group`: GLs hard-coded to -30/-9/-6/-3/0, e.g. PL `90,30,60,30,0,60`) | `multiallelic_emit.rs`, `region_vcf_emit.rs` | Builds `1/2` rows from separately genotyped biallelic records | `HaplotypeCallerGenotypingEngine` genotypes all alleles at a start position together | no (needs the genotyping port below) |
-| C14 | Genotyping-engine reshape layers: `SiteReshape` (Class-A/A2/A3 AD/PL reshape), `sparse_pl_shape` (PL→GL templates taken from Java HC VCFs), `SitePileupRescue`, L9/L11 finalize policies, `java_vcf_shape_ad_candidates` | `hc_genotyping_engine/` (~10k lines) | Adjusts genotype likelihoods / AD after PairHMM toward observed Java output | `assignGenotypeLikelihoods` → `calculateGenotypes` (AF calculator) with no reshaping | no (replace by a faithful port, then delete) |
-| C15 | PairHMM skips haplotypes longer than REF+8 bp (`pairhmm_eligible_haplotype_indices`) | `engine.rs` | Long-insertion haplotypes get no likelihoods | GATK scores every haplotype | off under `parity_clean` |
-| C16 | Supplement haplotypes built from read evidence / P12 cluster pushes (score `SUPPLEMENT_HAPLOTYPE_SCORE`=1000), partly appended after PairHMM | `read_event_discovery/`, `engine.rs` | Adds haplotypes the assembler did not produce | GATK genotypes only assembled haplotypes | genotyping ignores unscored ones under `parity_clean`; generation still to delete |
-| C17 | Drops haplotypes longer than REF+40 bp before PairHMM (`prune_spillover_supplement_haplotypes`) | `read_event_discovery/apply_read_events.rs`, `engine.rs` | Assembled long-insertion haplotypes never reach PairHMM | GATK keeps every assembled haplotype | off under `parity_clean` |
+| C16 | Supplement haplotypes built from read evidence / P12 cluster pushes (score `SUPPLEMENT_HAPLOTYPE_SCORE`=1000), partly appended after PairHMM | `read_event_discovery/`, `engine.rs` | Adds haplotypes the assembler did not produce | GATK genotypes only assembled haplotypes | genotyping ignores unscored ones; generation still to delete (next) |
 
 
-Next step for C13/C14: port `HaplotypeCallerGenotypingEngine.assignGenotypeLikelihoods` and
-`GenotypingEngine.calculateGenotypes` faithfully (per-start-position allele set incl.
-`createAlleleMapping`, read→allele marginalization, diploid GLs, AF calculator / QUAL,
-allele subsetting), run it on the clean line, compare with `region-calls`, then delete C13/C14.
 
 ## Off by default, still to delete
 
@@ -63,7 +67,7 @@ allele subsetting), run it on the clean line, compare with `region-calls`, then 
 
 The remaining P12 references (`read_event_discovery/mod.rs`, `ref_confidence.rs`,
 `hc_genotyping_engine/*`, `event_map.rs`) need to be read one by one: comment, test, or behaviour.
-Each one found to change behaviour gets a row above and a `parity_clean()` gate.
+Each one found to change behaviour gets a row above.
 
 ## Log
 
@@ -75,3 +79,5 @@ Each one found to change behaviour gets a row above and a `parity_clean()` gate.
 | 2026-12-23 | C1–C7 deleted; clean line becomes the default (GIAB 51294432851, ladder 51294436950) | – | SNP 0.9792 / INDEL 0.9247, ladder none 21 / haplotypes 4 (identical to the clean line) |
 | 2026-12-23 | C9 off (ladder 51303287400); C9 + C11 off (ladder 51303423175) | ladders identical to default; GIAB pending | – |
 | 2026-12-23 | C9 + C11 off (GIAB 51317181263) | SNP 0.979206 / INDEL 0.924719 | SNP 0.979194 / INDEL 0.924672 → deleted |
+| 2026-12-24 | GATK genotyping port + C15/C16/C17 on the clean line (GIAB 51617162729, ladder 51617158615) | SNP 0.980043 / INDEL 0.980308 (INDEL TP/FN/FP identical to Java); ladder: region-calls 2 | SNP 0.979194 / INDEL 0.924672 |
+| 2026-12-24 | Clean line becomes the default; C13, C14, C15, C17 and the dead code behind them deleted | – | see PR |

@@ -108,10 +108,6 @@ impl ThreadingNode {
     pub fn has_no_evidence(&self) -> bool {
         self.children.is_empty()
     }
-
-    pub fn is_symbolic_end(&self, symbolic_edge: (usize, usize)) -> bool {
-        self.prev_edge == Some(symbolic_edge)
-    }
 }
 
 /// Junction tree at a fork (GATK `ThreadingTree`).
@@ -133,10 +129,6 @@ impl ThreadingTree {
     fn get_and_increment_root(&mut self) -> &mut ThreadingNode {
         self.root.increment_count();
         &mut self.root
-    }
-
-    pub fn is_empty_tree(&self) -> bool {
-        !self.root.children.is_empty()
     }
 }
 

@@ -747,11 +747,6 @@ impl IndexRange {
     }
 }
 
-/// GATK `readStartOnReferenceHaplotype` (legacy name).
-pub fn reference_offset_at_hap_read_offset(cigar: &Cigar, hap_read_offset: usize) -> usize {
-    read_start_on_reference_haplotype(cigar, hap_read_offset)
-}
-
 fn left_align_indels(
     cigar: &Cigar,
     ref_bases: &[u8],

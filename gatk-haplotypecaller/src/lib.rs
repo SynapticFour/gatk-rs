@@ -60,7 +60,6 @@ pub mod kmer_key;
 pub mod likelihood_engine;
 pub mod locus_iterator;
 pub(crate) mod minimal_genotyping;
-pub mod multiallelic_emit;
 pub mod pairhmm;
 pub mod pairhmm_log10;
 pub mod pairhmm_logless;
@@ -347,14 +346,13 @@ pub use assembly_region_iterator::{
     AssemblyRegionIterator, AssemblyRegionIteratorConfig, MAX_READS_PER_ASSEMBLY_REGION,
 };
 pub use assembly_region_trimmer::{
-    load_trim_variants_tsv, longest_str_len_at_variant, tandem_repeat_at_event,
-    trim_assembly_region, AssemblyRegionTrimResult, AssemblyRegionTrimmer,
-    AssemblyRegionTrimmerConfig, TandemRepeatAtEvent, TrimVariant,
+    load_trim_variants_tsv, tandem_repeat_at_event, AssemblyRegionTrimResult,
+    AssemblyRegionTrimmer, AssemblyRegionTrimmerConfig, TandemRepeatAtEvent, TrimVariant,
 };
 /// CLI diagnostic (`gatk-cli DumpSmoothedActivity`) — requires `dev-dumps`.
 #[cfg(feature = "dev-dumps")]
 pub use assembly_regions_dump::dump_smoothed_activity_tsv;
-pub use assembly_result_set::{begin_trim_io_observe, take_trim_io, AssemblyResultSet, TrimIoRow};
+pub use assembly_result_set::{AssemblyResultSet, TrimIoRow};
 pub use bamout::{BamoutWriter, BamoutWriterConfig};
 pub use bio_ids::{
     AlleleDepth, AlleleIndex, DiploidGenotypeIndex, GenotypeQuality, HaplotypeIndex, KmerSize,
@@ -363,18 +361,10 @@ pub use bio_ids::{
 };
 pub use combine_gvcfs::{run_combine_gvcfs, CombineGvcfsArgs};
 pub use engine::engine_observe::{
-    begin_forensic_6r307_order_observe, begin_hap_list_observe, begin_likelihood_pipeline_observe,
-    begin_poorly_modeled_observe, begin_realign_observe, begin_trim_calc_observe,
-    failed_mate_evidence_keys, failed_mate_key_of, forensic_6r306_excluded_count,
-    forensic_6r306_mate_fail_noted, observe_poorly_modeled_haplotypes,
-    set_forensic_6r294_padded_span, set_forensic_6r306_exclude_failed_mate,
-    take_forensic_6r307_order, take_hap_list_snaps, take_hap_list_trim_span,
-    take_likelihood_pipeline_cells, take_likelihood_pipeline_snaps, take_poorly_modeled_cells,
-    take_poorly_modeled_haplotypes, take_poorly_modeled_observe, take_realign_observe,
-    take_trim_calc_snap, with_coverage_only_failed_mates, Forensic6r307Read, HapListColumn,
-    HapListSnap, HapListTrimSpan, LikelihoodPipelineCell, LikelihoodPipelineSnap,
-    PoorlyModeledHapColumn, PoorlyModeledObserveCell, PoorlyModeledObserveRow, RealignObserveRow,
-    TrimCalcSnap, TrimCalcVar,
+    failed_mate_key_of, observe_poorly_modeled_haplotypes, with_coverage_only_failed_mates,
+    Forensic6r307Read, HapListColumn, HapListSnap, HapListTrimSpan, LikelihoodPipelineCell,
+    LikelihoodPipelineSnap, PoorlyModeledHapColumn, PoorlyModeledObserveCell,
+    PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap, TrimCalcVar,
 };
 pub use engine::{CallRegionArgs, CallRegionMode, CallRegionOutcome, HaplotypeCallerEngine};
 pub use event_map::{AlleleBytes, Event, EventMap, IndelSpan};
@@ -386,30 +376,22 @@ pub use genotyping::*;
 pub use given_alleles::{merge_given_alleles_into_assembly, GatkGivenAllele};
 pub use haplotype::Haplotype;
 pub use hc_genotyping_engine::{
-    audit_colocated_snp_indel_merge_numerics, biallelic_genotype_log10_likelihoods_gatk,
-    clear_region_likelihood_rows_tls, diagnose_genotype_variation_event,
-    diagnose_genotype_variation_event_with_region_state, genotype_active_region,
-    java_emit_af_decision, java_vcf_shaped_rescue_gl, l9_may_overwrite_pairhmm_gls_after_emit_fail,
-    marginalize_rows_to_biallelic_alleles, region_likelihood_rows_logical_identity,
-    region_likelihood_rows_tls_identity, region_likelihoods_to_rows,
-    region_likelihoods_to_rows_uncached_pub, set_region_likelihood_rows_cache_diagnostic,
-    subset_biallelic_haplotype_indices, take_colocated_merge_numerics,
-    take_last_region_likelihood_rows_lookup_trace, take_last_site_score_inner_trace,
-    take_region_likelihood_rows_lookup_log, with_region_likelihood_rows, ColocatedMergeNumerics,
-    GenotypeRejectReason, GenotypingSemantics, HcGenotypingConfig, InformativeAd,
-    JavaEmitAfDecision, RegionGenotypeResult, RegionLikelihoodRowsLookupTrace, SiteScoreInnerTrace,
-    SparsePlShape, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN, DEFAULT_STAND_EMIT_CONFIDENCE,
+    biallelic_genotype_log10_likelihoods_gatk, java_emit_af_decision, java_vcf_shaped_rescue_gl,
+    marginalize_rows_to_biallelic_alleles, region_likelihoods_to_rows,
+    region_likelihoods_to_rows_uncached_pub, subset_biallelic_haplotype_indices,
+    with_region_likelihood_rows, ColocatedMergeNumerics, GenotypeRejectReason, GenotypingSemantics,
+    HcGenotypingConfig, InformativeAd, JavaEmitAfDecision, RegionGenotypeResult,
+    RegionLikelihoodRowsLookupTrace, SiteScoreInnerTrace, SparsePlShape,
+    DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN, DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 #[cfg(feature = "dev-dumps")]
-pub use hc_genotyping_engine::{format_locus_genotype_pl_dump, pairhmm_locus_trace_dump};
 pub use kbest_haplotype::{
     find_best_haplotypes, find_best_haplotypes_for_assembly,
     find_best_haplotypes_preserving_cycles, KBestPath,
 };
 pub use likelihood_engine::{
-    fill_indel_gop_from_optional_tag, indel_gop_from_optional_tag,
-    prepare_read_quals_for_pairhmm_inplace, score_read_against_haplotypes,
-    HcLikelihoodEngineConfig, HcLikelihoodImplementation,
+    fill_indel_gop_from_optional_tag, prepare_read_quals_for_pairhmm_inplace,
+    score_read_against_haplotypes, HcLikelihoodEngineConfig, HcLikelihoodImplementation,
 };
 pub use locus_iterator::{IntervalLocusIterator, LocusPileupState, LocusPileupWalker};
 pub use pairhmm::{
@@ -428,9 +410,8 @@ pub use pairhmm_logless::{
 };
 pub use pairhmm_simd::{
     best_simd_backend, parse_pair_hmm_impl, resolve_pair_hmm_impl, score_haps_logless_packed_f64,
-    score_haps_wavefront_f32, score_haps_wavefront_portable_f32, score_haps_wavefront_rolling_f64,
-    score_read_haps_logless, select_wavefront_kernel, PairHmmBackend, PairHmmImpl, ReadPrep,
-    WavefrontKernel,
+    score_haps_wavefront_f32, score_read_haps_logless, select_wavefront_kernel, PairHmmBackend,
+    PairHmmImpl, ReadPrep, WavefrontKernel,
 };
 pub use read_downsample::{
     apply_positional_downsampler, GatkJavaRng, PositionalDownsamplerConfig,
@@ -451,14 +432,11 @@ pub use read_model::{
 };
 pub use read_projection::{query_index_at_reference_position, reference_position_at_query_index};
 pub use read_threading_assembler::{
-    assemble_from_ref_and_reads, audit_threading_dangling_recovery,
-    diagnostic_rt_first_skip_seq_graph_kmer, AssemblyResult as ThreadingAssemblyResult,
-    AssemblyStatus, ReadThreadingAssemblerArgs, ThreadingDanglingAudit,
-    DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
+    assemble_from_ref_and_reads, AssemblyResult as ThreadingAssemblyResult, AssemblyStatus,
+    ReadThreadingAssemblerArgs, ThreadingDanglingAudit, DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
 };
 pub use read_threading_assembler::{
-    audit_kbest_extract, path_is_too_divergent_from_reference, KbestExtractAuditRow,
-    KbestExtractReject,
+    path_is_too_divergent_from_reference, KbestExtractAuditRow, KbestExtractReject,
 };
 pub use read_threading_assembler::{probe_seq_graph_kmer_attempts, SeqGraphKmerProbeRow};
 pub use read_threading_graph::{
@@ -468,16 +446,15 @@ pub use read_threading_graph::{
 };
 pub use read_validation::validate_mapped_read_sanity;
 pub use ref_confidence::{
-    calc_genotype_likelihoods_of_ref_vs_any, reference_gq_from_log10_gl,
-    reference_model_for_no_variation_region, InactiveReferenceModelOutcome,
-    ReferenceConfidenceConfig, ReferenceConfidenceLocusDetail,
+    reference_gq_from_log10_gl, reference_model_for_no_variation_region,
+    InactiveReferenceModelOutcome, ReferenceConfidenceConfig, ReferenceConfidenceLocusDetail,
 };
 pub use reference_context::ReferenceContext;
 pub use region_pileup::RegionPileupLocus;
 pub use region_read_likelihood::RegionReadLikelihood;
 pub use region_vcf_emit::{
     try_emit_call_region_variant, try_emit_call_region_variants, HC_PIPELINE_ASSEMBLY_REGION_V1,
-    HC_PIPELINE_LEGACY_PROVISIONAL, HC_PIPELINE_SCAFFOLD,
+    HC_PIPELINE_SCAFFOLD,
 };
 pub use reverse_trim::reverse_trim_alleles;
 pub use run::run_haplotype_caller;
@@ -486,15 +463,11 @@ pub use shared_bam::{
     record_make_mut, share_record, share_records, split_shared_for_finalize, BamRecordSlot,
     SharedBamRecord,
 };
-pub use walker::{
-    make_read_shards, make_read_shards_default_padding, ReadShard,
-    GATK_DEFAULT_ASSEMBLY_REGION_PADDING,
-};
+pub use walker::{make_read_shards, ReadShard, GATK_DEFAULT_ASSEMBLY_REGION_PADDING};
 pub use walker_apply::{call_disposition, AssemblyRegionCallDisposition, WalkerApplyStats};
 pub use walker_traversal::{
-    collect_assembly_regions, drain_assembly_regions_for_shard, flatten_assembly_regions,
-    for_each_assembly_region, into_assembly_regions, traverse_assembly_region_walker,
-    WalkerShardTraversal, WalkerTraversal, WalkerTraversalConfig,
+    drain_assembly_regions_for_shard, flatten_assembly_regions, for_each_assembly_region,
+    traverse_assembly_region_walker, WalkerShardTraversal, WalkerTraversal, WalkerTraversalConfig,
 };
 pub use worker_threads::init_worker_threads;
 
@@ -555,8 +528,7 @@ pub use assembly_region_trimmer::dump_assembly_region_trim_tsv;
 #[cfg(feature = "dev-dumps")]
 pub use assembly_regions_dump::{
     dump_active_locus_tsv, dump_genotype_likelihood_activity_tsv, dump_locus_pileup_reads_tsv,
-    dump_locus_pileup_tsv, dump_locus_pileup_tsv_default_padding, dump_raw_activity_profile_tsv,
-    dump_raw_activity_profile_tsv_with_contamination,
+    dump_locus_pileup_tsv, dump_raw_activity_profile_tsv_with_contamination,
     dump_raw_activity_profile_tsv_with_force_calling, dump_smoothed_activity_profile_tsv,
     format_activity_prob, ForceCallingAllelesDump, GATK_HC_ALLELES_FEATURE_SOURCE,
 };

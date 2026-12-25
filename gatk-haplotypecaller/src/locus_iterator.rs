@@ -483,25 +483,6 @@ impl<'a, R: std::borrow::Borrow<bam::Record>> LocusPileupWalker<'a, R> {
     }
 }
 
-/// True when a record overlaps a single 1-based reference position.
-pub fn record_overlaps_locus_1based(
-    record: &bam::Record,
-    header: &bam::HeaderView,
-    contig: &str,
-    pos1: u64,
-    filters: &ReadFilterParams,
-) -> bool {
-    let rn = String::from_utf8_lossy(header.tid2name(record.tid() as u32));
-    if rn != contig {
-        return false;
-    }
-    let Some((r0, r1)) = reference_span0(record, header, filters) else {
-        return false;
-    };
-    let (i0, i1) = closed_interval_1based_to_ref_span0(pos1, pos1);
-    r0 < i1 && i0 < r1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

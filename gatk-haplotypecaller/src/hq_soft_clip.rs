@@ -87,36 +87,6 @@ fn hq_suffix_len(qual: &[u8], clip_len: usize) -> usize {
     k
 }
 
-/// GATK-style running mean of per-read max HQ soft-clip lengths at a 1-based locus.
-pub fn hq_soft_clip_running_mean_at_locus(
-    records: &[bam::Record],
-    header: &bam::HeaderView,
-    contig: &str,
-    pos1: u64,
-    read_filters: &ReadFilterParams,
-) -> f64 {
-    let mut sum = 0.0;
-    let mut n = 0u32;
-    for rec in records {
-        if !passes_hc_read_filters_with_header(rec, header, read_filters) {
-            continue;
-        }
-        if !record_overlaps_closed_interval_1based(rec, header, contig, pos1, pos1, read_filters) {
-            continue;
-        }
-        let clip = max_hq_soft_clip_bases(rec);
-        if clip > 0 {
-            sum += clip as f64;
-            n += 1;
-        }
-    }
-    if n == 0 {
-        0.0
-    } else {
-        sum / f64::from(n)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

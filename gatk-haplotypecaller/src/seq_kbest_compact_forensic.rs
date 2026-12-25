@@ -412,20 +412,6 @@ fn record_compact_peak(
     );
 }
 
-/// Bytes of one production-style copied edge list of `n_edges` pairs, excluding `Vec` header.
-pub fn copied_edge_payload_bytes(n_edges: usize) -> usize {
-    n_edges.saturating_mul(std::mem::size_of::<(usize, usize)>())
-}
-
-/// `size_of` the forensic compact node (parent pointer + score + vertex; no `Vec`).
-pub fn compact_node_size() -> usize {
-    std::mem::size_of::<CompactNode>()
-}
-
-pub fn compact_heap_item_size() -> usize {
-    std::mem::size_of::<CompactHeapItem>()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

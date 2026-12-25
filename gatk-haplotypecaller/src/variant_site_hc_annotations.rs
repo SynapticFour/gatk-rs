@@ -88,20 +88,6 @@ pub fn qual_from_af_calculation(genotype_log10_likelihoods: &[f64]) -> GatkResul
     Ok((-10.0 * log10_conf) + 0.0)
 }
 
-/// Site QUAL from GATK `AlleleFrequencyCalculator.calculate` on a diploid merged VC.
-/// `alleles` is REF first. When `*` is present, P(no variant) includes REF/SPAN_DEL genotypes.
-pub fn qual_from_merged_diploid_af_calculate(
-    log10_likelihoods: &[f64],
-    alleles: &[&str],
-) -> GatkResult<f64> {
-    let log10_pe = diploid_af_log10_prob_only_ref_allele_exists(
-        log10_likelihoods,
-        alleles,
-        &AfCalculatorConfig::default(),
-    )?;
-    Ok((-10.0 * log10_pe.min(0.0)) + 0.0)
-}
-
 /// GATK `QualByDepth.getDepth` for a single variant genotype.
 pub fn qd_depth_for_variant(gt: &Genotype, fields: &GenotypeFormatFields) -> i32 {
     if !is_het_or_hom_var(gt) {
@@ -153,25 +139,6 @@ fn apply_strand_min_count(table: (u32, u32, u32, u32), min_count: u32) -> (u32, 
     } else {
         (0, 0, 0, 0)
     }
-}
-
-/// GATK `StrandBiasTest.getContingencyTable` (REF/ALT × forward/reverse).
-///
-/// Per-read: best allele over the locus candidate set (`searchBestAllele`,
-/// reference priority 1.0), then `isInformative` (`confidence > 0.2`).
-/// Only an informative best allele equal to the emitted REF or ALT is counted.
-/// Sample table is copied only when total counts `> min_count`.
-pub fn strand_bias_contingency_table(
-    evidence: &HcStrandBiasLikelihoods<'_>,
-    loc_1based: u64,
-    ref_allele: &str,
-    alt_allele: &str,
-    min_count: u32,
-) -> (u32, u32, u32, u32) {
-    apply_strand_min_count(
-        strand_bias_sample_counts(evidence, loc_1based, ref_allele, alt_allele, None),
-        min_count,
-    )
 }
 
 fn strand_bias_sample_counts(

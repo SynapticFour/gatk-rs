@@ -621,9 +621,6 @@ pub fn alignment_end_1based(rec: &bam::Record) -> i32 {
     }
 }
 
-/// GATK `ReadUtils.CANNOT_COMPUTE_ADAPTOR_BOUNDARY`.
-pub const CANNOT_COMPUTE_ADAPTOR_BOUNDARY: i32 = i32::MIN;
-
 /// GATK `ReadUtils.getAdaptorBoundary` (1-based reference coordinate).
 pub fn adaptor_boundary_1based(rec: &bam::Record) -> Option<i64> {
     if !has_well_defined_fragment_size(rec) {

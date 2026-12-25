@@ -128,23 +128,6 @@ pub(crate) fn logless_qual_to_trans_probs(ins_qual: u8, del_qual: u8, gcp: u8) -
     ]
 }
 
-pub(crate) fn logless_build_transitions(
-    rn: usize,
-    insertion_gop: &[u8],
-    deletion_gop: &[u8],
-    overall_gcp: &[u8],
-) -> Vec<[f64; 6]> {
-    let mut transitions = Vec::new();
-    logless_fill_transitions(
-        &mut transitions,
-        rn,
-        insertion_gop,
-        deletion_gop,
-        overall_gcp,
-    );
-    transitions
-}
-
 /// Grow/reuse `out` and fill transition rows `[1..=rn]` (index 0 unused).
 pub(crate) fn logless_fill_transitions(
     out: &mut Vec<[f64; 6]>,
@@ -364,30 +347,6 @@ fn logless_pairhmm_likelihood_into(
         return f64::NEG_INFINITY;
     }
     final_sum.log10() - INITIAL_CONDITION_LOG10
-}
-
-/// Score one read against many haplotypes (scalar Logless; haplotypes sequential).
-pub fn logless_pairhmm_likelihoods(
-    read_bases: &[u8],
-    read_quals: &[u8],
-    haplotype_bases: &[&[u8]],
-    insertion_gop: &[u8],
-    deletion_gop: &[u8],
-    overall_gcp: &[u8],
-) -> GatkResult<Vec<f64>> {
-    haplotype_bases
-        .iter()
-        .map(|hap| {
-            logless_pairhmm_likelihood(
-                read_bases,
-                read_quals,
-                hap,
-                insertion_gop,
-                deletion_gop,
-                overall_gcp,
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

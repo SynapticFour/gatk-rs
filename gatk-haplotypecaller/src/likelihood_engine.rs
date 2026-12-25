@@ -92,36 +92,6 @@ thread_local! {
     static FORENSIC_6R289: RefCell<Option<Forensic6r289State>> = const { RefCell::new(None) };
 }
 
-/// Enable input capture for one read. `None` clears it. Does not change scoring
-/// unless [`set_forensic_6r289_substitute`] is also set.
-pub fn set_forensic_6r289_target(qname: Option<&str>, flags: u16) {
-    FORENSIC_6R289.with(|slot| {
-        *slot.borrow_mut() = qname.map(|qname| Forensic6r289State {
-            qname: qname.to_string(),
-            flags,
-            armed: false,
-            mapq: 0,
-            pos_1based: 0,
-            cigar: String::new(),
-            hap0_slot: 0,
-            subst: None,
-            snaps: Vec::new(),
-        });
-    });
-}
-
-/// Replace one input field for the armed target read before the kernel runs.
-pub fn set_forensic_6r289_substitute(field: Option<Forensic6r289Field>, bytes: Option<Vec<u8>>) {
-    FORENSIC_6R289.with(|slot| {
-        if let Some(state) = slot.borrow_mut().as_mut() {
-            state.subst = match (field, bytes) {
-                (Some(field), Some(bytes)) => Some((field, bytes)),
-                _ => None,
-            };
-        }
-    });
-}
-
 pub fn forensic_6r289_active() -> bool {
     FORENSIC_6R289.with(|slot| slot.borrow().is_some())
 }
@@ -144,15 +114,6 @@ pub(crate) fn forensic_6r289_arm(mapq: u8, pos_1based: i64, cigar: String, hap0_
             state.hap0_slot = hap0_slot;
         }
     });
-}
-
-pub fn take_forensic_6r289_snaps() -> Vec<Forensic6r289Snap> {
-    FORENSIC_6R289.with(|slot| {
-        slot.borrow_mut()
-            .as_mut()
-            .map(|s| std::mem::take(&mut s.snaps))
-            .unwrap_or_default()
-    })
 }
 
 /// Diagnostic dump of kernel-boundary arrays. Scoring is unchanged.
@@ -260,11 +221,6 @@ impl HcLikelihoodEngineConfig {
         Self::default()
     }
 
-    pub fn with_pair_hmm_impl(mut self, pair_hmm_impl: PairHmmImpl) -> Self {
-        self.pair_hmm_impl = pair_hmm_impl;
-        self
-    }
-
     pub fn resolved_pair_hmm_backend(&self) -> PairHmmBackend {
         resolve_pair_hmm_impl(self.pair_hmm_impl)
     }
@@ -361,13 +317,6 @@ pub fn fill_indel_gop_from_optional_tag(dst: &mut [u8], tag: Option<&[u8]>) -> G
             dst.len()
         ))),
     }
-}
-
-/// Convenience wrapper around [`fill_indel_gop_from_optional_tag`].
-pub fn indel_gop_from_optional_tag(tag: Option<&[u8]>, read_len: usize) -> GatkResult<Vec<u8>> {
-    let mut v = vec![0u8; read_len];
-    fill_indel_gop_from_optional_tag(&mut v, tag)?;
-    Ok(v)
 }
 
 /// Score one read×haplotype with production `Log10PairHMM` (BQ cap + PCR + default indel/GCP).

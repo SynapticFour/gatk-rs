@@ -198,7 +198,3 @@ pub fn dump_assembly_region_assembly_stages_finalize_tsv(
         out,
     )
 }
-
-pub fn default_finalize_reads_padding() -> u64 {
-    GATK_DEFAULT_ASSEMBLY_REGION_PADDING
-}

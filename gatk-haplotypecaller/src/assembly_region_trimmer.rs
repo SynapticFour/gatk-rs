@@ -286,14 +286,6 @@ impl AssemblyRegionTrimmer {
     }
 }
 
-/// Identity trim used by iterator scaffold (post-assembly trim uses [`AssemblyRegionTrimmer`]).
-pub fn trim_assembly_region(
-    region: &AssemblyRegion,
-    _cfg: &AssemblyRegionTrimmerConfig,
-) -> AssemblyRegion {
-    region.clone()
-}
-
 fn trim_region_bounds(
     region: &AssemblyRegion,
     variant_start: u64,
@@ -453,45 +445,6 @@ fn leading_repeat_count(unit: &[u8], test: &[u8]) -> usize {
         start += unit.len();
     }
     count
-}
-
-/// Inclusive-span homopolymer used before 6R.310. Not the trim-padding contract.
-/// 6R.292 locks that this returns `None` for a one-base event span.
-pub fn longest_str_len_at_variant(
-    ref_ctx: &ReferenceContext,
-    start: u64,
-    end: u64,
-) -> Option<usize> {
-    let bases = ref_ctx.bases.as_slice();
-    if bases.is_empty() {
-        return None;
-    }
-    let win_start = ref_ctx.start;
-    let rel_start = start.saturating_sub(win_start) as usize;
-    let rel_end = end.saturating_sub(win_start) as usize;
-    if rel_start >= bases.len() {
-        return None;
-    }
-    let rel_end = rel_end.min(bases.len().saturating_sub(1));
-    let slice = &bases[rel_start..=rel_end];
-    if slice.len() < 2 {
-        return None;
-    }
-    let mut best = 1usize;
-    let mut run = 1usize;
-    for i in 1..slice.len() {
-        if slice[i] == slice[i - 1] {
-            run += 1;
-            best = best.max(run);
-        } else {
-            run = 1;
-        }
-    }
-    if best >= 3 {
-        Some(best)
-    } else {
-        None
-    }
 }
 
 /// Load trim variants from gate fixture TSV (`contig`, `start`, `end`, `is_indel`).

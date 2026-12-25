@@ -383,13 +383,3 @@ pub fn call_region_assemble(
         region, dictionary, ref_cache, args,
     )?))
 }
-
-/// Build padded reference + reads for unit tests without a full walker.
-pub fn assemble_reads_from_reads(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &AssembleReadsArgs,
-) -> GatkResult<AssemblyResultSet> {
-    let result = assemble_from_ref_and_reads(reference, reads, &args.assembler)?;
-    Ok(AssemblyResultSet::from_assembly_result(&result))
-}

@@ -49,31 +49,6 @@ pub fn enabled() -> bool {
     sink().is_some()
 }
 
-/// Sets the event being genotyped on this thread and the read names behind `read_index`.
-pub fn set_site(
-    contig: &str,
-    pos_1based: u64,
-    ref_allele: &str,
-    alts: &[&str],
-    reads: &[SharedBamRecord],
-) {
-    if !enabled() {
-        return;
-    }
-    SITE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.0 = format!("{contig}:{pos_1based}:{ref_allele}:{}", alts.join(","));
-        s.1 = reads
-            .iter()
-            .map(|r| String::from_utf8_lossy(r.qname()).into_owned())
-            .collect();
-        s.2 = reads
-            .iter()
-            .map(|r| format!("{}\t{}\t{}", r.pos() + 1, r.cigar().end_pos(), r.cigar()))
-            .collect();
-    });
-}
-
 /// Records one AD computation. `allele_columns` selects the row columns that are alleles
 /// (REF first); `threshold` is the informative margin used.
 pub fn record(source: &str, rows: &[ReadLikelihoodRow], allele_columns: &[usize], threshold: f64) {

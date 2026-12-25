@@ -88,7 +88,6 @@ pub struct DiploidGenotypeIndex(u8);
 
 impl DiploidGenotypeIndex {
     pub const HOM_REF: Self = Self(0);
-    pub const HET: Self = Self(1);
     pub const HOM_ALT: Self = Self(2);
 
     /// Construct only `{0,1,2}`; rejects other values.
@@ -266,12 +265,6 @@ impl Ploidy {
         } else {
             None
         }
-    }
-
-    /// Unchecked constructor for callers that already validated ploidy ≥ 1.
-    #[inline]
-    pub const fn new_unchecked(ploidy: u8) -> Self {
-        Self(ploidy)
     }
 
     #[inline]

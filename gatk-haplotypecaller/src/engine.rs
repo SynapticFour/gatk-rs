@@ -16,7 +16,6 @@ use crate::given_alleles::{
 };
 use crate::haplotype::Haplotype;
 use crate::hc_genotyping_engine::{
-    assign_genotype_likelihoods_for_region, filter_genotyped_calls_for_strict_java_emit,
     read_overlaps_variant, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
 };
 use crate::likelihood_engine::HcLikelihoodEngineConfig;
@@ -858,7 +857,6 @@ impl HaplotypeCallerEngine {
         let mut post_pairhmm_t0: Option<std::time::Instant> = None;
         let mut event_map_synced_post_filter = false;
         if args.compute_read_likelihoods {
-            crate::read_event_discovery::prune_spillover_supplement_haplotypes(&mut assembly);
             capture_hap_list_stage("after_prune_spillover", &assembly.haplotypes);
             if args.is_strict_java() {
                 crate::hc_genotyping_engine::supplement_mid_b_sparse_softclip_alt_reads_for_pairhmm(
@@ -1414,7 +1412,6 @@ impl HaplotypeCallerEngine {
                     sw,
                 )?;
             }
-            crate::read_event_discovery::prune_spillover_supplement_haplotypes(&mut assembly);
             crate::runtime_config::rss_trace_checkpoint(
                 "prep_strict_event_map",
                 &format!(
@@ -1642,7 +1639,6 @@ impl HaplotypeCallerEngine {
                         }
                     }
                 }
-                crate::read_event_discovery::prune_spillover_supplement_haplotypes(&mut assembly);
                 let hap_snapshot = assembly.haplotypes.clone();
                 let filtered = filter_assembly_and_likelihoods(
                     &mut assembly,
@@ -1677,7 +1673,6 @@ impl HaplotypeCallerEngine {
                     assembly.haplotypes = hap_snapshot;
                 }
             } else {
-                crate::read_event_discovery::prune_spillover_supplement_haplotypes(&mut assembly);
             }
             // Java `AlleleLikelihoods.normalizeLikelihoods` / `searchBestAllele`: max over
             // every haplotype column in the likelihood object (`alleles.numberOfAlleles()`).
@@ -1743,7 +1738,6 @@ impl HaplotypeCallerEngine {
                     }
                 }
             }
-            crate::read_event_discovery::prune_spillover_supplement_haplotypes(&mut assembly);
         }
 
         // Java ASM-8: cluster anchor alt haps after filterAlleles (mapper supplement branches).
@@ -1977,63 +1971,32 @@ impl HaplotypeCallerEngine {
                 stored_events: &genotyping_events,
                 graph_events: &graph_events,
             };
-            if crate::runtime_config::parity_clean() {
-                let calls =
-                    crate::hc_genotyping_engine::gatk_genotyping::assign_genotype_likelihoods_gatk(
-                        &crate::hc_genotyping_engine::gatk_genotyping::GatkGenotypingInput {
-                            likelihoods: gt_region.likelihoods,
-                            reads: gt_region.likelihood_reads,
-                            haplotypes: gt_region.haplotypes,
-                            full_reference: gt_region.full_reference_bases,
-                            full_reference_pad_1based: gt_region.full_reference_pad_1based.get(),
-                            // `regionForGenotyping.getSpan()` (trimmed), not the original span.
-                            active_start_1based: region_for_genotyping.start.get(),
-                            active_end_1based: region_for_genotyping.end.get(),
-                            contig: gt_region.contig,
-                            max_mnp_distance: gt_region.max_mnp_distance,
-                            config: &args.genotyping,
-                        },
-                    );
-                (
-                    None,
-                    crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
-                        gt_region.contig,
-                        calls,
-                    ),
-                )
-            } else {
-                let gt = assign_genotype_likelihoods_for_region(
-                    gt_region.likelihoods,
-                    gt_region.likelihood_reads,
-                    gt_region.pileup_reads,
-                    gt_region.supplemental_pileup_reads,
-                    gt_region.haplotypes,
-                    gt_region.ref_bytes,
-                    gt_region.pad_start_1based.get(),
-                    gt_region.full_reference_bases,
-                    gt_region.full_reference_pad_1based.get(),
-                    gt_region.active_start_1based.get(),
-                    gt_region.active_end_1based.get(),
+            let calls =
+                crate::hc_genotyping_engine::gatk_genotyping::assign_genotype_likelihoods_gatk(
+                    &crate::hc_genotyping_engine::gatk_genotyping::GatkGenotypingInput {
+                        likelihoods: gt_region.likelihoods,
+                        reads: gt_region.likelihood_reads,
+                        haplotypes: gt_region.haplotypes,
+                        full_reference: gt_region.full_reference_bases,
+                        full_reference_pad_1based: gt_region.full_reference_pad_1based.get(),
+                        // `regionForGenotyping.getSpan()` (trimmed), not the original span.
+                        active_start_1based: region_for_genotyping.start.get(),
+                        active_end_1based: region_for_genotyping.end.get(),
+                        contig: gt_region.contig,
+                        max_mnp_distance: gt_region.max_mnp_distance,
+                        config: &args.genotyping,
+                    },
+                );
+            (
+                None,
+                crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
                     gt_region.contig,
-                    gt_region.max_mnp_distance,
-                    &args.genotyping,
-                    gt_region.stored_events,
-                    gt_region.graph_events,
-                )?;
-                (Some(gt.region_summary), gt.calls)
-            }
+                    calls,
+                ),
+            )
         } else {
             (None, Vec::new())
         };
-        let mut genotyped_calls = genotyped_calls;
-        if args.is_strict_java() && !crate::runtime_config::parity_clean() {
-            filter_genotyped_calls_for_strict_java_emit(
-                &mut genotyped_calls,
-                &region.reads,
-                &assembly,
-                &args.genotyping,
-            )?;
-        }
         if !genotyped_calls.is_empty() {
             union_genotyped_calls_into_variation_events(&mut assembly, &genotyped_calls);
         }
@@ -2221,26 +2184,8 @@ fn log10_min_true_likelihood_for_read(read_len: usize) -> f64 {
 
 /// Hap indices eligible for PairHMM normalize max (drop spillover alts far longer than ref).
 fn pairhmm_eligible_haplotype_indices(haplotypes: &[Haplotype]) -> Vec<usize> {
-    // GATK scores every haplotype. The length cap below is a compensation (C15) that drops
-    // long-insertion haplotypes; the clean line scores all of them.
-    if crate::runtime_config::parity_clean() {
-        return (0..haplotypes.len()).collect();
-    }
-    let ref_len = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .map(|h| h.bases.len())
-        .unwrap_or(0);
-    if ref_len == 0 {
-        return haplotypes.iter().enumerate().map(|(i, _)| i).collect();
-    }
-    let max_alt_len = ref_len.saturating_add(8);
-    haplotypes
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| h.is_reference || h.bases.len() <= max_alt_len)
-        .map(|(i, _)| i)
-        .collect()
+    // GATK scores every haplotype.
+    (0..haplotypes.len()).collect()
 }
 
 /// Java `AlleleLikelihoods.normalizeLikelihoods` per read (symmetric ref allowed).

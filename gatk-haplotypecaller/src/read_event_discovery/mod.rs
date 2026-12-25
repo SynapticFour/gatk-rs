@@ -2281,7 +2281,6 @@ pub fn supplement_assembly_pileup_events_from_reads(
         &pileup_events,
         sw,
     )?;
-    prune_spillover_supplement_haplotypes(assembly);
     Ok(())
 }
 

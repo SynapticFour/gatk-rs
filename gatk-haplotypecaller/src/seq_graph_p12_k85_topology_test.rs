@@ -18,7 +18,6 @@ mod traces {
     const RIGHT: &str = "GCTTAGGAACCGGTTAACCGATCCTGAACCGGATCCATAGCT";
     const REF_WIN: &[u8] = b"CTTTTTCATGATGTAT";
     const ALT_WIN: &[u8] = b"CTTTTATGTGATGTAT";
-    const REF_CORE: &[u8] = b"TTCATG";
     const ALT_CORE: &[u8] = b"TATGTG";
     /// Real NA12878 20k P12 window, expressed as offsets from TTC start (N-1).
     const REAL_P12_ACTIVE_START: u64 = P12_CLUSTER_TTC_START - 96;

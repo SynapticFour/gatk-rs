@@ -57,11 +57,6 @@ impl GatkJavaRng {
         (self.seed >> (48 - bits)) as u32
     }
 
-    /// `Random.nextInt` (32 bits).
-    pub fn next_int_bounded_i32(&mut self) -> i32 {
-        self.next(32) as i32
-    }
-
     /// `Random.nextInt(bound)` — OpenJDK 21 (`u - (r = u % bound) + m < 0` rejection).
     pub fn next_int(&mut self, bound: u32) -> u32 {
         assert!(bound > 0, "bound must be positive");
