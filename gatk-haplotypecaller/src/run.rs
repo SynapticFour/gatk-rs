@@ -1184,6 +1184,8 @@ mod tests {
                         InfoValue::Float(k, xs) if k == "QD" => {
                             Some(format!("{:.2}", xs.first().copied().unwrap_or(0.0)))
                         }
+                        // Written records carry GATK's "%.2f" string.
+                        InfoValue::String(k, xs) if k == "QD" => xs.first().cloned(),
                         _ => None,
                     })
                     .expect("QD")
