@@ -244,22 +244,6 @@ pub fn logless_pairhmm_likelihood(
     })
 }
 
-/// Parity defaults (45/45/10) for Logless — same quals as Log10 parity path.
-pub fn logless_pairhmm_likelihood_parity_defaults(
-    read_bases: &[u8],
-    read_quals: &[u8],
-    haplotype_bases: &[u8],
-) -> GatkResult<f64> {
-    use crate::pairhmm_log10::{
-        GATK_PARITY_DEFAULT_DEL_QUAL, GATK_PARITY_DEFAULT_GCP, GATK_PARITY_DEFAULT_INS_QUAL,
-    };
-    let n = read_bases.len();
-    let ins = vec![GATK_PARITY_DEFAULT_INS_QUAL; n];
-    let del = vec![GATK_PARITY_DEFAULT_DEL_QUAL; n];
-    let gcp = vec![GATK_PARITY_DEFAULT_GCP; n];
-    logless_pairhmm_likelihood(read_bases, read_quals, haplotype_bases, &ins, &del, &gcp)
-}
-
 fn validate_inputs(
     read_bases: &[u8],
     read_quals: &[u8],

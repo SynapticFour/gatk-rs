@@ -107,30 +107,6 @@ pub fn record_overlaps_closed_interval_1based(
     half_open_overlaps(r0, r1, i0, i1)
 }
 
-/// Deterministic filtered ingress order for reads with aligned reference span.
-/// The returned order follows file iteration order from HTSlib and is used as a
-/// contract for ingress reproducibility checks.
-pub fn filtered_read_iteration_order(
-    bam_path: &Path,
-    filters: &ReadFilterParams,
-) -> GatkResult<Vec<(i32, i64, String)>> {
-    let mut reader =
-        bam::Reader::from_path(bam_path).map_err(|e| GatkError::generic(format!("{e}")))?;
-    let header = reader.header().clone();
-    let mut out = Vec::new();
-    for res in reader.records() {
-        let rec = res.map_err(|e| GatkError::generic(format!("{e}")))?;
-        if reference_span0(&rec, &header, filters).is_some() {
-            out.push((
-                rec.tid(),
-                rec.pos(),
-                String::from_utf8_lossy(rec.qname()).into_owned(),
-            ));
-        }
-    }
-    Ok(out)
-}
-
 /// Count primary alignments whose reference span overlaps `tile` (linear BAM scan).
 pub fn count_reads_overlapping_tile(
     bam_path: &Path,

@@ -15,10 +15,6 @@ use gatk_common::{GatkError, GatkResult};
 /// Historical production heap-object proxy. Do not raise or lower this value here.
 pub const LEGACY_MAX_HEAP_PATHS: usize = 1_024;
 
-/// Diagnostic-only generous byte ceiling for 6R.140 canonical experiments.
-/// **Not** a product budget. Canonical copied frontier was ~839 KiB (6R.138).
-pub const DIAGNOSTIC_GENEROUS_BYTE_BUDGET: usize = 8 * 1024 * 1024;
-
 /// How much SeqGraph k-best frontier resource is permitted.
 ///
 /// Independent of `requested_k`. Java has no analogue.

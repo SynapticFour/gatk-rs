@@ -166,14 +166,6 @@ pub fn qual_by_depth(qual: f64, dp: i32) -> f64 {
     fix_too_high_qd(qual / (dp as f64))
 }
 
-/// Same as [`qual_by_depth`] with an explicit `java.util.Random` stand-in.
-pub fn qual_by_depth_with_rng(qual: f64, dp: i32, rng: &mut GatkJavaRng) -> f64 {
-    if dp <= 0 {
-        return 0.0;
-    }
-    fix_too_high_qd_with_rng(qual / (dp as f64), rng)
-}
-
 /// GATK `QualByDepth.fixTooHighQD` (`QD < 35` unchanged; else `30 + N(0,3)`).
 ///
 /// Uses the process-global stream (`Utils.getRandomGenerator()`), **not** a
@@ -223,15 +215,6 @@ fn fix_too_high_qd_at_site(qd: f64, site: Option<(&str, u64)>) -> f64 {
         let _ = eligible;
     }
     result
-}
-
-/// GATK `QualByDepth.fixTooHighQD` with caller-owned RNG.
-pub fn fix_too_high_qd_with_rng(qd: f64, rng: &mut GatkJavaRng) -> f64 {
-    if qd < MAX_QD_BEFORE_FIXING {
-        qd
-    } else {
-        IDEAL_HIGH_QD + rng.next_gaussian() * JITTER_SIGMA
-    }
 }
 
 /// Apply [`fix_too_high_qd`] to the `QD` INFO field of one record (in-place).

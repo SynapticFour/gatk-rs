@@ -59,31 +59,6 @@ fn subset_ad(original_ad: &[i32], keep_allele_indices: &[usize]) -> Vec<i32> {
         .collect()
 }
 
-/// GATK `calculateOutputAlleleSubset` keep-set for a single-sample diploid call.
-///
-/// Java keeps ALT `a` when `AFCalculationResult.passesThreshold(a, stand-call-conf)`
-/// (`GenotypingEngine.calculateOutputAlleleSubset`, 4.4.0.0). Default HC
-/// `forceKeepAllele` is false (not GVCF). When one genotype posterior dominates
-/// (USE_PLS_TO_ASSIGN), an ALT absent from that genotype has log10 P(absent) ≈ 0
-/// and fails the threshold — equivalent to keeping REF plus ALTs present in GT,
-/// in original allele order.
-pub fn output_allele_keep_indices_from_assigned_gt(
-    n_alleles: usize,
-    gt_allele_indices: &[i32],
-) -> Vec<usize> {
-    let mut keep = Vec::with_capacity(n_alleles);
-    keep.push(0);
-    for i in 1..n_alleles {
-        if gt_allele_indices
-            .iter()
-            .any(|&g| g >= 0 && (g as usize) == i)
-        {
-            keep.push(i);
-        }
-    }
-    keep
-}
-
 /// Diploid unused-ALT subset after merged genotyping (6R.62).
 ///
 /// PLs are remapped with [`subset_log10_genotype_likelihoods`] (`AlleleSubsettingUtils.subsettedPLIndices`
@@ -94,35 +69,6 @@ pub struct UnusedAltSubsetResult {
     pub alt_alleles: Vec<String>,
     pub log10_gls: Vec<f64>,
     pub ad: Vec<i32>,
-}
-
-pub fn subset_unused_alts_after_merged_genotyping(
-    alt_alleles: &[String],
-    gt_allele_indices: &[i32],
-    log10_gls: &[f64],
-    ad: &[i32],
-) -> GatkResult<UnusedAltSubsetResult> {
-    let n_alleles = 1 + alt_alleles.len();
-    let keep = output_allele_keep_indices_from_assigned_gt(n_alleles, gt_allele_indices);
-    if keep.len() == n_alleles {
-        return Ok(UnusedAltSubsetResult {
-            alt_alleles: alt_alleles.to_vec(),
-            log10_gls: log10_gls.to_vec(),
-            ad: ad.to_vec(),
-        });
-    }
-    let new_gl = subset_log10_genotype_likelihoods(log10_gls, n_alleles, &keep)?;
-    let new_ad = subset_ad(ad, &keep);
-    let new_alts: Vec<String> = keep
-        .iter()
-        .skip(1)
-        .map(|&i| alt_alleles[i - 1].clone())
-        .collect();
-    Ok(UnusedAltSubsetResult {
-        alt_alleles: new_alts,
-        log10_gls: new_gl,
-        ad: new_ad,
-    })
 }
 
 /// Subset log10 genotype likelihoods from `original_allele_count` to `keep_allele_indices`.

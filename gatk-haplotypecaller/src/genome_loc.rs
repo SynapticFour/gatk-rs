@@ -30,16 +30,6 @@ impl GenomePosition {
         Self(pos)
     }
 
-    /// Rejects `0` (invalid as a 1-based VCF/GATK locus).
-    #[inline]
-    pub const fn try_new_1based(pos: u64) -> Option<Self> {
-        if pos == 0 {
-            None
-        } else {
-            Some(Self(pos))
-        }
-    }
-
     #[inline]
     pub const fn get(self) -> u64 {
         self.0

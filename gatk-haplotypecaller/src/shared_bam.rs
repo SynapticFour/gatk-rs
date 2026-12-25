@@ -41,18 +41,6 @@ pub fn is_empty_shared_record(rec: &SharedBamRecord) -> bool {
     Arc::ptr_eq(rec, empty_shared_record_ref())
 }
 
-/// Unique mutable access (copy-on-write when still shared with the shard).
-#[inline]
-pub fn record_make_mut(rec: &mut SharedBamRecord) -> &mut bam::Record {
-    Arc::make_mut(rec)
-}
-
-/// Wrap an owned record list after load / transform / downsample.
-#[inline]
-pub fn share_records(records: Vec<bam::Record>) -> Vec<SharedBamRecord> {
-    records.into_iter().map(share_record).collect()
-}
-
 /// Take unique ownership of shared BAM records when possible (no CoW clone if strong_count==1).
 #[inline]
 pub fn into_unique_records(reads: Vec<SharedBamRecord>) -> Vec<bam::Record> {

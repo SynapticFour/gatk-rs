@@ -10,9 +10,6 @@ use rust_htslib::bam::record::Cigar;
 /// with [`RCM_HQ_SOFT_CLIP_QUAL_THRESHOLD`] — base must be **strictly greater** than this (Java `>`).
 pub const RCM_HQ_SOFT_CLIP_QUAL_THRESHOLD: u8 = 28;
 
-/// Legacy threshold used by read-level heuristics outside the RCM accumulator (kept for older tests/tools).
-pub const GATK_HQ_SOFT_CLIP_BASE_QUAL: u8 = 25;
-
 /// GATK `AlignmentUtils.countHighQualitySoftClips`: total count of soft-clip bases with qual
 /// **>** [`RCM_HQ_SOFT_CLIP_QUAL_THRESHOLD`], summed over every `S` CIGAR block.
 pub fn count_high_quality_soft_clip_bases_rcm(rec: &bam::Record) -> u32 {
@@ -42,49 +39,6 @@ pub fn count_high_quality_soft_clip_bases_rcm(rec: &bam::Record) -> u32 {
         }
     }
     num_hq
-}
-
-/// Longest contiguous HQ soft-clip run on either end of the read (bases with qual >= [`GATK_HQ_SOFT_CLIP_BASE_QUAL`]).
-pub fn max_hq_soft_clip_bases(rec: &bam::Record) -> u32 {
-    let qual = rec.qual();
-    let seq_len = rec.seq().len();
-    if qual.is_empty() || seq_len == 0 {
-        return 0;
-    }
-    let (lead, trail) = cigar_soft_clip_ends(&rec.cigar());
-    let lead_hq = hq_prefix_len(qual, lead as usize);
-    let trail_hq = hq_suffix_len(qual, trail as usize);
-    lead_hq.max(trail_hq) as u32
-}
-
-fn hq_prefix_len(qual: &[u8], clip_len: usize) -> usize {
-    let n = clip_len.min(qual.len());
-    let mut k = 0;
-    for &q in &qual[..n] {
-        if q >= GATK_HQ_SOFT_CLIP_BASE_QUAL {
-            k += 1;
-        } else {
-            break;
-        }
-    }
-    k
-}
-
-fn hq_suffix_len(qual: &[u8], clip_len: usize) -> usize {
-    let n = clip_len.min(qual.len());
-    if n == 0 {
-        return 0;
-    }
-    let start = qual.len() - n;
-    let mut k = 0;
-    for &q in qual[start..].iter().rev() {
-        if q >= GATK_HQ_SOFT_CLIP_BASE_QUAL {
-            k += 1;
-        } else {
-            break;
-        }
-    }
-    k
 }
 
 #[cfg(test)]

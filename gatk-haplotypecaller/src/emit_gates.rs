@@ -19,12 +19,6 @@ pub(crate) fn qual_to_error_prob_log10(phred_threshold: f64) -> f64 {
     -(phred_threshold / 10.0)
 }
 
-/// Java sparse-BAM: single alt read sufficient at cluster anchor SNPs.
-/// `alt_ad` / `ref_ad` are non-negative pileup depths (VCF FORMAT AD wire values).
-pub fn passes_cluster_anchor_read_support(alt_ad: i32, ref_ad: i32) -> bool {
-    alt_ad >= 1 && alt_ad >= ref_ad
-}
-
 /// GL vector fed to `AlleleFrequencyCalculator` after Java `GenotypeBuilder.PL` round-trip.
 pub fn gl_for_java_af_calculation(genotype_log10_likelihoods: &[f64]) -> Vec<f64> {
     genotype_log10_likelihoods_after_java_genotype_pl_roundtrip(genotype_log10_likelihoods)
@@ -91,41 +85,4 @@ pub fn java_emit_would_pass(
     }
     let gl = gl_for_java_af_calculation(genotype_log10_likelihoods);
     passes_hc_variant_emit_biallelic(&gl, stand_emit_confidence)
-}
-
-/// Genotyping + VCF emit confidence (biallelic diploid).
-/// **L14-D1:** coupled/CTC recognition threads `region_events` (same contract as
-/// [`java_emit_would_pass`]).
-pub fn passes_emit_for_variation_event(
-    event: &VariationEvent,
-    genotype_log10_likelihoods: &[f64],
-    format: &GenotypeFormatFields,
-    stand_emit_confidence: f64,
-    region_events: &[VariationEvent],
-) -> GatkResult<bool> {
-    if passes_hc_variant_emit_biallelic(genotype_log10_likelihoods, stand_emit_confidence)? {
-        return Ok(true);
-    }
-    // P12 cluster: emit coupled indels when genotype is not hom-ref (Java calls both sites).
-    if is_coupled_indel_for_genotyping(event, region_events)
-        || is_ctc_del_for_genotyping(event, region_events)
-    {
-        let best = biallelic_genotype_index_from_pl(&format.pl).as_usize();
-        if best != 0 {
-            return Ok(true);
-        }
-        let alt_ad = format.ad.get(1).copied().map(|d| d.as_i32()).unwrap_or(0);
-        if alt_ad >= 1 {
-            return Ok(true);
-        }
-    }
-    // Legacy N1 bridge only (parity uses Java AF threshold exclusively).
-    if is_cluster_anchor_snp(event) {
-        let ref_ad = format.ad.first().copied().map(|d| d.as_i32()).unwrap_or(0);
-        let alt_ad = format.ad.get(1).copied().map(|d| d.as_i32()).unwrap_or(0);
-        if passes_cluster_anchor_read_support(alt_ad, ref_ad) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

@@ -98,13 +98,6 @@ pub struct GenotypeGvcfsConfig {
 }
 
 impl GenotypeGvcfsConfig {
-    pub fn with_defaults() -> Self {
-        Self {
-            stand_call_conf: DEFAULT_STAND_CALL_CONF,
-            include_non_variant_sites: false,
-            clip: None,
-        }
-    }
 }
 
 /// Joint-genotype a slice of multi-sample gVCF records.

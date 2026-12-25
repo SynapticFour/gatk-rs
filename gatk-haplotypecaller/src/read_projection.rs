@@ -5,17 +5,6 @@
 
 use rust_htslib::bam::record::{Cigar, CigarString};
 
-/// Total hard-clip bases in the CIGAR (SAM: hard clips are not stored in SEQ).
-pub fn cigar_hard_clip_length(cigar: &CigarString) -> u32 {
-    cigar
-        .iter()
-        .filter_map(|c| match c {
-            Cigar::HardClip(n) => Some(*n),
-            _ => None,
-        })
-        .sum()
-}
-
 /// Leading and trailing soft-clip lengths (typical 5'/3' clips; internal `S` is rare).
 pub fn cigar_soft_clip_ends(cigar: &CigarString) -> (u32, u32) {
     let mut lead = 0u32;
@@ -55,42 +44,6 @@ fn cigar_consumes_query(op: &Cigar) -> u32 {
         Cigar::HardClip(_) | Cigar::Del(_) | Cigar::RefSkip(_) => 0,
         Cigar::Pad(n) => *n,
     }
-}
-
-/// Map a **0-based** query index into the aligned reference position, or `None` if the index
-/// falls in a soft clip / insertion-only block (no unique reference base).
-pub fn reference_position_at_query_index(
-    alignment_start: i64,
-    cigar: &CigarString,
-    query_index: usize,
-) -> Option<i64> {
-    let mut r = alignment_start;
-    let mut q: usize = 0;
-    for op in cigar.iter() {
-        let dq = cigar_consumes_query(op) as usize;
-        let dr = cigar_consumes_reference(op) as i64;
-        if dq == 0 && dr > 0 {
-            r += dr;
-            continue;
-        }
-        if dq > 0 && dr == 0 {
-            if query_index < q + dq {
-                return None;
-            }
-            q += dq;
-            continue;
-        }
-        if dq > 0 && dr > 0 {
-            if query_index < q + dq {
-                let off = (query_index - q) as i64;
-                return Some(r + off);
-            }
-            r += dr;
-            q += dq;
-            continue;
-        }
-    }
-    None
 }
 
 /// Map a **0-based inclusive** reference position to the read query index, or `None` if the

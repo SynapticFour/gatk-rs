@@ -3,8 +3,7 @@
 use crate::activity_scoring::genotype_log10_likelihoods_after_java_genotype_pl_roundtrip;
 use crate::af_calc::{
     biallelic_alt_pseudocount, calculate_biallelic_af_em,
-    calculate_biallelic_af_em_with_alt_pseudocount, diploid_af_log10_prob_only_ref_allele_exists,
-    AfCalculatorConfig,
+    calculate_biallelic_af_em_with_alt_pseudocount, AfCalculatorConfig,
 };
 use crate::annotator::plugins::{
     excess_het, fisher_strand, mapping_quality_rank_sum, qual_by_depth, rank_sum_baseq,
@@ -74,18 +73,6 @@ pub struct HcVariantSiteAnnotations {
     /// 6R.194: `MQRankSum`. Same Option contract as [`Self::read_pos_rank_sum`].
     pub mq_rank_sum: Option<f64>,
     pub inbreeding_coeff: f64,
-}
-
-/// Phred-scaled site QUAL from GATK `GenotypingEngine` + `AlleleFrequencyCalculator`
-/// (`use-posteriors-to-calculate-qual` false, default HC).
-pub fn qual_from_af_calculation(genotype_log10_likelihoods: &[f64]) -> GatkResult<f64> {
-    let af = calculate_biallelic_af_em(
-        &[genotype_log10_likelihoods],
-        &AfCalculatorConfig::default(),
-    )?;
-    // Observed on p11: Java uses `log10ProbOnlyRefAlleleExists` for emitted variant QUAL.
-    let log10_conf = af.log10_posterior_no_variant + 0.0;
-    Ok((-10.0 * log10_conf) + 0.0)
 }
 
 /// GATK `QualByDepth.getDepth` for a single variant genotype.
