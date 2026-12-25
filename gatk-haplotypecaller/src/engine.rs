@@ -356,25 +356,18 @@ impl HaplotypeCallerEngine {
         if !args.given_alleles.is_empty() {
             merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
         }
-        // `filterNonPassingReads`: the removed reads still feed INFO DP / MQ (annotations).
-        let pre_filter_reads = region_for_genotyping.reads.clone();
         filter_non_passing_reads(&mut region_for_genotyping, &args.read_filter);
-        let kept: std::collections::HashSet<*const _> = region_for_genotyping
-            .reads
-            .iter()
-            .map(std::sync::Arc::as_ptr)
-            .collect();
-        let filtered_reads: Vec<crate::shared_bam::SharedBamRecord> = pre_filter_reads
-            .into_iter()
-            .filter(|r| !kept.contains(&std::sync::Arc::as_ptr(r)))
-            .collect();
         if region_for_genotyping.reads.is_empty() && !args.disable_optimizations {
             return Ok(None);
         }
         let mut read_likelihoods = Vec::new();
+        // `filterNonPassingReads` output as Java sees it: the finalized (clipped) reads of
+        // `regionForGenotyping`. They feed INFO DP / MQ with zero likelihoods
+        // (`prepareReadAlleleLikelihoodsForAnnotation`).
+        let mut filtered_reads: Vec<crate::shared_bam::SharedBamRecord> = Vec::new();
         if args.compute_read_likelihoods {
             crate::smith_waterman::release_sw_tls_scratch();
-            let (ll, scored) = compute_region_read_likelihoods(
+            let (ll, scored, filtered) = compute_region_read_likelihoods(
                 &region_for_genotyping,
                 &assembly.haplotypes,
                 &args.likelihood,
@@ -382,6 +375,7 @@ impl HaplotypeCallerEngine {
                 Some(assemble_finalized),
             )?;
             read_likelihoods = ll;
+            filtered_reads = filtered;
             if !scored.is_empty() {
                 region_for_genotyping.reads = scored;
             }

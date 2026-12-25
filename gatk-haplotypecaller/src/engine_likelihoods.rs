@@ -26,9 +26,10 @@ pub(super) fn compute_region_read_likelihoods(
 ) -> GatkResult<(
     Vec<RegionReadLikelihood>,
     Vec<crate::shared_bam::SharedBamRecord>,
+    Vec<crate::shared_bam::SharedBamRecord>,
 )> {
     if haplotypes.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
     }
     // A2: consume assemble finalize buffer when present (clip in place — no second owned copy).
     let mut finalized = if let Some(mut pre) = pre_finalized.filter(|p| !p.is_empty()) {
@@ -58,7 +59,7 @@ pub(super) fn compute_region_read_likelihoods(
         }
     }
     let finalized = scored_finalized;
-    super::engine_observe::replace_coverage_only_failed_mates(coverage_only);
+    super::engine_observe::replace_coverage_only_failed_mates(coverage_only.clone());
     super::note_forensic_6r307_records("pairhmm_input", &finalized);
     let active_span = Some((region.start.get(), region.end.get()));
     // Trim/hard-clip can drop sparse-BAM reads that still overlap the active locus.
@@ -77,7 +78,7 @@ pub(super) fn compute_region_read_likelihoods(
             apply_normalize,
             active_span,
         );
-        return Ok((ll, region.reads.clone()));
+        return Ok((ll, region.reads.clone(), coverage_only));
     }
     let out = score_pairhmm_from_records_java_mate_contig(
         &finalized,
@@ -92,7 +93,7 @@ pub(super) fn compute_region_read_likelihoods(
         .into_iter()
         .map(crate::shared_bam::share_record)
         .collect();
-    Ok((ll, scored))
+    Ok((ll, scored, coverage_only))
 }
 
 /// GATK `filterNonPassingReads` mate-contig membership at PairHMM construction.
