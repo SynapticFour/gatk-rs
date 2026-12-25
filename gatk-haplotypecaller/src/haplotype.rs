@@ -234,21 +234,6 @@ pub fn collapse_dangling_tail_alt_duplicates(haplotypes: &mut Vec<Haplotype>, re
     *haplotypes = out;
 }
 
-/// GATK assembly list order: non-reference by descending score, reference last.
-/// Invariant: after sort, if any `is_reference` haplotype exists, it is at the end;
-/// preceding entries are ordered by `score` desc, then `bases` asc.
-pub fn sort_haplotypes_assembly_result_order(haplotypes: &mut Vec<Haplotype>) {
-    haplotypes.sort_by(|a, b| match (a.is_reference, b.is_reference) {
-        (true, false) => std::cmp::Ordering::Greater,
-        (false, true) => std::cmp::Ordering::Less,
-        _ => b
-            .score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.bases.cmp(&b.bases)),
-    });
-}
-
 /// GATK 4.4 `ReadThreadingAssembler.findBestPaths` expected CIGAR reference span
 /// (`refHaplotype.getCigar().getReferenceLength()`).
 fn find_best_paths_ref_span(ref_hap: &Haplotype) -> usize {
