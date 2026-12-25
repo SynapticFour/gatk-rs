@@ -1452,26 +1452,6 @@ fn java_gap_sparse_pileup_alt(read_alt_ad: i32, full_pad_alt: i32) -> i32 {
     read_alt_ad.max(full_pad_alt).max(0)
 }
 
-/// Untrimmed pileup has more soft-clip or alignment alt QNAMEs than genotyping pool.
-pub(crate) fn supplement_mid_b_sparse_softclip_alt_reads_for_pairhmm(
-    genotyping_reads: &mut Vec<SharedBamRecord>,
-    supplemental_reads: &[SharedBamRecord],
-    contig: &str,
-    active_start: u64,
-    active_end: u64,
-    margin: i32,
-) -> bool {
-    let _ = (
-        genotyping_reads,
-        supplemental_reads,
-        contig,
-        active_start,
-        active_end,
-        margin,
-    );
-    false
-}
-
 /// Sparse isolated SNP hom-alt (`PL=90,6,0`); cluster upstream uses `130,9,0` + AD `0,3`.
 fn is_sparse_p12_het_trap_pl(pl: &[PhredLikelihood]) -> bool {
     pl.len() >= 3 && pl[1].get() == 0 && pl[2].get() > 0 && pl[0].get() > pl[2].get()
