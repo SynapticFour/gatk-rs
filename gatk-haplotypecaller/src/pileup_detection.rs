@@ -46,36 +46,3 @@ impl PileupDetectionConfig {
         }
     }
 }
-
-/// Run pileup supplement only when assembly CIGARs produced no variation events (P0 rust-only).
-pub fn should_run_pileup_supplement(
-    assembly: &AssemblyResultSet,
-    apply_bases: &[u8],
-    apply_pad: u64,
-) -> bool {
-    let events = crate::event_map::collect_variation_events(
-        &assembly.haplotypes,
-        apply_bases,
-        apply_pad,
-        &assembly.contig,
-        assembly.max_mnp_distance(),
-    );
-    events.is_empty()
-}
-
-/// A1 pileup supplement (see [`supplement_assembly_pileup_events_from_reads`]).
-pub fn supplement_pileup_events_into_assembly(
-    assembly: &mut AssemblyResultSet,
-    reads: &[crate::shared_bam::SharedBamRecord],
-    active_start_1based: u64,
-    active_end_1based: u64,
-    sw: &SwParameters,
-) -> GatkResult<()> {
-    supplement_assembly_pileup_events_from_reads(
-        assembly,
-        reads,
-        active_start_1based,
-        active_end_1based,
-        sw,
-    )
-}

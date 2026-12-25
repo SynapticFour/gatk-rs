@@ -49,13 +49,9 @@ pub use call_region_audit::{
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
 use engine_observe::{
-    apply_forensic_6r294_padded_span, capture_hap_list_stage, capture_hap_list_trim_span,
-    capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline, capture_trim_calc,
-    forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
+    capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline, forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
     note_forensic_6r307_records, note_production_failed_mate_exclusion,
-    observe_poorly_modeled_haplotypes, production_failed_mate_key, realign_observe_on,
-    record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns, record_realign_observe,
-    snapshot_realign_orig, start_poorly_modeled_filter_pass,
+    observe_poorly_modeled_haplotypes, production_failed_mate_key, record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
 };
 
 /// Engine state after resolving intervals into traversal tiles.
@@ -237,31 +233,6 @@ impl CallRegionArgs {
     fn read_supplement_from_env() -> bool {
         crate::parity_harness::env_flag_true("GATK_RS_ENABLE_READ_SUPPLEMENT")
     }
-}
-
-/// GATK `EventMap.buildEventMapsForHaplotypes` + regen variation list before genotyping.
-fn rebuild_variation_events_for_genotyping(
-    assembly: &mut AssemblyResultSet,
-    contig: &str,
-    merge_read_supplements: bool,
-    preserved_supplement: &[crate::event_map::VariationEvent],
-    event_map_only: bool,
-) {
-    let (full_ref, full_pad) = assembly.event_map_reference();
-    let prior = assembly.variation_events.clone();
-    assembly.variation_events = crate::event_map_rebuild::rebuild_variation_events(
-        &assembly.haplotypes,
-        full_ref,
-        full_pad,
-        contig,
-        assembly.max_mnp_distance(),
-        &prior,
-        preserved_supplement,
-        crate::event_map_rebuild::RebuildVariationEventsOpts {
-            event_map_only,
-            merge_read_supplements,
-        },
-    );
 }
 
 fn union_genotyped_calls_into_variation_events(
@@ -624,60 +595,6 @@ impl HaplotypeCallerEngine {
     pub fn shutdown() {
         // Native LIBS PairHMM has no persistent global state in gatk-rs yet.
     }
-}
-
-fn reads_overlapping_active_span(
-    reads: &[crate::shared_bam::SharedBamRecord],
-    active_start_1based: u64,
-    active_end_1based: u64,
-) -> Vec<crate::shared_bam::SharedBamRecord> {
-    reads
-        .iter()
-        .filter(|r| read_overlaps_variant(r, active_start_1based, active_end_1based, 0))
-        .cloned()
-        .collect()
-}
-
-fn refresh_region_read_likelihoods(
-    region: &AssemblyRegion,
-    source_reads: &[crate::shared_bam::SharedBamRecord],
-    haplotypes: &[Haplotype],
-    padded_reference_start_1based: u64,
-    config: &HcLikelihoodEngineConfig,
-    sw: &crate::alignment::SwParameters,
-    apply_normalize: bool,
-) -> GatkResult<(
-    Vec<RegionReadLikelihood>,
-    Vec<crate::shared_bam::SharedBamRecord>,
-)> {
-    if haplotypes.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let mut work = region.clone();
-    work.reads = reads_overlapping_active_span(source_reads, region.start.get(), region.end.get());
-    if work.reads.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    // Refresh uses a different overlapping subset — re-finalize (no assemble buffer).
-    let (ll, scored) =
-        compute_region_read_likelihoods(&work, haplotypes, config, apply_normalize, None)?;
-    if ll.is_empty() {
-        return Ok((ll, work.reads));
-    }
-    let mut scored_reads = if !scored.is_empty() {
-        scored
-    } else {
-        work.reads
-    };
-    let (_realigned, best_hap_per_read) = realign_reads_to_best_haplotype(
-        scored_reads.as_mut_slice(),
-        haplotypes,
-        &ll,
-        padded_reference_start_1based,
-        sw,
-    )?;
-    let ll = crate::read_realignment::change_evidence_to_best_haplotype(ll, &best_hap_per_read);
-    Ok((ll, scored_reads))
 }
 
 /// Java `normalizeLikelihoods` then `filterPoorlyModeledEvidence` on the current
