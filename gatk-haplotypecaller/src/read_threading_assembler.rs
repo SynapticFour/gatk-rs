@@ -111,7 +111,6 @@ pub struct ReadThreadingAssemblerArgs {
     pub num_best_haplotypes_per_graph: usize,
     pub haplotype_to_reference_sw: SwParameters,
     pub dangling_end_sw: DanglingRecoverySwParams,
-    /// When set, prefer k-mer graphs that yield P12 cluster coupled EventMap sites.
     /// 1-based start of the padded graph reference (CIGAR refresh coordinates).
     pub padded_reference_start_1based: Option<u64>,
 }
@@ -757,8 +756,7 @@ fn extract_rt_haplotypes_from_built_graph(
     before_remove_paths: bool,
 ) -> GatkResult<Vec<Haplotype>> {
     // Java `createGraph`: `if (generateSeqGraph && rtgraph.hasCycles()) return null`
-    // before dangling recovery. SeqGraph-path RT extract (merge_rt / supplement_p12)
-    // must honor that gate. `use_seq_graph=false` fallback keeps abort off.
+    // before dangling recovery.
     let abort_cyclic_before_dangling = args.use_seq_graph && args.abort_seq_graph_on_cycles;
     let cache_key = crate::rt_region_cache::RtExtractKey {
         kmer_size,

@@ -3,9 +3,9 @@
  "markers": {
   "forensic_tags": 125,
   "java_output_shaping": 0,
-  "p12_cluster_hacks": 48,
+  "p12_cluster_hacks": 40,
   "reconcilers": 1,
   "rescue_paths": 0,
-  "supplement_haplotypes": 10
+  "supplement_haplotypes": 9
  }
 }

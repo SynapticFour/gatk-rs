@@ -492,7 +492,7 @@ impl HaplotypeCallerEngine {
 }
 
 /// Java `normalizeLikelihoods` then `filterPoorlyModeledEvidence` on the current
-/// haplotype columns. Reused after allele filter and after the last P12 refresh.
+/// haplotype columns.
 fn apply_java_order_normalize_and_filter(
     read_likelihoods: &mut Vec<RegionReadLikelihood>,
     haplotypes: &[Haplotype],
@@ -626,8 +626,7 @@ fn filter_poorly_modeled_region_read_likelihoods<
         let qual_len = rec.qual().len().max(1);
         let threshold = log10_min_true_likelihood_for_read(qual_len);
         let java_equiv_keep = best_ll.is_finite() && best_ll >= threshold;
-        // Java keeps exactly the reads that pass the static threshold. (The marginal P12
-        // upstream / sparse soft-clip retains that used to sit here kept reads Java drops.)
+        // Java keeps exactly the reads that pass the static threshold.
         let retain = java_equiv_keep;
         record_poorly_modeled_filter_read(
             observe_pass,

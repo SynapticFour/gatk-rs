@@ -522,7 +522,7 @@ fn assembly_region_variant_records(
     let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
     let gvcf_global = emit_mode == EmitMode::Gvcf;
 
-    // GVCF path: sequential streaming (interval-wide collector + P12 reconcile on shells).
+    // GVCF path: sequential streaming (interval-wide collector).
     // Non-GVCF: stream regions in bounded rayon batches — never retain all region.reads at once.
     if gvcf_global {
         let mut gvcf_collector = GvcfIntervalCollector::new();
@@ -925,7 +925,7 @@ fn process_one_region_gvcf(
     Ok(())
 }
 
-/// Drop heavy per-region payloads after apply; keep span/active flags for P12 reconcile.
+/// Drop heavy per-region payloads after apply; keep span/active flags.
 fn strip_region_payloads(region: &mut AssemblyRegion) {
     region.reads.clear();
     region.read_qnames.clear();

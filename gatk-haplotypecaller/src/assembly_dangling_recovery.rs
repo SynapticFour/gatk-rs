@@ -1106,9 +1106,6 @@ impl AssemblyGraph {
                                          // Java `generateCigarAgainstDownwardsReferencePath` → `findPathUpwardsToLowestCommonAncestor`.
         let give_up = !params.recover_all_dangling_branches;
         let alt_path = self.find_path_upwards_to_lca(sink, params.min_prune_factor, give_up);
-        // P12 / ASM-1 extensions when Java walk is short — not in GATK. Skip under
-        // `dangling_java_exact` (production Peak: these walks + SW on long ref spines
-        // dominated RSS at chr20:20301092 k=35).
         let Some(alt_path) = alt_path else {
             return Err("no_alt_path");
         };
@@ -1676,7 +1673,6 @@ impl AssemblyGraph {
         let min_vertices = params.min_dangling_branch_length + 1;
         let give_up = !params.recover_all_dangling_branches;
         let alt_path = self.find_path_downwards_to_ref(source, params.min_prune_factor, give_up);
-        // Same as tails: non-GATK head walk retries are ASM-1/P12 only.
         let Some(mut alt_path) = alt_path else {
             return Err("no_alt_path");
         };
