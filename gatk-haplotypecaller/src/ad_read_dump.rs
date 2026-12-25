@@ -16,18 +16,11 @@
 //! `start end cigar` are the read's alignment (1-based, after any realignment) as the AD
 //! computation saw it; empty when the read index has no record.
 
-use crate::genotyping::ReadLikelihoodRow;
-use std::cell::RefCell;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::sync::{Mutex, OnceLock};
 
 static SINK: OnceLock<Option<Mutex<BufWriter<File>>>> = OnceLock::new();
-
-thread_local! {
-    static SITE: RefCell<(String, Vec<String>, Vec<String>)> =
-        const { RefCell::new((String::new(), Vec::new(), Vec::new())) };
-}
 
 fn sink() -> Option<&'static Mutex<BufWriter<File>>> {
     SINK.get_or_init(|| {
@@ -48,57 +41,52 @@ pub fn enabled() -> bool {
     sink().is_some()
 }
 
-/// Records one AD computation. `allele_columns` selects the row columns that are alleles
-/// (REF first); `threshold` is the informative margin used.
-pub fn record(source: &str, rows: &[ReadLikelihoodRow], allele_columns: &[usize], threshold: f64) {
+/// One read of an AD computation: name, per-allele log10 likelihoods (REF first) and the
+/// read's alignment as the computation saw it.
+pub struct DumpRead<'a> {
+    pub qname: &'a str,
+    pub lls: Vec<f64>,
+    pub start_1based: u64,
+    pub end_1based: u64,
+    pub cigar: String,
+}
+
+/// Writes one AD computation (`site` = `contig:pos:ref:alt[,alt...]`; a `ref` of `REGION`
+/// marks the reads evaluated in the region rather than a call).
+pub fn record(site: &str, source: &str, reads: &[DumpRead<'_>], threshold: f64) {
     let Some(sink) = sink() else {
         return;
     };
-    SITE.with(|s| {
-        let s = s.borrow();
-        let mut out = String::new();
-        for row in rows {
-            let lls: Vec<f64> = allele_columns
-                .iter()
-                .map(|&c| {
-                    row.haplotype_log10_likelihoods
-                        .get(c)
-                        .copied()
-                        .unwrap_or(f64::NEG_INFINITY)
-                })
-                .collect();
-            let (mut best, mut best_ll, mut second) =
-                (0usize, f64::NEG_INFINITY, f64::NEG_INFINITY);
-            for (i, &ll) in lls.iter().enumerate() {
-                if ll > best_ll {
-                    second = best_ll;
-                    best_ll = ll;
-                    best = i;
-                } else if ll > second {
-                    second = ll;
-                }
+    let mut out = String::new();
+    for r in reads {
+        let (mut best, mut best_ll, mut second) = (0usize, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for (i, &ll) in r.lls.iter().enumerate() {
+            if ll > best_ll {
+                second = best_ll;
+                best_ll = ll;
+                best = i;
+            } else if ll > second {
+                second = ll;
             }
-            let conf = best_ll - second;
-            let qname =
-                s.1.get(row.read_index)
-                    .map(String::as_str)
-                    .filter(|q| !q.is_empty())
-                    .unwrap_or(row.read_id.as_str());
-            let lls_txt: Vec<String> = lls.iter().map(|v| format!("{v:.6}")).collect();
-            let coords =
-                s.2.get(row.read_index)
-                    .map(String::as_str)
-                    .unwrap_or("\t\t");
-            out.push_str(&format!(
-                "{}\t{source}\t{qname}\t{best}\t{conf:.6}\t{}\t{}\t{coords}\n",
-                s.0,
-                conf > threshold,
-                lls_txt.join(",")
-            ));
         }
-        if let Ok(mut w) = sink.lock() {
-            let _ = w.write_all(out.as_bytes());
-            let _ = w.flush();
-        }
-    });
+        let conf = if r.lls.len() > 1 {
+            best_ll - second
+        } else {
+            0.0
+        };
+        let lls: Vec<String> = r.lls.iter().map(|v| format!("{v:.6}")).collect();
+        out.push_str(&format!(
+            "{site}\t{source}\t{}\t{best}\t{conf:.6}\t{}\t{}\t{}\t{}\t{}\n",
+            r.qname,
+            r.lls.len() > 1 && conf > threshold,
+            lls.join(","),
+            r.start_1based,
+            r.end_1based,
+            r.cigar
+        ));
+    }
+    if let Ok(mut w) = sink.lock() {
+        let _ = w.write_all(out.as_bytes());
+        let _ = w.flush();
+    }
 }
