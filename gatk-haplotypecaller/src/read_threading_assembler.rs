@@ -39,10 +39,9 @@ pub const MAX_ASSEMBLY_GRAPH_EDGES: usize = 16_000;
 pub const MAX_ASSEMBLY_OUT_DEGREE: usize = 32;
 
 #[inline]
-fn assembly_graph_too_bushy(nodes: usize, edges: usize, max_out: usize) -> bool {
-    nodes > MAX_ASSEMBLY_GRAPH_NODES
-        || edges > MAX_ASSEMBLY_GRAPH_EDGES
-        || max_out > MAX_ASSEMBLY_OUT_DEGREE
+fn assembly_graph_too_bushy(_nodes: usize, _edges: usize, _max_out: usize) -> bool {
+    // Measurement: GATK has no graph size cap.
+    false
 }
 
 /// Optional active-region coordinates for choosing among k-mer assembly attempts (P12 cluster).
