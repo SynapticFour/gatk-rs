@@ -40,13 +40,14 @@ pub use call_region_audit::{
 
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
+#[cfg(test)]
+use engine_observe::forensic_6r306_note_pre_filter_reads;
 use engine_observe::{
     capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline,
-    forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
-    note_forensic_6r307_records, note_production_failed_mate_exclusion,
-    observe_poorly_modeled_haplotypes, production_failed_mate_key,
-    record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns,
-    start_poorly_modeled_filter_pass,
+    forensic_6r306_exclude_zero_row, note_forensic_6r307_records,
+    note_production_failed_mate_exclusion, observe_poorly_modeled_haplotypes,
+    production_failed_mate_key, record_poorly_modeled_filter_read,
+    record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
 };
 
 /// Engine state after resolving intervals into traversal tiles.
@@ -68,39 +69,10 @@ pub struct HaplotypeCallerEngine {
     pub tiles: Vec<TraversalTile>,
 }
 
-/// How closely `call_region` follows pinned GATK 4.4 `HaplotypeCallerEngine.callRegion`.
-/// # Invariants
-/// `StrictJava` is the default and only release-surface mode.
-/// Parity/legacy modes require `cfg(test)` or `parity_harness` feature.
-/// # Ownership
-/// [`Copy`] enum on [`CallRegionArgs::mode`].
-/// # Mutation
-/// Fixed for each `call_region` invocation via args snapshot.
-/// # Biological assumptions
-/// Strict mode uses EventMap + hap CIGAR genotyping without read-bridge supplements.
-/// # Java equivalence
-/// Rust-native pipeline mode; `StrictJava` targets GATK 4.4 `HaplotypeCallerEngine.callRegion`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CallRegionMode {
-    /// EventMap + hap CIGAR only; no read spine, harvest, P12 inject, or genotype/emit bridges.
-    #[default]
-    StrictJava,
-    /// Transitional parity (narrow spine/harvest/cluster hooks) — test/comparison only.
-    /// Sprint **L-4**: not on the release surface (needs `cfg(test)` or `--features parity_harness`).
-    #[cfg(any(test, feature = "parity_harness"))]
-    #[deprecated(
-        note = "Use CallRegionArgs::strict_java() for production; parity_aligned() is for tests only"
-    )]
-    ParityAligned,
-    /// N1 read-pileup supplements + legacy genotyping/emit bridges.
-    #[cfg(any(test, feature = "parity_harness"))]
-    LegacyReadBridges,
-}
-
 /// Arguments for [`HaplotypeCallerEngine::call_region`].
 /// # Invariants
-/// Sub-configs (`assemble`, `trimmer`, `likelihood`, `genotyping`) must be mutually consistent with [`Self::mode`].
-/// Production default from [`Self::strict_java`] enables allele filtering and disables parity bridges.
+/// Sub-configs (`assemble`, `trimmer`, `likelihood`, `genotyping`) must be mutually consistent.
+/// Production default is [`Self::strict_java`] (GATK 4.4 defaults).
 /// # Ownership
 /// Cloneable bundle of nested configs; borrows nothing across `call_region`.
 /// # Mutation
@@ -111,7 +83,6 @@ pub enum CallRegionMode {
 /// Rust-native args aggregate mirroring GATK `HaplotypeCallerEngine.callRegion` parameter surface.
 #[derive(Debug, Clone)]
 pub struct CallRegionArgs {
-    pub mode: CallRegionMode,
     pub assemble: AssembleReadsArgs,
     pub trimmer: AssemblyRegionTrimmerConfig,
     /// GATK `disableOptimizations` — when false, no-variation after trim skips genotyping.
@@ -124,14 +95,8 @@ pub struct CallRegionArgs {
     pub read_filter: AssemblyReadFilterConfig,
     /// GATK `-alleles` / `addGivenAlleles` (applied after trim, before PairHMM).
     pub given_alleles: Vec<GatkGivenAllele>,
-    /// A1 pileup-style read event supplement (strict gates).
+    /// GATK `PileupDetectionArgumentCollection` (default: off).
     pub pileup_detection: PileupDetectionConfig,
-    /// N1: `read_event_discovery` post-trim supplements (legacy / env only).
-    pub enable_read_event_supplement: bool,
-    /// GATK `AlleleFilteringHC.filterAlleles` before genotyping (parity default on).
-    pub enable_allele_filtering: bool,
-    /// P12 cluster `TTC/T` + `A/ATG` via ref-motif inject (`ensure_assembly_cluster_*`).
-    pub enable_assembly_cluster_indel_inject: bool,
 }
 
 impl Default for CallRegionArgs {
@@ -141,91 +106,23 @@ impl Default for CallRegionArgs {
 }
 
 impl CallRegionArgs {
-    pub fn is_strict_java(&self) -> bool {
-        self.mode == CallRegionMode::StrictJava
-    }
-
-    /// Prefer over raw mode checks when branching genotyping/emit behavior.
-    #[inline]
-    pub fn is_java_compatible(&self) -> bool {
-        self.genotyping.is_java_compatible()
-    }
-
     /// GATK 4.4 `callRegion` — single path, no parity bridges (see `PARITY_FREEZE.md`).
     pub fn strict_java() -> Self {
         let mut assemble = AssembleReadsArgs::default();
         assemble.pileup_detection = PileupDetectionConfig::gatk_haplotype_caller_defaults();
-        assemble.strict_java_assembly = true;
-        assemble.assembler.dangling_java_exact = true;
         Self {
-            mode: CallRegionMode::StrictJava,
             assemble,
             trimmer: AssemblyRegionTrimmerConfig::gatk_defaults(),
             disable_optimizations: false,
             likelihood: HcLikelihoodEngineConfig::gatk_haplotype_caller_production(),
             compute_read_likelihoods: true,
-            genotyping: HcGenotypingConfig::strict_java()
-                .with_call_region_mode(CallRegionMode::StrictJava),
+            genotyping: HcGenotypingConfig::strict_java(),
             run_genotyping: true,
             read_filter: AssemblyReadFilterConfig::gatk_defaults(),
             // H2-1: production ignores `GATK_RS_HC_GIVEN_VCF`; use CLI `-alleles` via `run.rs` only.
             given_alleles: Vec::new(),
             pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
-            enable_read_event_supplement: false,
-            enable_allele_filtering: true,
-            enable_assembly_cluster_indel_inject: false,
         }
-    }
-
-    /// Transitional parity: spine/harvest/cluster materialize (comparison only).
-    /// Sprint **L-4**: `cfg(test)` or `--features parity_harness` only.
-    #[cfg(any(test, feature = "parity_harness"))]
-    #[deprecated(
-        note = "Use CallRegionArgs::strict_java() for production; parity_aligned() is for tests only"
-    )]
-    #[allow(deprecated)]
-    pub fn parity_aligned() -> Self {
-        let given_alleles = crate::given_alleles::given_alleles_from_env();
-        let mut assemble = AssembleReadsArgs::default();
-        assemble.given_alleles = given_alleles.clone();
-        assemble.strict_java_assembly = false;
-        Self {
-            mode: CallRegionMode::ParityAligned,
-            assemble,
-            trimmer: AssemblyRegionTrimmerConfig::gatk_defaults(),
-            disable_optimizations: false,
-            likelihood: HcLikelihoodEngineConfig::gatk_haplotype_caller_production(),
-            compute_read_likelihoods: true,
-            genotyping: HcGenotypingConfig::parity_aligned()
-                .with_call_region_mode(CallRegionMode::ParityAligned),
-            run_genotyping: true,
-            read_filter: AssemblyReadFilterConfig::gatk_defaults(),
-            given_alleles,
-            pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
-            enable_read_event_supplement: Self::read_supplement_from_env(),
-            enable_allele_filtering: true,
-            enable_assembly_cluster_indel_inject: false,
-        }
-    }
-
-    /// Legacy N1 bridges until assembly/EventMap parity is complete.
-    /// Sprint **L-4**: `cfg(test)` or `--features parity_harness` only.
-    #[cfg(any(test, feature = "parity_harness"))]
-    #[allow(deprecated)]
-    pub fn legacy_read_bridges() -> Self {
-        let mut args = Self::parity_aligned();
-        args.mode = CallRegionMode::LegacyReadBridges;
-        args.enable_read_event_supplement = true;
-        args.enable_assembly_cluster_indel_inject = true;
-        args.genotyping = HcGenotypingConfig::legacy_read_bridges()
-            .with_call_region_mode(CallRegionMode::LegacyReadBridges);
-        args.pileup_detection.enable_event_supplement = true;
-        args
-    }
-
-    #[cfg(any(test, feature = "parity_harness"))]
-    fn read_supplement_from_env() -> bool {
-        crate::parity_harness::env_flag_true("GATK_RS_ENABLE_READ_SUPPLEMENT")
     }
 }
 
@@ -398,7 +295,6 @@ impl HaplotypeCallerEngine {
         let mut assemble_args = args.assemble.clone();
         assemble_args.given_alleles = args.given_alleles.clone();
         assemble_args.pileup_detection = args.pileup_detection;
-        assemble_args.strict_java_assembly = args.is_java_compatible();
         let Some(assembled) =
             call_region_assemble(region, dictionary, &mut ref_cache, &assemble_args)?
         else {

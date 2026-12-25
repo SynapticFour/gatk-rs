@@ -306,8 +306,7 @@ fn live_assembly_graph_divergence() {
         );
     }
 
-    let mut assembler = args.assemble.assembler.clone();
-    assembler.dangling_java_exact = true;
+    let assembler = args.assemble.assembler.clone();
     let probes =
         probe_seq_graph_kmer_attempts(&graph_ref, &graph_reads, &assembler).expect("probe");
     for p in &probes {

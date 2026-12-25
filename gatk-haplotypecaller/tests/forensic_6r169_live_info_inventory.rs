@@ -17,7 +17,7 @@ use gatk_haplotypecaller::fragment_overlap::read_base_at_ref_coord_1based;
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -253,9 +253,7 @@ fn forensic_6r169_live_info_inventory() {
     assert_eq!(fmt.dp.as_i32(), 3);
     assert_eq!(fmt.gq.as_i32(), 9);
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "SAMPLE").expect("emit");
     let rec = emitted
         .iter()
         .find(|r| {

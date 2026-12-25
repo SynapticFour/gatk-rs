@@ -94,9 +94,6 @@ required-features = ["parity_harness"]
 name = "p12_format_parity_test"
 required-features = ["parity_harness"]
 
-[[test]]
-name = "p12_java_format_fixup_test"
-required-features = ["parity_harness"]
 
 [[test]]
 name = "read_filter_dump_counts_section_test"

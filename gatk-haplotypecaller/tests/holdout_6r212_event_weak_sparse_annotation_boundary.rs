@@ -14,7 +14,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::coverage_evidence_count;
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -254,8 +254,7 @@ fn holdout_6r212_event_weak_sparse_annotation_boundary() {
 
     let emit = |region: &gatk_haplotypecaller::AssemblyRegion,
                 o: &gatk_haplotypecaller::CallRegionOutcome| {
-        try_emit_call_region_variants(region, o, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit")
+        try_emit_call_region_variants(region, o, "NA12878").expect("emit")
     };
     let pin = |emitted: Vec<gatk_core::io::vcf::VcfRecord>, pos: u64, r: &str| {
         emitted

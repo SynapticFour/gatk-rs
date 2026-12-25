@@ -1,6 +1,6 @@
 //! GATK `AbstractReadThreadingGraph.recoverDanglingTails` / `recoverDanglingHeads` parity.
 
-use crate::assembly::{AssemblyGraph, DanglingMergeHaplotype};
+use crate::assembly::AssemblyGraph;
 use crate::cigar::{Cigar, CigarElement, CigarOperator};
 use crate::smith_waterman::{align, SwOverhangStrategy, SwParameters};
 use gatk_common::{GatkError, GatkResult};
@@ -66,7 +66,6 @@ pub struct DanglingTailDecisionDump {
     pub prune_factor: u32,
     pub min_dangling_branch_length: usize,
     pub min_matching_bases: i32,
-    pub dangling_java_exact: bool,
     pub give_up_at_branch: bool,
     pub reject_reason: Option<&'static str>,
     pub alt_path_ids: Vec<usize>,
@@ -113,8 +112,6 @@ pub struct DanglingRecoveryParams {
     /// GATK `minMatchingBasesToDanglingEndRecovery` (-1 = legacy suffix/prefix rules only).
     pub min_matching_bases_to_dangling_end_recovery: i32,
     pub sw: DanglingRecoverySwParams,
-    /// Single-pass dangling + no ASM-1 tail suffix rescue + merge edge weight 1 (GATK exact).
-    pub dangling_java_exact: bool,
 }
 
 impl DanglingRecoveryParams {
@@ -126,7 +123,6 @@ impl DanglingRecoveryParams {
             recover_dangling_heads: true,
             min_matching_bases_to_dangling_end_recovery: -1,
             sw: DanglingRecoverySwParams::gatk_defaults(),
-            dangling_java_exact: false,
         }
     }
 
@@ -142,7 +138,6 @@ impl DanglingRecoveryParams {
             min_matching_bases_to_dangling_end_recovery: args
                 .min_matching_bases_to_dangling_end_recovery,
             sw: args.dangling_end_sw,
-            dangling_java_exact: args.dangling_java_exact,
         }
     }
 }
@@ -1110,24 +1105,10 @@ impl AssemblyGraph {
         let min_vertices = min_tail + 1; // GATK: include LCA vertex
                                          // Java `generateCigarAgainstDownwardsReferencePath` → `findPathUpwardsToLowestCommonAncestor`.
         let give_up = !params.recover_all_dangling_branches;
-        let mut alt_path = self.find_path_upwards_to_lca(sink, params.min_prune_factor, give_up);
+        let alt_path = self.find_path_upwards_to_lca(sink, params.min_prune_factor, give_up);
         // P12 / ASM-1 extensions when Java walk is short — not in GATK. Skip under
         // `dangling_java_exact` (production Peak: these walks + SW on long ref spines
         // dominated RSS at chr20:20301092 k=35).
-        if !params.dangling_java_exact {
-            if alt_path.as_ref().is_none_or(|p| p.len() < min_vertices) && give_up {
-                alt_path = self.find_path_upwards_to_lca(sink, params.min_prune_factor, false);
-            }
-            if alt_path.as_ref().is_none_or(|p| p.len() < min_vertices) {
-                alt_path = self.find_path_upwards_to_lca(sink, 0, false);
-            }
-            if alt_path.as_ref().is_none_or(|p| p.len() < min_vertices) {
-                alt_path = self.longest_heavy_incoming_path_upwards(sink, min_vertices);
-            }
-            if alt_path.as_ref().is_none_or(|p| p.len() < min_vertices) {
-                alt_path = self.walk_heavy_incoming_to_ref_junction(sink, min_vertices);
-            }
-        }
         let Some(alt_path) = alt_path else {
             return Err("no_alt_path");
         };
@@ -1171,42 +1152,12 @@ impl AssemblyGraph {
             .filter(|e| e.operator == CigarOperator::Match)
             .map(|e| e.length)
             .unwrap_or(1);
-        let mut matching_suffix =
+        let matching_suffix =
             longest_suffix_match_java(&ref_bases, &alt_bases, last_ref_idx).min(last_el_len);
         let min_match = params.min_matching_bases_to_dangling_end_recovery;
         if min_match >= 0 {
             if matching_suffix < min_match as usize {
                 return Err("matching_suffix_below_min");
-            }
-        } else if matching_suffix == 0 && !params.dangling_java_exact {
-            // ASM-1 k=85: SW suffix can be 0 while paths still share a mergeable tail (legacy k-mer walk).
-            let max_ix = last_el_len.min(ref_bases.len()).min(alt_bases.len());
-            if max_ix > 0 {
-                let ar: Vec<u8> = ref_bases.iter().rev().take(max_ix).copied().collect();
-                let alt_r: Vec<u8> = alt_bases.iter().rev().take(max_ix).copied().collect();
-                let mut ar_fwd = ar.clone();
-                ar_fwd.reverse();
-                let mut alt_fwd = alt_r.clone();
-                alt_fwd.reverse();
-                if let Some(idx) =
-                    best_prefix_match_legacy(&ar_fwd, &alt_fwd, ar_fwd.len(), self.kmer_size)
-                {
-                    if idx > 0 {
-                        matching_suffix = idx.min(last_el_len);
-                    }
-                }
-            }
-            if matching_suffix == 0 {
-                // ASM-1 k=85 cluster: paths can share a terminal base while SW suffix is 0.
-                if ref_bases
-                    .last()
-                    .zip(alt_bases.last())
-                    .is_some_and(|(a, b)| base_eq(*a, *b))
-                {
-                    matching_suffix = 1.min(last_el_len);
-                } else {
-                    return Err("matching_suffix_zero");
-                }
             }
         } else if matching_suffix == 0 {
             return Err("matching_suffix_zero");
@@ -1633,20 +1584,7 @@ impl AssemblyGraph {
         match planned {
             Ok(plan) => {
                 if !self.has_edge(plan.from, plan.to) {
-                    self.add_dangling_recovery_edge(plan.from, plan.to, params.dangling_java_exact);
-                }
-                // Java `mergeDanglingTail` is `addEdge` only. Recording `path_bases` as a
-                // `DanglingMergeHaplotype` is an ASM-1 EventMap workaround, not GATK 4.4.
-                // 6R.164: Java-exact recovery produces graph structure, not a standalone haplotype.
-                if !params.dangling_java_exact {
-                    let has_indel = plan.cigar.elements.iter().any(|e| e.operator.is_indel());
-                    if has_indel || plan.alt_bases != plan.ref_path_bases {
-                        self.dangling_merge_haps.push(DanglingMergeHaplotype {
-                            alt_bases: plan.alt_bases,
-                            cigar: plan.cigar,
-                            alignment_start_hap_wrt_ref: 0,
-                        });
-                    }
+                    self.add_dangling_recovery_edge(plan.from, plan.to);
                 }
                 true
             }
@@ -1737,17 +1675,8 @@ impl AssemblyGraph {
         }
         let min_vertices = params.min_dangling_branch_length + 1;
         let give_up = !params.recover_all_dangling_branches;
-        let mut alt_path =
-            self.find_path_downwards_to_ref(source, params.min_prune_factor, give_up);
+        let alt_path = self.find_path_downwards_to_ref(source, params.min_prune_factor, give_up);
         // Same as tails: non-GATK head walk retries are ASM-1/P12 only.
-        if !params.dangling_java_exact {
-            if alt_path.as_ref().is_none_or(|p| p.len() < min_vertices) && give_up {
-                alt_path = self.find_path_downwards_to_ref(source, params.min_prune_factor, false);
-            }
-            if alt_path.as_ref().is_none_or(|p| p.len() < min_vertices) {
-                alt_path = self.find_path_downwards_to_ref(source, 0, false);
-            }
-        }
         let Some(mut alt_path) = alt_path else {
             return Err("no_alt_path");
         };
@@ -1926,7 +1855,7 @@ impl AssemblyGraph {
         match planned {
             Ok((from, to)) => {
                 if !self.has_edge(from, to) {
-                    self.add_dangling_recovery_edge(from, to, params.dangling_java_exact);
+                    self.add_dangling_recovery_edge(from, to);
                 }
                 true
             }
@@ -1935,13 +1864,9 @@ impl AssemblyGraph {
         }
     }
 
-    /// GATK `addEdge` weight for dangling recovery (1) vs ASM-1 spine boost.
-    fn add_dangling_recovery_edge(&mut self, from: usize, to: usize, java_exact: bool) {
-        if java_exact {
-            self.add_edge_support(from, to, 1);
-        } else {
-            self.add_merged_edge(from, to, 1, false);
-        }
+    /// GATK `addEdge` weight for dangling recovery (1).
+    fn add_dangling_recovery_edge(&mut self, from: usize, to: usize) {
+        self.add_edge_support(from, to, 1);
     }
 
     /// Tail candidates for parity stage dumps (`outDegree==0 && inDegree>0 && !refSink`).
@@ -1980,141 +1905,72 @@ impl AssemblyGraph {
         let mut heads_attempted = 0u32;
         let mut heads_recovered = 0u32;
 
-        if params.dangling_java_exact {
-            let sinks: Vec<usize> = (0..self.node_count())
-                .filter(|&v| self.outgoing_nodes(v).is_empty() && !self.is_ref_sink(v))
+        let sinks: Vec<usize> = (0..self.node_count())
+            .filter(|&v| self.outgoing_nodes(v).is_empty() && !self.is_ref_sink(v))
+            .collect();
+        crate::runtime_config::rss_trace_checkpoint(
+            "rt_dangling_tails_begin",
+            &format!("sinks={}", sinks.len()),
+        );
+        for (i, &v) in sinks.iter().enumerate() {
+            tails_attempted += 1;
+            if self.recover_dangling_tail(v, params) {
+                tails_recovered += 1;
+            }
+            if i == 0 || i + 1 == sinks.len() || (i + 1) % 8 == 0 {
+                crate::runtime_config::rss_trace_checkpoint(
+                    "rt_dangling_tail",
+                    &format!("i={}/{} v={v}", i + 1, sinks.len()),
+                );
+            }
+        }
+        crate::runtime_config::rss_trace_checkpoint(
+            "rt_dangling_tails_done",
+            &format!("attempted={tails_attempted} recovered={tails_recovered}"),
+        );
+        if params.recover_dangling_heads {
+            let sources: Vec<usize> = (0..self.node_count())
+                .filter(|&v| {
+                    self.incoming_count(v) == 0
+                        && !self.outgoing_nodes(v).is_empty()
+                        && !self.is_ref_source_vertex(v)
+                })
                 .collect();
             crate::runtime_config::rss_trace_checkpoint(
-                "rt_dangling_tails_begin",
-                &format!("sinks={}", sinks.len()),
+                "rt_dangling_heads_begin",
+                &format!("sources={}", sources.len()),
             );
-            for (i, &v) in sinks.iter().enumerate() {
-                tails_attempted += 1;
-                if self.recover_dangling_tail(v, params) {
-                    tails_recovered += 1;
+            for (i, &v) in sources.iter().enumerate() {
+                heads_attempted += 1;
+                if self.recover_dangling_head(v, params) {
+                    heads_recovered += 1;
                 }
-                if i == 0 || i + 1 == sinks.len() || (i + 1) % 8 == 0 {
+                if i == 0 || i + 1 == sources.len() || (i + 1) % 8 == 0 {
                     crate::runtime_config::rss_trace_checkpoint(
-                        "rt_dangling_tail",
-                        &format!("i={}/{} v={v}", i + 1, sinks.len()),
+                        "rt_dangling_head",
+                        &format!("i={}/{} v={v}", i + 1, sources.len()),
                     );
                 }
             }
             crate::runtime_config::rss_trace_checkpoint(
-                "rt_dangling_tails_done",
-                &format!("attempted={tails_attempted} recovered={tails_recovered}"),
+                "rt_dangling_heads_done",
+                &format!("attempted={heads_attempted} recovered={heads_recovered}"),
             );
-            if params.recover_dangling_heads {
-                let sources: Vec<usize> = (0..self.node_count())
-                    .filter(|&v| {
-                        self.incoming_count(v) == 0
-                            && !self.outgoing_nodes(v).is_empty()
-                            && !self.is_ref_source_vertex(v)
-                    })
-                    .collect();
-                crate::runtime_config::rss_trace_checkpoint(
-                    "rt_dangling_heads_begin",
-                    &format!("sources={}", sources.len()),
-                );
-                for (i, &v) in sources.iter().enumerate() {
-                    heads_attempted += 1;
-                    if self.recover_dangling_head(v, params) {
-                        heads_recovered += 1;
-                    }
-                    if i == 0 || i + 1 == sources.len() || (i + 1) % 8 == 0 {
-                        crate::runtime_config::rss_trace_checkpoint(
-                            "rt_dangling_head",
-                            &format!("i={}/{} v={v}", i + 1, sources.len()),
-                        );
-                    }
-                }
-                crate::runtime_config::rss_trace_checkpoint(
-                    "rt_dangling_heads_done",
-                    &format!("attempted={heads_attempted} recovered={heads_recovered}"),
-                );
-            }
-            self.cleanup_isolated_nodes();
-            crate::runtime_config::rss_trace_checkpoint(
-                "rt_dangling_cleanup_done",
-                &format!("nodes={} edges={}", self.node_count(), self.edge_count()),
-            );
-            return Ok(DanglingRecoverySummary {
-                edges_before,
-                edges_after: self.edge_count(),
-                tails_attempted,
-                tails_recovered,
-                heads_attempted,
-                heads_recovered,
-                edges_merged: tails_recovered + heads_recovered,
-            });
         }
-
-        // Repeat until a pass adds no merges: earlier tail merges can lengthen later alt paths (ASM-1).
-        const MAX_DANGLING_PASSES: usize = 8;
-        let mut tail_sinks_seen = HashSet::new();
-        let mut tail_sinks_recovered = HashSet::new();
-        for _ in 0..MAX_DANGLING_PASSES {
-            let mut pass_merges = 0u32;
-            let mut sinks: Vec<usize> = (0..self.node_count())
-                .filter(|&v| self.outgoing_nodes(v).is_empty() && !self.is_ref_sink(v))
-                .collect();
-            sinks.sort_by(|&a, &b| {
-                self.heaviest_incoming(a)
-                    .map(|(_, w)| w)
-                    .unwrap_or(0)
-                    .cmp(&self.heaviest_incoming(b).map(|(_, w)| w).unwrap_or(0))
-                    .reverse()
-            });
-            for v in sinks {
-                if tail_sinks_seen.insert(v) {
-                    tails_attempted += 1;
-                }
-                if self.recover_dangling_tail(v, params) {
-                    if tail_sinks_recovered.insert(v) {
-                        tails_recovered += 1;
-                    }
-                    pass_merges += 1;
-                }
-            }
-            if pass_merges == 0 {
-                break;
-            }
-        }
-
-        if params.recover_dangling_heads {
-            for _ in 0..MAX_DANGLING_PASSES {
-                let mut pass_merges = 0u32;
-                let sources: Vec<usize> = (0..self.node_count())
-                    .filter(|&v| {
-                        self.incoming_count(v) == 0
-                            && !self.outgoing_nodes(v).is_empty()
-                            && !self.is_ref_source_vertex(v)
-                    })
-                    .collect();
-                for v in sources {
-                    heads_attempted += 1;
-                    if self.recover_dangling_head(v, params) {
-                        heads_recovered += 1;
-                        pass_merges += 1;
-                    }
-                }
-                if pass_merges == 0 {
-                    break;
-                }
-            }
-        }
-
         self.cleanup_isolated_nodes();
-        let edges_after = self.edge_count();
-        Ok(DanglingRecoverySummary {
+        crate::runtime_config::rss_trace_checkpoint(
+            "rt_dangling_cleanup_done",
+            &format!("nodes={} edges={}", self.node_count(), self.edge_count()),
+        );
+        return Ok(DanglingRecoverySummary {
             edges_before,
-            edges_after,
+            edges_after: self.edge_count(),
             tails_attempted,
             tails_recovered,
             heads_attempted,
             heads_recovered,
             edges_merged: tails_recovered + heads_recovered,
-        })
+        });
     }
 
     /// Test-only: same loops as `dangling_java_exact` in [`Self::recover_dangling_branches`],
@@ -2175,76 +2031,6 @@ impl AssemblyGraph {
             heads_recovered,
             edges_merged: tails_recovered + heads_recovered,
         })
-    }
-}
-
-/// Inject ASM-1 dangling merge haps into the assembly haplotype list (graph-only EventMap path).
-///
-/// Java-exact assembly (`dangling_java_exact`) must not call this: GATK
-/// `mergeDanglingTail` only `addEdge`s; haplotypes come from `findBestPaths`.
-pub fn apply_dangling_merge_haplotypes(
-    haplotypes: &mut Vec<crate::haplotype::Haplotype>,
-    ref_hap: &crate::haplotype::Haplotype,
-    merges: &[DanglingMergeHaplotype],
-    ref_bytes: &[u8],
-    sw: &SwParameters,
-) {
-    use crate::haplotype::Haplotype;
-    use crate::haplotype_cigar::calculate_haplotype_cigar_for_assembly_with_offset;
-    for h in haplotypes.iter_mut() {
-        if h.is_reference || h.bases != ref_bytes {
-            continue;
-        }
-        for m in merges {
-            let has_indel = m.cigar.elements.iter().any(|e| e.operator.is_indel());
-            if has_indel && m.alt_bases != ref_bytes {
-                // CLONE: needed because haplotype owns base string.
-                h.bases = m.alt_bases.clone();
-                // CLONE: needed because haplotype owns CIGAR.
-                h.cigar = Some(m.cigar.clone());
-                h.alignment_start_hap_wrt_ref = m.alignment_start_hap_wrt_ref;
-                break;
-            }
-        }
-    }
-    for m in merges {
-        if m.alt_bases.is_empty() {
-            continue;
-        }
-        if haplotypes
-            .iter()
-            .any(|h| !h.is_reference && h.bases == m.alt_bases)
-        {
-            continue;
-        }
-        let has_indel = m.cigar.elements.iter().any(|e| e.operator.is_indel());
-        if !has_indel && m.alt_bases == ref_bytes {
-            continue;
-        }
-        // CLONE: needed because haplotype constructor takes owned bases.
-        let mut h = Haplotype::new(m.alt_bases.clone(), false);
-        // CLONE: needed because haplotype owns CIGAR.
-        h.cigar = Some(m.cigar.clone());
-        h.alignment_start_hap_wrt_ref = m.alignment_start_hap_wrt_ref;
-        h.score = 25.0;
-        // Merge CIGAR already comes from dangling recovery SW — only re-SW when
-        // it lacks I/D (equal-length / Match-only) and we still need an indel cigar.
-        if !has_indel {
-            if let Some(ref_cigar) = ref_hap.cigar.as_ref() {
-                if let Some(assy) = calculate_haplotype_cigar_for_assembly_with_offset(
-                    ref_bytes,
-                    &h.bases,
-                    ref_cigar.reference_length(),
-                    sw,
-                ) {
-                    if assy.cigar.elements.iter().any(|e| e.operator.is_indel()) {
-                        h.cigar = Some(assy.cigar);
-                        h.alignment_start_hap_wrt_ref = assy.alignment_start_hap_wrt_ref;
-                    }
-                }
-            }
-        }
-        haplotypes.push(h);
     }
 }
 

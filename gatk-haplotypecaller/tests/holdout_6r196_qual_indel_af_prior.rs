@@ -10,7 +10,7 @@ use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::path::{Path, PathBuf};
 
@@ -143,20 +143,10 @@ fn holdout_6r196_qual_indel_af_prior() {
     )
     .expect("tg call")
     .expect("tg outcome");
-    let ag_emitted = try_emit_call_region_variants(
-        covering_ag,
-        &ag_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("ag emit");
-    let tg_emitted = try_emit_call_region_variants(
-        covering_tg,
-        &tg_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("tg emit");
+    let ag_emitted =
+        try_emit_call_region_variants(covering_ag, &ag_outcome, "NA12878").expect("ag emit");
+    let tg_emitted =
+        try_emit_call_region_variants(covering_tg, &tg_outcome, "NA12878").expect("tg emit");
     let ag_rec = ag_emitted
         .iter()
         .find(|r| r.position == CLOSED_AG && r.reference == "A")

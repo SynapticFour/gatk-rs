@@ -153,8 +153,7 @@ fn build_seqgraph() -> SeqGraph {
     .expect("pad ref");
     let graph_ref = create_graph_reference_read(&padded_ref, &java_bounds, &dict);
     let graph_reads = records_to_assembly_reads(&assembled.finalized_reads);
-    let mut assembler = args.assemble.assembler.clone();
-    assembler.dangling_java_exact = true;
+    let assembler = args.assemble.assembler.clone();
     let rt = build_threading_graph_for_seq_assembly(
         &graph_ref,
         &graph_reads,

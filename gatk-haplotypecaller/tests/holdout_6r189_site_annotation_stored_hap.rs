@@ -11,7 +11,7 @@ use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -156,9 +156,7 @@ fn holdout_6r189_site_annotation_stored_hap() {
     assert_eq!(target.genotype.format.pl_as_i32(), vec![90, 6, 0]);
     assert_eq!(target.genotype.format.gq.as_i32(), 6);
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "NA12878").expect("emit");
     let closed_rec = emitted
         .iter()
         .find(|r| r.position == CLOSED_SNP && r.reference == "G")
@@ -230,13 +228,8 @@ fn holdout_6r189_site_annotation_stored_hap() {
         .map(|c| c.read_index.get())
         .collect();
     assert_eq!(tg_ann.len(), 1, "6R.186 n=1 stays");
-    let tg_emitted = try_emit_call_region_variants(
-        tg_covering,
-        &tg_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("tg emit");
+    let tg_emitted =
+        try_emit_call_region_variants(tg_covering, &tg_outcome, "NA12878").expect("tg emit");
     let indel = tg_emitted
         .iter()
         .find(|r| r.position == CLOSED_INDEL && r.reference == "TTC")

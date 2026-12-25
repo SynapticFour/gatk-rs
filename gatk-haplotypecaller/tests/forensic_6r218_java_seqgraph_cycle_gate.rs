@@ -28,7 +28,6 @@ use gatk_haplotypecaller::{
     traverse_assembly_region_walker, try_emit_call_region_variants, AssemblyRead,
     AssemblyRegionCallDisposition, CallRegionArgs, Cigar, Haplotype, HaplotypeCallerEngine,
     ReadFilterParams, ReadThreadingAssemblerArgs, WalkerTraversalConfig,
-    DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -463,9 +462,7 @@ fn forensic_6r218_live_java_seqgraph_cycle_gate() {
     kv("java_pl", "69,0,2140");
     kv("rust_gq", format!("{gq:?}"));
     kv("java_gq", "69");
-    let emitted =
-        try_emit_call_region_variants(region, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .unwrap_or_default();
+    let emitted = try_emit_call_region_variants(region, &outcome, "SAMPLE").unwrap_or_default();
     let rec = emitted
         .iter()
         .find(|r| r.position == TARGET && r.reference == "G")

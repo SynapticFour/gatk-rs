@@ -797,12 +797,7 @@ fn process_one_region_vcf(
                 HaplotypeCallerEngine::call_region_mut(region, dict, reference_fasta, args)?
             {
                 let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
-                for rec in try_emit_call_region_variants_raw_qd(
-                    region,
-                    &outcome,
-                    sample_name,
-                    stand_emit_confidence,
-                )? {
+                for rec in try_emit_call_region_variants_raw_qd(region, &outcome, sample_name)? {
                     if let Some(e) = emitted.as_mut() {
                         // CLONE: needed because owned element into collection.
                         e.push(rec.clone());
@@ -902,9 +897,7 @@ fn process_one_region_gvcf(
                 return Ok(());
             };
             let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
-            for rec in
-                try_emit_call_region_variants(region, &outcome, sample_name, stand_emit_confidence)?
-            {
+            for rec in try_emit_call_region_variants(region, &outcome, sample_name)? {
                 gvcf_collector.add_variant_position(&rec.chromosome, rec.position);
                 if let Some(e) = emitted.as_mut() {
                     // CLONE: needed because owned element into collection.

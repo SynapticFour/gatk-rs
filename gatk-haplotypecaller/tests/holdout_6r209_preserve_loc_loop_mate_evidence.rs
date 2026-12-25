@@ -14,7 +14,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::coverage_evidence_count;
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use rust_htslib::bam::Record;
 use std::collections::BTreeSet;
@@ -314,8 +314,7 @@ fn holdout_6r209_preserve_loc_loop_mate_evidence() {
 
     let emit = |region: &gatk_haplotypecaller::AssemblyRegion,
                 o: &gatk_haplotypecaller::CallRegionOutcome| {
-        try_emit_call_region_variants(region, o, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit")
+        try_emit_call_region_variants(region, o, "NA12878").expect("emit")
     };
     let ag_rec = emit(covering_ag, &ag_outcome)
         .into_iter()

@@ -67,7 +67,6 @@ impl ReadErrorCorrectionArgs {
 
 /// HC defaults for the parity / E2E assembly slice (`HcFullParityGateDump` / `HaplotypeCallerEngine`).
 /// # Invariants
-/// Production/`strict_java_assembly` disables P12 materialize/inject at assemble time.
 /// Nested assembler + error-correction configs must be mutually consistent.
 /// # Ownership
 /// Owns nested assembler args, given alleles, and pileup-detection config.
@@ -85,10 +84,8 @@ pub struct AssembleReadsArgs {
     pub correct_overlapping_base_qualities: bool,
     /// GATK `givenAlleles` / `-alleles` (see [`crate::given_alleles`]).
     pub given_alleles: Vec<crate::given_alleles::GatkGivenAllele>,
-    /// N1: read-pileup supplement when graph assembly is ref-only.
+    /// GATK `PileupDetectionArgumentCollection` (default: off).
     pub pileup_detection: PileupDetectionConfig,
-    /// `CallRegionMode::StrictJava` — no P12 materialize/inject at assemble time.
-    pub strict_java_assembly: bool,
 }
 
 impl Default for AssembleReadsArgs {
@@ -99,7 +96,6 @@ impl Default for AssembleReadsArgs {
             correct_overlapping_base_qualities: true,
             given_alleles: Vec::new(),
             pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
-            strict_java_assembly: true,
         }
     }
 }
@@ -113,7 +109,6 @@ impl AssembleReadsArgs {
             correct_overlapping_base_qualities: true,
             given_alleles: Vec::new(),
             pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
-            strict_java_assembly: false,
         };
         if assembly_profile == "sensitive" {
             args.assembler.kmer_sizes = vec![3, 5, 10];
@@ -169,7 +164,6 @@ fn normalize_production_haplotypes(
     reference: &AssemblyRead,
     region: &AssemblyRegion,
     dictionary: &SequenceDictionary,
-    strict_java_assembly: bool,
 ) {
     let full_ref = reference.bases.as_slice();
     let wrong_full_ref_stitch = |h: &crate::haplotype::Haplotype| {
@@ -193,10 +187,6 @@ fn normalize_production_haplotypes(
         crate::read_threading_assembler::MIN_HAPLOTYPE_REFERENCE_LENGTH,
     );
     crate::haplotype::normalize_ref_equivalent_haplotypes(&mut result.haplotypes, &ref_hap.bases);
-    if !strict_java_assembly {
-        crate::haplotype::collapse_dangling_tail_alt_duplicates(&mut result.haplotypes, &ref_hap);
-        crate::haplotype::sort_haplotypes_assembly_result_order(&mut result.haplotypes);
-    }
     result.status =
         if result.haplotypes.iter().any(|h| !h.is_reference) && result.haplotypes.len() > 1 {
             AssemblyStatus::AssembledSomeVariation
@@ -257,18 +247,9 @@ pub fn assemble_reads_with_finalized(
     let graph_ref = create_graph_reference_read(&reference, region, dictionary);
     let graph_ref_start = region.extended_start.get();
     let mut assembler = args.assembler.clone();
-    if args.strict_java_assembly {
-        assembler.dangling_java_exact = true;
-        assembler.padded_reference_start_1based = Some(graph_ref_start);
-    }
+    assembler.padded_reference_start_1based = Some(graph_ref_start);
     let mut result = assemble_from_ref_and_reads(&graph_ref, &reads, &assembler)?;
-    normalize_production_haplotypes(
-        &mut result,
-        &reference,
-        region,
-        dictionary,
-        args.strict_java_assembly,
-    );
+    normalize_production_haplotypes(&mut result, &reference, region, dictionary);
     // EventMap indexes `refHaplotype.getBases()` (padding 0). `createReferenceHaplotype`
     // stores alignment vs ±500 `fullReferenceWithPadding`; that offset is not an EventMap
     // index into the 430-ish bp haplotype.

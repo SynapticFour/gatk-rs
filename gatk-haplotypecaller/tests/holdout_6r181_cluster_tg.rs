@@ -10,7 +10,7 @@ use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::path::{Path, PathBuf};
 
@@ -137,9 +137,7 @@ fn holdout_6r181_cluster_tg() {
         "6R.186 attached per-variant annotation object"
     );
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "NA12878").expect("emit");
     let rec = emitted
         .iter()
         .find(|r| {
@@ -208,13 +206,8 @@ fn holdout_6r181_cluster_tg() {
     )
     .expect("closed call")
     .expect("closed outcome");
-    let closed_emitted = try_emit_call_region_variants(
-        closed_covering,
-        &closed_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("closed emit");
+    let closed_emitted = try_emit_call_region_variants(closed_covering, &closed_outcome, "NA12878")
+        .expect("closed emit");
     let closed_rec = closed_emitted
         .iter()
         .find(|r| r.position == CLOSED_SNP)

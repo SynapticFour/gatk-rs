@@ -4,11 +4,7 @@
 
 mod config;
 pub mod gatk_genotyping;
-mod semantics;
-pub use config::{
-    HcGenotypingConfig, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN, DEFAULT_STAND_EMIT_CONFIDENCE,
-};
-pub use semantics::GenotypingSemantics;
+pub use config::{HcGenotypingConfig, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN};
 
 use crate::event_map::VariationEvent;
 use crate::genotyping::{GenotypeFormatFields, HaplotypeLikelihoodAggregation};

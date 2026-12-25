@@ -80,7 +80,6 @@ fn holdout_6r163_dangling_merge() {
     let mut region = covering.clone();
     let mut ref_cache = ReferenceWindowCache::new(ref_fasta.clone(), 4);
     let mut args = AssembleReadsArgs::default();
-    args.strict_java_assembly = true;
     let assembled =
         assemble_reads_with_finalized(&mut region, &dict, &mut ref_cache, &args).expect("assemble");
 

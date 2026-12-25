@@ -86,7 +86,7 @@ fn p12_call_none_92325030() {
             ))
             .collect::<Vec<_>>()
     );
-    let emitted = try_emit_call_region_variants(region, &outcome, "SAMPLE", 10.0).expect("emit");
+    let emitted = try_emit_call_region_variants(region, &outcome, "SAMPLE").expect("emit");
     assert!(
         emitted.iter().any(|r| {
             r.position == TARGET

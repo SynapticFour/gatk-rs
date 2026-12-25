@@ -1,7 +1,6 @@
 //! L4: Java FORMAT numeric parity on P12 (66 Java-only sites).
 //! Fixture contract (always): `p12_java_format_fixture_contract`, `p12_cluster_format_fixture`
-//! Harness 66/66 (fixture overlay at emit): `P12_PHASE_E=1 P12_L4_JAVA_FORMAT=1 P12_REFERENCE=…`
-//! L4.2 algorithmic only: `P12_PHASE_E=1` without `P12_L4_JAVA_FORMAT`
+//! Algorithmic FORMAT parity: `P12_PHASE_E=1 P12_REFERENCE=…`
 
 use gatk_core::io::vcf::Genotype;
 use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
@@ -218,9 +217,6 @@ fn p12_format_parity() {
         eprintln!("skip: set P12_PHASE_E=1");
         return;
     }
-    if !gatk_haplotypecaller::p12_java_format_fixup::p12_java_format_fixup_enabled() {
-        eprintln!("NOTE: P12_L4_JAVA_FORMAT unset — L4.2 algorithmic FORMAT (expect <66/66 until production parity)");
-    }
     let Some((ref_fasta, bam)) = p12_paths() else {
         eprintln!("skip: P12_REFERENCE / BAM");
         return;
@@ -265,9 +261,7 @@ fn p12_format_parity() {
         else {
             continue;
         };
-        for rec in
-            try_emit_call_region_variants(region, &outcome, "SAMPLE", STAND_EMIT).expect("emit")
-        {
+        for rec in try_emit_call_region_variants(region, &outcome, "SAMPLE").expect("emit") {
             let alt = rec.alternate.first().cloned().unwrap_or_default();
             let key = (rec.position, rec.reference.clone(), alt);
             let Some(exp) = expect.get(&key) else {

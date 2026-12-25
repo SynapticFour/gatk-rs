@@ -1650,7 +1650,6 @@ mod tests {
         let graph_ref =
             crate::assembly_region_finalize::create_graph_reference_read(&reference, &cf, &dict);
         let mut assembler = args.assemble.assembler.clone();
-        assembler.dangling_java_exact = true;
         let allow_lc =
             assembler.dont_increase_kmer_sizes_for_cycles || assembler.allow_low_complexity_graphs;
         let allow_nu = assembler.allow_non_unique_kmers_in_ref;
@@ -1723,7 +1722,6 @@ mod tests {
         let graph_ref =
             crate::assembly_region_finalize::create_graph_reference_read(&reference, &cf, &dict);
         let mut assembler = args.assemble.assembler.clone();
-        assembler.dangling_java_exact = true;
         let graph = crate::read_threading_assembler::build_threading_graph_for_seq_assembly(
             &graph_ref, &reads, 25, &assembler, false, false,
         )

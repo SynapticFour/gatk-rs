@@ -173,3 +173,9 @@ mod tests {
         assert_eq!(pin.pos(), 22);
     }
 }
+
+/// Wrap an owned record list (test helper).
+#[cfg(test)]
+pub(crate) fn share_records(records: Vec<bam::Record>) -> Vec<SharedBamRecord> {
+    records.into_iter().map(share_record).collect()
+}

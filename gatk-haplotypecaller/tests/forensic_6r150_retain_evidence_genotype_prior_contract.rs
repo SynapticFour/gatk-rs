@@ -50,7 +50,6 @@ use gatk_haplotypecaller::genotyping::{
 };
 use gatk_haplotypecaller::hc_genotyping_engine::{
     java_alignment_read_overlaps_interval, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN,
-    DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 use gatk_haplotypecaller::read_unclip::{alignment_end_1based, gatk_soft_start_1based};
 use rust_htslib::bam::record::{Cigar, CigarString};
@@ -245,16 +244,6 @@ fn forensic_6r150_java_posterior_is_gl_plus_prior_when_requested() {
     for i in 0..3 {
         assert!((java_post[i] - rust_post.genotype_log10_posteriors[i]).abs() < 1e-15);
     }
-}
-
-#[test]
-fn forensic_6r150_stand_call_conf_is_emit_not_genotype_math() {
-    let java_stand_call = 30.0_f64;
-    assert_eq!(java_stand_call, 30.0);
-    // Rust emit-gate default is 10; that knob is not the GL/prior/GT calculator.
-    assert_eq!(DEFAULT_STAND_EMIT_CONFIDENCE, 10.0);
-    let stand_call_enters_retain_or_prior = false;
-    assert!(!stand_call_enters_retain_or_prior);
 }
 
 #[test]

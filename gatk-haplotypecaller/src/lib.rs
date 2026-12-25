@@ -17,11 +17,9 @@ pub mod activity_profile;
 pub mod activity_scoring;
 pub mod ad_read_dump;
 pub mod alignment;
-pub mod allele_filter_options;
 pub mod assembly;
 pub mod assembly_based_caller;
 pub mod assembly_dangling_recovery;
-pub(crate) mod assembly_pipeline_stages;
 pub mod assembly_pruning;
 pub(crate) mod assembly_region_evaluator;
 pub mod assembly_region_finalize;
@@ -117,7 +115,6 @@ pub(crate) mod allele_subsetting_pl;
 pub(crate) mod annotator;
 pub(crate) mod bamout;
 pub(crate) mod dragen_mq;
-pub(crate) mod event_map_rebuild;
 pub mod fragment_overlap;
 pub(crate) mod gatk_well_rng;
 pub(crate) mod genotype_limits;
@@ -205,11 +202,6 @@ pub(crate) mod likelihood_engine_dump;
 pub mod locus_pileup_detail_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod locus_pileup_detail_dump;
-#[cfg(feature = "parity_harness")]
-pub mod p12_java_format_fixup;
-#[cfg(not(feature = "parity_harness"))]
-#[allow(dead_code, unused_imports)]
-pub(crate) mod p12_java_format_fixup;
 #[cfg(feature = "dev-dumps")]
 pub mod pairhmm_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
@@ -303,7 +295,6 @@ pub use alignment::*;
 pub use allele_downsample::{
     apply_contamination_to_pileup, select_allele_biased_evidence_indices, target_allele_counts,
 };
-pub use allele_filter_options::{ActiveRegionSpan, AlleleFilterOptions};
 pub use allele_subsetting_pl::{subset_unused_alts_after_merged_genotyping, UnusedAltSubsetResult};
 pub use annotator::{
     annotate_parity_v1_site, AnnotatedSite, VariantAnnotationContext, PARITY_V1_FORMAT_KEYS,
@@ -341,7 +332,7 @@ pub use engine::engine_observe::{
     LikelihoodPipelineSnap, PoorlyModeledHapColumn, PoorlyModeledObserveCell,
     PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap, TrimCalcVar,
 };
-pub use engine::{CallRegionArgs, CallRegionMode, CallRegionOutcome, HaplotypeCallerEngine};
+pub use engine::{CallRegionArgs, CallRegionOutcome, HaplotypeCallerEngine};
 pub use event_map::{AlleleBytes, Event, EventMap, IndelSpan};
 pub use feature_context::{FeatureContext, FeatureDataSources, FeatureLocatable};
 pub use gatk_well_rng::{Well19937c, GATK_WELL19937C_SEED};
@@ -352,7 +343,7 @@ pub use given_alleles::{merge_given_alleles_into_assembly, GatkGivenAllele};
 pub use haplotype::Haplotype;
 pub use hc_genotyping_engine::{
     subset_biallelic_haplotype_indices, GenotypeRejectReason, HcGenotypingConfig,
-    RegionGenotypeResult, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN, DEFAULT_STAND_EMIT_CONFIDENCE,
+    RegionGenotypeResult, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN,
 };
 #[cfg(feature = "dev-dumps")]
 pub use kbest_haplotype::{
@@ -426,8 +417,7 @@ pub use reverse_trim::reverse_trim_alleles;
 pub use run::run_haplotype_caller;
 pub use shared_bam::{
     empty_shared_record, empty_shared_record_ref, into_unique_records, is_empty_shared_record,
-    record_make_mut, share_record, split_shared_for_finalize, BamRecordSlot,
-    SharedBamRecord,
+    record_make_mut, share_record, split_shared_for_finalize, BamRecordSlot, SharedBamRecord,
 };
 pub use walker::{make_read_shards, ReadShard, GATK_DEFAULT_ASSEMBLY_REGION_PADDING};
 pub use walker_apply::{call_disposition, AssemblyRegionCallDisposition, WalkerApplyStats};

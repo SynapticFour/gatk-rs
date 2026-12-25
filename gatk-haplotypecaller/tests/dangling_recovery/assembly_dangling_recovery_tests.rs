@@ -413,7 +413,6 @@ fn six_r34_existing_dangling_unit_graphs_decision_parity() {
         );
         let mut p = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
         p.min_dangling_branch_length = 1;
-        p.dangling_java_exact = true;
         cases.push(("k3_tail", g, p));
     }
     {
@@ -425,7 +424,6 @@ fn six_r34_existing_dangling_unit_graphs_decision_parity() {
         let mut p = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
         p.min_dangling_branch_length = 4;
         p.recover_all_dangling_branches = true;
-        p.dangling_java_exact = true;
         cases.push(("forked_tails", g, p));
     }
     {
@@ -444,7 +442,6 @@ fn six_r34_existing_dangling_unit_graphs_decision_parity() {
         g.add_edge_support(x, y, 2);
         g.add_edge_support(y, z, 2);
         let mut p = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
-        p.dangling_java_exact = true;
         p.min_dangling_branch_length = 1;
         cases.push(("disconnected_island", g, p));
     }
@@ -723,7 +720,6 @@ fn six_r35_existing_dangling_unit_graphs_holdout_scan() {
         );
         let mut p = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
         p.min_dangling_branch_length = 1;
-        p.dangling_java_exact = true;
         cases.push(("k3_tail", g, p));
     }
     {
@@ -735,7 +731,6 @@ fn six_r35_existing_dangling_unit_graphs_holdout_scan() {
         let mut p = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
         p.min_dangling_branch_length = 4;
         p.recover_all_dangling_branches = true;
-        p.dangling_java_exact = true;
         cases.push(("forked_tails", g, p));
     }
     {
@@ -754,7 +749,6 @@ fn six_r35_existing_dangling_unit_graphs_holdout_scan() {
         g.add_edge_support(x, y, 2);
         g.add_edge_support(y, z, 2);
         let mut p = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
-        p.dangling_java_exact = true;
         p.min_dangling_branch_length = 1;
         cases.push(("disconnected_island", g, p));
     }
@@ -923,25 +917,6 @@ fn longest_suffix_match_matches_gatk_examples() {
 }
 
 #[test]
-fn dangling_java_exact_single_pass_matches_gatk_edge_count() {
-    let mut graph = build_pruned_ref_graph(
-        "ACGTTGCATCG",
-        &["ACGTTGCATCG", "ACGTTGCATCG", "ACGTTGCATCA", "ACGTTGCATCA"],
-    );
-    let mut params = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
-    params.min_dangling_branch_length = 1;
-    params.dangling_java_exact = true;
-    let summary = graph.recover_dangling_branches(&params).unwrap();
-    assert!(summary.tails_attempted >= 1);
-    // This fixture needs ASM-1 suffix rescue for a merge; GATK-exact mode correctly skips it.
-    assert_eq!(summary.tails_recovered, 0);
-    let mut multi = params;
-    multi.dangling_java_exact = false;
-    let multi_summary = graph.recover_dangling_branches(&multi).unwrap();
-    assert_eq!(multi_summary.tails_recovered, 1);
-}
-
-#[test]
 fn dangling_tail_recovery_attempts_alt_sink() {
     let mut graph = build_pruned_ref_graph(
         "ACGTTGCATCG",
@@ -951,8 +926,9 @@ fn dangling_tail_recovery_attempts_alt_sink() {
     dangling.min_dangling_branch_length = 1;
     let summary = graph.recover_dangling_branches(&dangling).unwrap();
     assert!(summary.tails_attempted >= 1);
-    // Java idempotent `addEdge` → `edge_exists` counts as tail recovered (ASM-1).
-    assert_eq!(summary.tails_recovered, 1);
+    // GATK `mergeDanglingTail`: the alt tail ends in a mismatch (A vs G), so
+    // `longestSuffixMatch` is 0 and the branch is not merged (`return 0`).
+    assert_eq!(summary.tails_recovered, 0);
 }
 
 #[test]
@@ -1018,44 +994,6 @@ fn reference_path_from_breaks_on_cycle() {
         path.len()
     );
     assert_eq!(path[0], a);
-}
-
-#[test]
-fn disconnected_alt_island_not_attached_by_either_dangling_java_exact() {
-    let mut g = AssemblyGraph::new(3).expect("k=3");
-    let a = g.ensure_node(b"AAA");
-    let b = g.ensure_node(b"AAB");
-    let c = g.ensure_node(b"ABC");
-    g.add_edge_support(a, b, 4);
-    g.add_edge_support(b, c, 4);
-    g.ref_edges.insert((a, b));
-    g.ref_edges.insert((b, c));
-    g.ref_nodes.extend([a, b, c]);
-    let x = g.ensure_node(b"TTT");
-    let y = g.ensure_node(b"TTA");
-    let z = g.ensure_node(b"TAC");
-    g.add_edge_support(x, y, 2);
-    g.add_edge_support(y, z, 2);
-    for exact in [true, false] {
-        let mut g = g.clone();
-        let mut params = DanglingRecoveryParams::gatk_haplotype_caller_defaults();
-        params.dangling_java_exact = exact;
-        params.min_dangling_branch_length = 1;
-        let summary = g.recover_dangling_branches(&params).unwrap();
-        assert_eq!(
-            summary.heads_recovered, 0,
-            "disconnected island must not head-merge exact={exact}"
-        );
-        assert_eq!(
-            summary.tails_recovered, 0,
-            "disconnected island must not tail-merge exact={exact}"
-        );
-        let still_disconnected = g.incoming_count(x) == 0 && g.outgoing_nodes(z).is_empty();
-        assert!(
-            still_disconnected,
-            "island endpoints must stay detached exact={exact}"
-        );
-    }
 }
 
 #[test]

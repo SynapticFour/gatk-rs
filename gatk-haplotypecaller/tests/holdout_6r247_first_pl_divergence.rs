@@ -14,7 +14,6 @@ use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs,
     HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_CALL_CONF,
-    DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 use std::path::{Path, PathBuf};
 
@@ -118,9 +117,7 @@ fn holdout_6r247_first_pl_divergence() {
     )
     .expect("call")
     .expect("Some");
-    let recs =
-        try_emit_call_region_variants(region, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .unwrap_or_default();
+    let recs = try_emit_call_region_variants(region, &outcome, "SAMPLE").unwrap_or_default();
     let emitted = recs
         .iter()
         .find(|r| {

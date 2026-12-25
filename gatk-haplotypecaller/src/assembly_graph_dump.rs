@@ -230,7 +230,6 @@ pub fn dump_assembly_graph_dangling_summary_tsv(
     dangling.min_dangling_branch_length = min_dangling_branch_length;
     dangling.recover_dangling_heads = recover_dangling_heads;
     // L2 E.4 compares to pinned Java `recoverDanglingTails` (single pass, no ASM-1 rescue).
-    dangling.dangling_java_exact = true;
     let summary = graph.recover_dangling_branches(&dangling)?;
     write_dangling_recovery_summary_tsv(&summary, out)
 }

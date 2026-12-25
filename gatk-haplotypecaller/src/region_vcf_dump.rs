@@ -4,9 +4,10 @@ use crate::engine::{CallRegionArgs, HaplotypeCallerEngine};
 use crate::genotyping::emit_genotype_format_fields;
 use crate::hc_genotyping_engine::{HcGenotypingConfig, RegionGenotypeResult};
 use crate::read_model::ReadFilterParams;
-use crate::region_vcf_emit::{
-    build_biallelic_variant_record, try_emit_call_region_variants, DEFAULT_STAND_EMIT_CONFIDENCE,
-};
+/// Diagnostic dump filter only (not part of HC emission).
+const DUMP_MIN_GQ: f64 = 10.0;
+
+use crate::region_vcf_emit::{build_biallelic_variant_record, try_emit_call_region_variants};
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
 use crate::walker_traversal::{
     flatten_assembly_regions, traverse_assembly_region_walker, WalkerTraversalConfig,
@@ -132,14 +133,9 @@ pub fn dump_call_region_vcf_tsv(
         else {
             continue;
         };
-        if let Some(rec) = try_emit_call_region_variants(
-            region,
-            &outcome,
-            "SAMPLE",
-            DEFAULT_STAND_EMIT_CONFIDENCE,
-        )?
-        .into_iter()
-        .next()
+        if let Some(rec) = try_emit_call_region_variants(region, &outcome, "SAMPLE")?
+            .into_iter()
+            .next()
         {
             emitted = Some(rec);
             break;
@@ -197,8 +193,7 @@ pub fn dump_variant_vcf_from_gl_ad_tsv(
         .and_then(|s| s.gt.as_ref())
         .map(|g| g.alleles.as_slice())
         .unwrap_or(&[]);
-    let emit = !matches!(gt, [0, 0])
-        && genotype.format.gq.as_i32() as f64 >= DEFAULT_STAND_EMIT_CONFIDENCE;
+    let emit = !matches!(gt, [0, 0]) && genotype.format.gq.as_i32() as f64 >= DUMP_MIN_GQ;
     write_variant_vcf_tsv(out, if emit { Some(&rec) } else { None })
 }
 
@@ -227,14 +222,9 @@ pub fn dump_call_region_format_tsv(
         else {
             continue;
         };
-        if let Some(rec) = try_emit_call_region_variants(
-            region,
-            &outcome,
-            "SAMPLE",
-            DEFAULT_STAND_EMIT_CONFIDENCE,
-        )?
-        .into_iter()
-        .next()
+        if let Some(rec) = try_emit_call_region_variants(region, &outcome, "SAMPLE")?
+            .into_iter()
+            .next()
         {
             emitted = Some(rec);
             break;
@@ -295,8 +285,7 @@ pub fn dump_variant_format_from_gl_ad_tsv(
         .and_then(|s| s.gt.as_ref())
         .map(|g| g.alleles.as_slice())
         .unwrap_or(&[]);
-    let emit = !matches!(gt, [0, 0])
-        && genotype.format.gq.as_i32() as f64 >= DEFAULT_STAND_EMIT_CONFIDENCE;
+    let emit = !matches!(gt, [0, 0]) && genotype.format.gq.as_i32() as f64 >= DUMP_MIN_GQ;
     write_variant_format_tsv(out, if emit { Some(&rec) } else { None })
 }
 
@@ -330,12 +319,7 @@ pub fn dump_region_calls_tsv(
         else {
             continue;
         };
-        let records = try_emit_call_region_variants(
-            region,
-            &outcome,
-            "SAMPLE",
-            DEFAULT_STAND_EMIT_CONFIDENCE,
-        )?;
+        let records = try_emit_call_region_variants(region, &outcome, "SAMPLE")?;
         for rec in &records {
             let s = rec.samples.first();
             let gt = s

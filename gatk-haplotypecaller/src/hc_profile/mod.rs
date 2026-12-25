@@ -7,11 +7,12 @@
 //! **Must never change genotype / emit results.** Timing and counters only.
 
 mod genotype;
+#[cfg(test)]
+pub use genotype::GenotypeSiteSample;
 mod pairhmm;
 mod report;
 mod stages;
 
-pub use genotype::GenotypeSiteSample;
 pub use pairhmm::PairHmmCallSample;
 pub use stages::Stage;
 

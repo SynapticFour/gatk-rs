@@ -13,7 +13,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::coverage_evidence_count;
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -159,13 +159,8 @@ fn holdout_6r219_ad_membership() {
     assert_eq!(target_call.genotype.format.ad_as_i32(), vec![42, 5]);
     assert_eq!(target_call.genotype.format.pl_as_i32(), vec![84, 0, 1738]);
     assert_eq!(target_call.genotype.format.dp.as_i32(), 47);
-    let emitted = try_emit_call_region_variants(
-        covering_target,
-        &target_outcome,
-        "SAMPLE",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("emit");
+    let emitted =
+        try_emit_call_region_variants(covering_target, &target_outcome, "SAMPLE").expect("emit");
     let target_rec = emitted
         .into_iter()
         .find(|r| r.position == TARGET && r.reference == "G")
@@ -207,13 +202,8 @@ fn holdout_6r219_ad_membership() {
         })
         .expect("6R.218 G/T");
     assert_eq!(closed_218.genotype.format.pl_as_i32(), vec![69, 0, 2140]);
-    let emitted_218 = try_emit_call_region_variants(
-        covering_218,
-        &closed_218_outcome,
-        "SAMPLE",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("emit 218");
+    let emitted_218 = try_emit_call_region_variants(covering_218, &closed_218_outcome, "SAMPLE")
+        .expect("emit 218");
     let sib = emitted_218
         .iter()
         .find(|r| r.position == SIB && r.reference == "G")

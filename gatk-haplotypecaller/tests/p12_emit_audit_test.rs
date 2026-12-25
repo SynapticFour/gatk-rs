@@ -83,8 +83,7 @@ fn p12_emit_audit() {
         if outcome.genotype.is_none() && outcome.genotyped_calls.is_empty() {
             no_genotype += 1;
         }
-        let recs =
-            try_emit_call_region_variants(region, &outcome, "SAMPLE", STAND_EMIT).expect("emit");
+        let recs = try_emit_call_region_variants(region, &outcome, "SAMPLE").expect("emit");
         if recs.is_empty() {
             if let Some(gt) = &outcome.genotype {
                 if (gt.format.gq.as_i32() as f64) < STAND_EMIT {

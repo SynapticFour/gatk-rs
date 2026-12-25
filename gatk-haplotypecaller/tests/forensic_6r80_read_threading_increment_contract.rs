@@ -292,8 +292,7 @@ fn live_c_continuation_is_ref_plus_matching_reads() {
         rust_c.len()
     );
 
-    let mut assembler = args.assemble.assembler.clone();
-    assembler.dangling_java_exact = true;
+    let assembler = args.assemble.assembler.clone();
     let rt = build_threading_graph_for_seq_assembly(
         &graph_ref,
         &graph_reads,

@@ -24,8 +24,7 @@ pub struct ReadLikelihoodRow {
     pub haplotype_log10_likelihoods: Vec<f64>,
 }
 
-impl ReadLikelihoodRow {
-}
+impl ReadLikelihoodRow {}
 
 /// Aggregated log10 likelihood sums over all reads for each haplotype.
 /// # Invariants

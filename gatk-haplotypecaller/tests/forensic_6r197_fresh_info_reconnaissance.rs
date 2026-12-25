@@ -17,7 +17,7 @@ use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -853,27 +853,12 @@ fn forensic_6r197_target_live_emit() {
         "6R.199: 2:92307403 attaches stored unique annotation_likelihoods n=6"
     );
 
-    let ag_emitted = try_emit_call_region_variants(
-        covering_ag,
-        &ag_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("ag emit");
-    let qual_emitted = try_emit_call_region_variants(
-        covering_qual,
-        &qual_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("qual emit");
-    let tg_emitted = try_emit_call_region_variants(
-        covering_tg,
-        &tg_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("tg emit");
+    let ag_emitted =
+        try_emit_call_region_variants(covering_ag, &ag_outcome, "NA12878").expect("ag emit");
+    let qual_emitted =
+        try_emit_call_region_variants(covering_qual, &qual_outcome, "NA12878").expect("qual emit");
+    let tg_emitted =
+        try_emit_call_region_variants(covering_tg, &tg_outcome, "NA12878").expect("tg emit");
     let ag_rec = ag_emitted
         .iter()
         .find(|r| r.position == CLOSED_AG.1 && r.reference == CLOSED_AG.2)

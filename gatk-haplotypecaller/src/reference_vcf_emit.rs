@@ -9,7 +9,7 @@
 use crate::assembly_region_iterator::AssemblyRegion;
 #[allow(unused_imports)]
 use crate::compatibility::p12_constants::*;
-use crate::engine::{CallRegionArgs, CallRegionOutcome, HaplotypeCallerEngine};
+use crate::engine::CallRegionOutcome;
 use crate::genotyping::{
     build_gvcf_blocks_hc_emit, decide_locus_emission, gvcf_block_to_record_fields, EmitMode,
     GvcfBlockRecordFields, ReferenceConfidenceLocus,
@@ -20,9 +20,8 @@ use crate::java_hc_site_semantics::*;
 use crate::locus_iterator::IntervalLocusIterator;
 use crate::read_model::{passes_hc_read_filters_with_header, ReadFilterParams};
 use crate::ref_confidence::{
-    reference_confidence_loci_for_active_call_none, reference_confidence_loci_for_active_region,
-    reference_confidence_loci_for_bam_gap_span, ClusterRcmEvidenceMode,
-    InactiveReferenceModelOutcome, ReferenceConfidenceConfig,
+    reference_confidence_loci_for_active_region, reference_confidence_loci_for_bam_gap_span,
+    ClusterRcmEvidenceMode, InactiveReferenceModelOutcome, ReferenceConfidenceConfig,
 };
 use crate::region_vcf_emit::try_emit_call_region_variants;
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
@@ -167,9 +166,9 @@ fn gvcf_block_fields_to_vcf_record(
 pub fn emitted_variant_starts_in_region(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
-    stand_emit_confidence: f64,
+    _stand_emit_confidence: f64,
 ) -> GatkResult<Vec<u64>> {
-    let records = try_emit_call_region_variants(region, outcome, "SAMPLE", stand_emit_confidence)?;
+    let records = try_emit_call_region_variants(region, outcome, "SAMPLE")?;
     let mut starts: Vec<u64> = records.iter().map(|r| r.position).collect();
     starts.sort_unstable();
     starts.dedup();
@@ -185,9 +184,9 @@ pub fn emitted_variant_starts_in_region(
 pub fn first_emitted_variant_start_in_region(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
-    stand_emit_confidence: f64,
+    _stand_emit_confidence: f64,
 ) -> GatkResult<Option<u64>> {
-    let records = try_emit_call_region_variants(region, outcome, "SAMPLE", stand_emit_confidence)?;
+    let records = try_emit_call_region_variants(region, outcome, "SAMPLE")?;
     Ok(records.iter().map(|r| r.position).min())
 }
 

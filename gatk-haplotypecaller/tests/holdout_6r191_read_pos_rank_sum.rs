@@ -15,7 +15,6 @@ use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
     HaplotypeCallerEngine, HcGenotypingConfig, ReadFilterParams, WalkerTraversalConfig,
-    DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -202,16 +201,9 @@ fn holdout_6r191_read_pos_rank_sum() {
     assert_eq!(refs.len(), 0);
     assert_eq!(alts.len(), 3);
 
-    let closed_emitted = try_emit_call_region_variants(
-        covering_closed,
-        &closed_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("closed emit");
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let closed_emitted = try_emit_call_region_variants(covering_closed, &closed_outcome, "NA12878")
+        .expect("closed emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "NA12878").expect("emit");
     let closed_ag_rec = closed_emitted
         .iter()
         .find(|r| r.position == CLOSED_AG && r.reference == "A")

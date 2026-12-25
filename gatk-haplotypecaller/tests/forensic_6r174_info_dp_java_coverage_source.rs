@@ -17,7 +17,7 @@ use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
     HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
-    DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN, DEFAULT_STAND_EMIT_CONFIDENCE,
+    DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN,
 };
 use rust_htslib::bam::Record;
 use std::collections::BTreeSet;
@@ -286,9 +286,7 @@ fn forensic_6r174_info_dp_java_coverage_source() {
         walker_filtered.to_string(),
     );
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "NA12878").expect("emit");
     let rec = emitted
         .iter()
         .find(|r| r.position == TARGET)
@@ -345,13 +343,7 @@ fn forensic_6r174_info_dp_java_coverage_source() {
     assert_eq!(call2.genotype.format.ad_as_i32(), vec![0, 3]);
     assert_eq!(call2.genotype.format.dp.as_i32(), 3);
     assert_eq!(call2.genotype.format.pl_as_i32(), vec![135, 9, 0]);
-    let emitted2 = try_emit_call_region_variants(
-        covering2,
-        &outcome2,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("emit2");
+    let emitted2 = try_emit_call_region_variants(covering2, &outcome2, "NA12878").expect("emit2");
     let rec2 = emitted2
         .iter()
         .find(|r| r.position == CLOSED)

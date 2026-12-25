@@ -15,7 +15,7 @@ use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::path::{Path, PathBuf};
 
@@ -204,9 +204,7 @@ fn forensic_6r172_live_target_format_and_fs_zero_preserved() {
     assert_eq!(call.genotype.format.pl_as_i32(), vec![135, 9, 0]);
     assert_eq!(call.genotype.format.gq.as_i32(), 9);
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "SAMPLE").expect("emit");
     let rec = emitted
         .iter()
         .find(|r| {

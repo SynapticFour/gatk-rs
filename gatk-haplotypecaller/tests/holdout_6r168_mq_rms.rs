@@ -13,7 +13,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::{
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::path::{Path, PathBuf};
 
@@ -138,9 +138,7 @@ fn holdout_6r168_mq_rms() {
     assert_eq!(n, 3);
     assert_eq!(sum_sq, 4859);
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "SAMPLE").expect("emit");
     let rec = emitted
         .iter()
         .find(|r| {

@@ -114,8 +114,6 @@ pub struct ReadThreadingAssemblerArgs {
     /// When set, prefer k-mer graphs that yield P12 cluster coupled EventMap sites.
     /// 1-based start of the padded graph reference (CIGAR refresh coordinates).
     pub padded_reference_start_1based: Option<u64>,
-    /// GATK-exact dangling: single pass, no ASM-1 tail suffix rescue (`strict_java_assembly`).
-    pub dangling_java_exact: bool,
 }
 
 impl Default for ReadThreadingAssemblerArgs {
@@ -144,7 +142,6 @@ impl Default for ReadThreadingAssemblerArgs {
             haplotype_to_reference_sw: SwParameters::gatk_haplotype_to_reference(),
             dangling_end_sw: DanglingRecoverySwParams::gatk_defaults(),
             padded_reference_start_1based: None,
-            dangling_java_exact: false,
         }
     }
 }
@@ -849,7 +846,6 @@ fn extract_rt_haplotypes_from_built_graph(
         ref_cigar_len,
         &args.haplotype_to_reference_sw,
     )?;
-    let _dangling = std::mem::take(&mut graph.dangling_merge_haps);
     // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
@@ -1057,7 +1053,6 @@ fn try_assemble_kmer(
         ref_cigar_len,
         &args.haplotype_to_reference_sw,
     )?;
-    let _dangling = std::mem::take(&mut graph.dangling_merge_haps);
     // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
@@ -1253,10 +1248,9 @@ fn build_threading_graph_core(
         crate::runtime_config::rss_trace_checkpoint(
             "rt_build_dangling_begin",
             &format!(
-                "kmer={kmer_size} nodes={} sinks={} java_exact={}",
+                "kmer={kmer_size} nodes={} sinks={}",
                 graph.node_count(),
-                sinks,
-                dangling.dangling_java_exact
+                sinks
             ),
         );
         let _ = graph.recover_dangling_branches(&dangling)?;

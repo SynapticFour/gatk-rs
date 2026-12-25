@@ -1,7 +1,5 @@
-//! Emit VCF variant records from a `call_region` outcome (production path).
-//! Applies [`crate::hc_emit_policy`] gates, optional HC site annotations, and (harness-only)
-//! Java FORMAT overlay via [`crate::p12_java_format_fixup`]. Default CLI emission does **not**
-//! require oracle TSV files.
+//! Emit VCF variant records from a `call_region` outcome (production path): exactly the calls
+//! made by `assignGenotypeLikelihoods` (`gatk_genotyping`), plus the HC site annotations.
 //! See `docs/ARCHITECTURE.md` stage 11.
 
 #![warn(clippy::unwrap_used, clippy::expect_used)]
@@ -12,7 +10,6 @@ use crate::genotyping::{
     best_pl_index, biallelic_genotype_index_from_pl, canonicalize_format_keys,
     diploid_genotype_alleles_from_pl_index,
 };
-use crate::haplotype::Haplotype;
 
 fn vcf_emit_key(
     contig: &str,
@@ -170,9 +167,6 @@ pub fn populate_hc_vcf_header_schema(header: &mut VcfHeader) {
         ),
     ];
 }
-
-/// Minimum GQ (phred) to emit a variant in assembly-region mode.
-pub const DEFAULT_STAND_EMIT_CONFIDENCE: f64 = 10.0;
 
 /// First 1-based position where haplotype sequences differ (shortest prefix alignment).
 pub fn first_differing_position_1based(
@@ -438,13 +432,11 @@ pub fn try_emit_call_region_variants(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
     sample_name: &str,
-    stand_emit_confidence: f64,
 ) -> GatkResult<Vec<VcfRecord>> {
     try_emit_call_region_variants_with_config(
         region,
         outcome,
         sample_name,
-        stand_emit_confidence,
         &HcGenotypingConfig::default(),
     )
 }
@@ -454,17 +446,9 @@ pub fn try_emit_call_region_variants_with_config(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
     sample_name: &str,
-    stand_emit_confidence: f64,
     genotyping_config: &HcGenotypingConfig,
 ) -> GatkResult<Vec<VcfRecord>> {
-    try_emit_call_region_variants_inner(
-        region,
-        outcome,
-        sample_name,
-        stand_emit_confidence,
-        genotyping_config,
-        true,
-    )
+    try_emit_call_region_variants_inner(region, outcome, sample_name, genotyping_config, true)
 }
 
 /// Emit variants with **raw** QUAL/depth in `QD` (no `fixTooHighQD`).
@@ -474,13 +458,11 @@ pub(crate) fn try_emit_call_region_variants_raw_qd(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
     sample_name: &str,
-    stand_emit_confidence: f64,
 ) -> GatkResult<Vec<VcfRecord>> {
     try_emit_call_region_variants_inner(
         region,
         outcome,
         sample_name,
-        stand_emit_confidence,
         &HcGenotypingConfig::default(),
         false,
     )
@@ -499,7 +481,6 @@ fn try_emit_call_region_variants_inner(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
     sample_name: &str,
-    _stand_emit_confidence: f64,
     genotyping_config: &HcGenotypingConfig,
     apply_qd_jitter: bool,
 ) -> GatkResult<Vec<VcfRecord>> {

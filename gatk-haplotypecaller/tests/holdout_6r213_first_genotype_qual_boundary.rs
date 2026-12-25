@@ -13,7 +13,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::coverage_evidence_count;
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -143,13 +143,8 @@ fn holdout_6r213_first_genotype_qual_boundary() {
     assert!(!target_call.post_merge_unused_alt_subset);
     assert_eq!(target_call.genotype.format.pl_as_i32(), vec![69, 0, 2140]);
     assert_eq!(target_call.genotype.format.ad_as_i32(), vec![57, 7]);
-    let emitted = try_emit_call_region_variants(
-        covering_target,
-        &target_outcome,
-        "SAMPLE",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("emit");
+    let emitted =
+        try_emit_call_region_variants(covering_target, &target_outcome, "SAMPLE").expect("emit");
     let sib = emitted
         .iter()
         .find(|r| r.position == SIB && r.reference == "G")

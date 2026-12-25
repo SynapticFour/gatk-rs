@@ -10,10 +10,7 @@ use crate::annotator::plugins::{
     read_pos_rank_sum, strand_odds_ratio,
 };
 use crate::assembly_region_iterator::AssemblyRegion;
-use crate::event_map::{
-    build_per_haplotype_variation_events, merged_alleles_for_genotyping,
-    variation_events_at_position_from_cache, VariationEvent,
-};
+use crate::event_map::VariationEvent;
 use crate::fragment_overlap::{
     pre_realign_alignment, read_base_at_ref_coord_1based, read_base_quality_at_ref_coord_1based,
 };
@@ -412,7 +409,13 @@ fn annotation_allele_decisions(
     Vec::new()
 }
 
-/// Candidate alleles in haplotype-encounter order, reference first.
+#[cfg(test)]
+use crate::event_map::{
+    build_per_haplotype_variation_events, merged_alleles_for_genotyping,
+    variation_events_at_position_from_cache,
+};
+
+/// Candidate alleles (test helper).
 #[cfg(test)]
 fn annotation_candidate_alleles(
     evidence: &HcStrandBiasLikelihoods<'_>,

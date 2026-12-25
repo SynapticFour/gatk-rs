@@ -1,9 +1,6 @@
-//! Java HC cluster/site predicates (De-P12 generalization).
-//! **Compatibility layer** ([`crate::compatibility`]): band/motif semantics for P12-interval
-//! Java parity (waivers W-H1 / W-H3). Not genome-wide HC.
-//! Allele-pattern and band-based semantics replace coordinate-pinned `is_p12_*` gates in
-//! production genotyping, emit, and RCM paths. Harness comparison oracle (`is_java_diff_oracle_allele`)
-//! remains in `read_event_discovery` for baseline gates only.
+//! Java HC cluster/site predicates for the gVCF reference-confidence bands.
+//! **C19 quarantine** (`docs/parity/compensations.md`): used only by `ref_confidence.rs` /
+//! `reference_vcf_emit.rs` until a faithful `ReferenceConfidenceModel` port replaces them.
 
 use crate::event_map::VariationEvent;
 use crate::genome_loc::GenomePosition;
@@ -186,9 +183,6 @@ pub fn is_cluster_downstream_snp(event: &VariationEvent) -> bool {
 
 /// Sparse GL / read-backed alt-hap rescue for biallelic SNPs (Java sparse-BAM path).
 /// Allele-class phenotype: biallelic SNP (not a coordinate band).
-/// Production genotyping uses
-/// [`crate::read_event_discovery::is_sparse_snp_gl_rescue_eligible`], which layers the
-/// emit-candidate gate on top of this check.
 pub fn is_sparse_snp_gl_rescue_eligible(event: &VariationEvent) -> bool {
     event.ref_allele_bases().len() == 1 && event.alt_allele_bases().len() == 1
 }
