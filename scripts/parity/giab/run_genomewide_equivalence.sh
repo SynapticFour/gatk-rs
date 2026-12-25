@@ -412,7 +412,7 @@ for sample in "$@"; do
   # Record-level equivalence (every field of every record) + ratchet: identical records may not drop.
   record_diff_rc=0
   python3 "${repo_root}/scripts/parity/vcf_record_diff.py" "${java_vcf}" "${rust_vcf}" \
-    --json "${sdir}/record_diff.json" --examples 5 \
+    --json "${sdir}/record_diff.json" --examples 8 \
     --ratchet "${repo_root}/docs/parity/record_identity_ratchet.json" \
     --ratchet-key "${mode}-${sample}" || record_diff_rc=$?
   if [[ "${record_diff_rc}" -ne 0 ]]; then

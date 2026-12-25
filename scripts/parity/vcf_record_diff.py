@@ -125,7 +125,7 @@ def main():
     ap.add_argument("java")
     ap.add_argument("rust")
     ap.add_argument("--json")
-    ap.add_argument("--examples", type=int, default=5)
+    ap.add_argument("--examples", type=int, default=8)
     ap.add_argument("--ratchet")
     ap.add_argument("--ratchet-key", default="default")
     ap.add_argument("--update-ratchet", action="store_true")
@@ -136,9 +136,13 @@ def main():
         f"({100 * res['identity']:.4f}%); java-only {res['java_only']}, rust-only {res['rust_only']}, "
         f"same key but different fields {res['same_key_records'] - res['identical_records']}"
     )
-    for name, n in list(res["field_mismatch"].items())[:15]:
-        ex = res["examples"][name][0]
-        print(f"[record-diff]   {name:<22} {n:>7}   e.g. {ex['site']}: java={ex['java']} rust={ex['rust']}")
+    for name, n in list(res["field_mismatch"].items())[:20]:
+        print(f"[record-diff]   {name:<22} {n:>7}")
+        for ex in res["examples"][name]:
+            print(f"[record-diff]       {ex['site']}: java={ex['java']} rust={ex['rust']}")
+    for label in ("java_only_examples", "rust_only_examples"):
+        if res[label]:
+            print(f"[record-diff]   {label}: " + ", ".join(res[label]))
     if a.json:
         with open(a.json, "w") as fh:
             json.dump(res, fh, indent=1)
