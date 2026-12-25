@@ -18,7 +18,7 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-12-24T15:56:58.888383644+00:00",
+          "created_utc": "2026-12-25T06:10:52.214097544+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
@@ -65,20 +65,20 @@
             "query_label": "rust",
             "stratum": "*",
             "snp": {
-              "precision": 0.965218,
+              "precision": 0.965105,
               "recall": 0.99545,
-              "f1": 0.980101,
+              "f1": 0.980043,
               "truth_tp": 115083,
               "truth_fn": 526,
-              "query_fp": 4148
+              "query_fp": 4162
             },
             "indel": {
-              "precision": 0.974014,
-              "recall": 0.98707,
-              "f1": 0.980498,
-              "truth_tp": 16947,
-              "truth_fn": 222,
-              "query_fp": 467
+              "precision": 0.973582,
+              "recall": 0.987128,
+              "f1": 0.980308,
+              "truth_tp": 16948,
+              "truth_fn": 221,
+              "query_fp": 475
             },
             "all": null
           }
@@ -88,32 +88,32 @@
             "stratum": "*",
             "class": "SNP",
             "java_f1": 0.980067,
-            "rust_f1": 0.980101,
-            "delta": 3.399999999997849e-05,
-            "abs_delta": 3.399999999997849e-05,
+            "rust_f1": 0.980043,
+            "delta": -2.4000000000024002e-05,
+            "abs_delta": 2.4000000000024002e-05,
             "within_threshold": true
           },
           {
             "stratum": "*",
             "class": "INDEL",
             "java_f1": 0.980308,
-            "rust_f1": 0.980498,
-            "delta": 0.00019000000000002348,
-            "abs_delta": 0.00019000000000002348,
+            "rust_f1": 0.980308,
+            "delta": 0.0,
+            "abs_delta": 0.0,
             "within_threshold": true
           }
         ],
         "direct_compare": {
           "java_sites": 203108,
-          "rust_sites": 202256,
+          "rust_sites": 202593,
           "identical_sites": 0,
-          "allele_match_gt_mismatch": 68,
-          "format_mismatch_same_gt": 201907,
-          "java_only": 1133,
-          "rust_only": 281
+          "allele_match_gt_mismatch": 27,
+          "format_mismatch_same_gt": 202416,
+          "java_only": 665,
+          "rust_only": 150
         },
         "gate_passed": true,
-        "max_abs_delta": 0.00019000000000002348,
+        "max_abs_delta": 2.4000000000024002e-05,
         "notes": [
           "Primary equivalence metric is Rust\u2212Java F1 delta (not absolute F1).",
           "Evaluation uses community engines (hap.py or RTG vcfeval), not in-house VCF heuristics."
