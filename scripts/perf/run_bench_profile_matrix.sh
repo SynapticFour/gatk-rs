@@ -178,10 +178,6 @@ run_one() {
       pairhmm*) pkg_bench=(-p gatk-haplotypecaller --bench pairhmm) ;;
       smith_waterman*) pkg_bench=(-p gatk-haplotypecaller --bench smith_waterman) ;;
       assembly_graph*) pkg_bench=(-p gatk-haplotypecaller --bench assembly_graph) ;;
-      genotype*)
-        pkg_bench=(-p gatk-haplotypecaller --bench genotype_assign)
-        feat_args=(--features parity_harness)
-        ;;
       *)
         echo "[matrix] skip unknown filter: ${filt}" >&2
         continue
