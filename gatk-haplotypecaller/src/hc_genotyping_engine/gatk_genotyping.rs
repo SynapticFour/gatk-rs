@@ -315,6 +315,8 @@ fn allele_mapper(merged: &MergedVc, hap_events: &[&[VariationEvent]], loc: u64) 
 
 struct AfResult {
     log10_p_no_variant: f64,
+    /// `(int) Math.round(alleleCounts[i])` of the last EM iteration, per allele.
+    mle_counts: Vec<i32>,
     /// Per allele (index 0 unused): log10 P(allele absent).
     log10_p_absent: Vec<f64>,
 }
@@ -417,8 +419,10 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
             *slot = log10_sum_log10(&v).min(0.0);
         }
     }
+    let mle_counts = counts.iter().map(|c| (c + 0.5).floor() as i32).collect();
     AfResult {
         log10_p_no_variant,
+        mle_counts,
         log10_p_absent,
     }
 }
@@ -476,6 +480,8 @@ pub struct GatkCall {
     pub gt: (usize, usize),
     pub log10_p_error: f64,
     pub ad: Vec<i32>,
+    /// MLE allele counts of the output ALTs.
+    pub mle_ac: Vec<i32>,
     /// Read × haplotype likelihoods of the reads kept by `retainEvidence` (the emit path
     /// marginalizes these itself for annotations).
     pub retained_likelihoods: Vec<RegionReadLikelihood>,
@@ -735,6 +741,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             gt,
             log10_p_error: log10_conf,
             ad,
+            mle_ac: out_alts.iter().map(|&a| af.mle_counts[a]).collect(),
             retained_likelihoods,
         });
     }
@@ -774,6 +781,7 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
             let mut call = GenotypedSiteCall::new(event, genotype);
             call.extra_alt_alleles = c.alleles[2..].to_vec();
             call.qual_log10_p_error = Some(c.log10_p_error);
+            call.mle_ac = c.mle_ac;
             call.annotation_likelihoods = c.retained_likelihoods;
             if c.alleles != c.untrimmed_alleles {
                 call.annotation_output_alleles = Some((

@@ -141,6 +141,8 @@ pub struct GenotypedSiteCall {
     /// changes the emitted representation (`TG/CG` → `T/C`). Annotation allele
     /// selection uses this pair; VCF alleles stay on `event`.
     pub annotation_output_alleles: Option<(String, Vec<String>)>,
+    /// `AFCalculationResult.getAlleleCountAtMLE` per output ALT (MLEAC), when known.
+    pub mle_ac: Vec<i32>,
 }
 
 impl GenotypedSiteCall {
@@ -152,6 +154,7 @@ impl GenotypedSiteCall {
             post_merge_unused_alt_subset: false,
             qual_log10_p_error: None,
             annotation_likelihoods: Vec::new(),
+            mle_ac: Vec::new(),
             annotation_output_alleles: None,
         }
     }
