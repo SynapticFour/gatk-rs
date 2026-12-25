@@ -787,19 +787,6 @@ fn cigar_sw_stats(
 }
 
 impl AssemblyGraph {
-    pub(crate) fn add_merged_edge(&mut self, from: usize, to: usize, support: u32, is_ref: bool) {
-        // Merged edges must survive adaptive pruning and rank in k-best (ASM-1 spine).
-        let weight = support.max(3);
-        let weight = self
-            .edge_support(from, to)
-            .map(|existing| existing.max(weight))
-            .unwrap_or(weight);
-        self.add_edge_support(from, to, weight);
-        if is_ref {
-            self.ref_edges.insert((from, to));
-        }
-    }
-
     pub(crate) fn has_edge(&self, from: usize, to: usize) -> bool {
         self.edge_support(from, to).is_some()
     }
@@ -875,74 +862,6 @@ impl AssemblyGraph {
         } else {
             None
         }
-    }
-
-    /// Longest heavy-incoming walk (prune_factor=0 style) when branch walk stops one vertex short.
-    fn longest_heavy_incoming_path_upwards(
-        &self,
-        sink: usize,
-        min_vertices: usize,
-    ) -> Option<Vec<usize>> {
-        let mut path = vec![sink];
-        let mut v = sink;
-        while !self.is_ref_source_vertex(v) {
-            let Some((p, _)) = self.heaviest_incoming(v) else {
-                break;
-            };
-            if path.contains(&p) {
-                return None;
-            }
-            path.push(p);
-            v = p;
-            if path.len() >= min_vertices
-                && self.has_incident_ref_in(v)
-                && self.outgoing_nodes(v).len() > 1
-            {
-                break;
-            }
-        }
-        if path.len() < min_vertices || self.is_ref_source_vertex(path[path.len() - 1]) {
-            return None;
-        }
-        path.reverse();
-        if self.is_ref_source(path[0]) {
-            return None;
-        }
-        Some(path)
-    }
-
-    /// ASM-1 / k=85: walk heaviest incoming until ref-adjacent junction (no `outDegree>1` gate).
-    fn walk_heavy_incoming_to_ref_junction(
-        &self,
-        sink: usize,
-        min_vertices: usize,
-    ) -> Option<Vec<usize>> {
-        let mut path = vec![sink];
-        let mut v = sink;
-        loop {
-            if path.len() >= min_vertices
-                && self.has_incident_ref_in(v)
-                && !self.is_ref_source_vertex(v)
-            {
-                break;
-            }
-            let Some((p, _)) = self.heaviest_incoming(v) else {
-                return None;
-            };
-            if path.contains(&p) || self.is_ref_source_vertex(p) {
-                return None;
-            }
-            path.push(p);
-            v = p;
-        }
-        if path.len() < min_vertices {
-            return None;
-        }
-        path.reverse();
-        if self.is_ref_source(path[0]) {
-            return None;
-        }
-        Some(path)
     }
 
     fn find_path_upwards_to_lca(
