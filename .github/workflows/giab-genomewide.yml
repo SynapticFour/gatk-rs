@@ -22,10 +22,6 @@ on:
   #   - cron: "0 4 * * 0"
   workflow_dispatch:
     inputs:
-      lean:
-        description: "Measurement: run gatk-rs with GATK_RS_LEAN=1 (GATK-only callRegion, no Rust-only hooks)"
-        type: boolean
-        default: false
       mode:
         description: "GIAB_MODE (smoke|ci-subset|wall-losers|chr20-21|autosomes)"
         required: true
@@ -48,7 +44,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GATK_RS_LEAN: ${{ github.event.inputs.lean == 'true' && '1' || '0' }}
   GIAB_MODE: ${{ github.event.inputs.mode || 'ci-subset' }}
   GIAB_SAMPLES: ${{ github.event.inputs.samples || 'HG001' }}
   GIAB_F1_DELTA_THRESHOLD: ${{ github.event.inputs.f1_delta || '0.02' }}
