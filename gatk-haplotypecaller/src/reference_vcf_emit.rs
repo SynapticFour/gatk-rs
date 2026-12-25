@@ -1,6 +1,5 @@
 //! Inactive-region and gVCF reference-confidence VCF emission.
 //! # RCM scope (waiver **W-H3**)
-//! `reconcile_p12_cluster_rcm_band` and related dense-band helpers apply only on the P12
 //! validation interval (`chr2:92300000–92350000`). Band rules live in
 //! [`crate::compatibility::java_hc_site_semantics`]; they are **not** genome-wide generic RCM.
 //! See `docs/CLAIM_MATRIX.md`.
@@ -684,68 +683,6 @@ fn reconcile_cluster_rcm_from_region(
         )?
     };
     collector.replace_loci_in_band(contig, band_start, band_end, &loci);
-    Ok(())
-}
-
-/// Apply fragmented-band RCM reconcile passes for mid-B and downstream dense clusters.
-pub fn reconcile_fragmented_dense_cluster_bands(
-    collector: &mut GvcfIntervalCollector,
-    reference_fasta: &Path,
-    bam_path: &Path,
-    dictionary: &SequenceDictionary,
-    ref_cache: &mut ReferenceWindowCache,
-    read_filters: &ReadFilterParams,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    call_args: &CallRegionArgs,
-    stand_emit_confidence: f64,
-    regions: &[AssemblyRegion],
-) -> GatkResult<()> {
-    if cluster_rcm_band_fragmented_in_span(
-        regions,
-        P12_CLUSTER_RCM_CONTIG,
-        P12_MID_B_JAVA_SPARSE_START,
-        P12_MID_B_JAVA_SPARSE_END,
-    ) {
-        reconcile_cluster_rcm_fragmented_span(
-            collector,
-            reference_fasta,
-            bam_path,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            call_args,
-            stand_emit_confidence,
-            regions,
-            P12_CLUSTER_RCM_CONTIG,
-            P12_MID_B_JAVA_SPARSE_START,
-            P12_MID_B_JAVA_SPARSE_END,
-            ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        )?;
-    }
-    if cluster_rcm_band_fragmented_in_span(
-        regions,
-        P12_CLUSTER_RCM_CONTIG,
-        P12_DOWNSTREAM_CLUSTER_START,
-        P12_DOWNSTREAM_CLUSTER_END,
-    ) {
-        reconcile_cluster_rcm_fragmented_span(
-            collector,
-            reference_fasta,
-            bam_path,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            call_args,
-            stand_emit_confidence,
-            regions,
-            P12_CLUSTER_RCM_CONTIG,
-            P12_DOWNSTREAM_CLUSTER_START,
-            P12_DOWNSTREAM_CLUSTER_END,
-            ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        )?;
-    }
     Ok(())
 }
 

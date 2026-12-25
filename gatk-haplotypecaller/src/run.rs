@@ -1,7 +1,4 @@
 //! HaplotypeCaller CLI pipeline entry.
-//! **gVCF RCM scope (H1-3):** post-walk `reconcile_p12_cluster_rcm_band`
-//! `reconcile_fragmented_dense_cluster_bands` run only when walker layout fragments P12 dense
-//! cluster bands on `chr2:92300000–92350000`. Not genome-wide Java RCM parity.
 
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::engine::{CallRegionArgs, HaplotypeCallerEngine};
@@ -17,8 +14,7 @@ use crate::ref_confidence::{
 use crate::reference_context::ReferenceContext;
 use crate::reference_vcf_emit::{
     active_region_reference_confidence_loci, emit_mode_from_output_mode,
-    inactive_reference_model_to_vcf_records, reconcile_fragmented_dense_cluster_bands,
-    GvcfIntervalCollector,
+    inactive_reference_model_to_vcf_records, GvcfIntervalCollector,
 };
 use crate::region_vcf_emit::{
     populate_hc_vcf_header_schema, try_emit_call_region_variants,
@@ -530,7 +526,6 @@ fn assembly_region_variant_records(
     // Non-GVCF: stream regions in bounded rayon batches — never retain all region.reads at once.
     if gvcf_global {
         let mut gvcf_collector = GvcfIntervalCollector::new();
-        let mut region_shells: Vec<AssemblyRegion> = Vec::new();
         for bam in input_bams {
             let bam_path = Path::new(bam);
             let header = bam::Reader::from_path(bam_path)
@@ -562,27 +557,13 @@ fn assembly_region_variant_records(
                         sample_name,
                     )?;
                     release_region_tls_scratch();
-                    // Keep span metadata for P12 reconcile; drop owned BAM/ref payloads immediately.
                     strip_region_payloads(region);
-                    region_shells.push(region.clone());
                     Ok(())
                 },
             )?;
         }
         if let Some(bam) = input_bams.last() {
             let bam_path = Path::new(bam);
-            reconcile_fragmented_dense_cluster_bands(
-                &mut gvcf_collector,
-                reference_fasta,
-                bam_path,
-                &dict,
-                &mut ref_cache,
-                read_filters,
-                ref_confidence_config,
-                &args,
-                stand_emit_confidence,
-                &region_shells,
-            )?;
             gvcf_collector.fill_interval_gaps_from_pileup(
                 interval_specs,
                 &dict,
