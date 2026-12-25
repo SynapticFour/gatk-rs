@@ -7,27 +7,27 @@
 #![warn(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::assembly_region_iterator::AssemblyRegion;
-use crate::compatibility::is_coupled_indel_for_genotyping;
 use crate::engine::CallRegionOutcome;
-use crate::event_map::VariationEvent;
-use crate::genome_loc::GenomePosition;
 use crate::genotyping::{
     best_pl_index, biallelic_genotype_index_from_pl, canonicalize_format_keys,
     diploid_genotype_alleles_from_pl_index,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_emit_policy::{passes_cluster_anchor_read_support, vcf_emit_key};
-use crate::hc_genotyping_engine::{
-    java_emit_would_pass, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
-};
-use crate::java_hc_site_semantics::is_cluster_anchor_snp;
-use crate::p12_java_format_fixup::{
-    apply_java_format_to_vcf_record, lookup_java_format, p12_java_format_fixup_enabled,
-};
-use crate::read_event_discovery::{
-    is_strict_java_p12_production_emit_scope, is_strict_java_production_emit_admits,
-    p12_baseline_emit_oracle_blocks, read_allele_depths_at_locus, strict_java_asm8_only_enabled,
-};
+
+fn vcf_emit_key(
+    contig: &str,
+    pos: u64,
+    ref_allele: &str,
+    alt_allele: &str,
+) -> (String, u64, String, String) {
+    (
+        contig.to_string(),
+        pos,
+        ref_allele.to_string(),
+        alt_allele.to_string(),
+    )
+}
+use crate::hc_genotyping_engine::{GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult};
 use crate::variant_site_hc_annotations::{
     annotate_hc_variant_site, HcStrandBiasLikelihoods, HcVariantSiteAnnotations,
 };
@@ -35,60 +35,6 @@ use gatk_common::GatkResult;
 use gatk_core::io::vcf::{
     FormatField, Genotype, InfoField, InfoValue, SampleData, VcfHeader, VcfRecord,
 };
-
-/// Non-chr2 emit gate (per-site genotype — not region summary).
-/// R4-2 retired the blunt “region-summary hom-alt only” check because it blocked dense GIAB
-/// hets. Restored here as a **per-call** contract that:
-/// keeps contig-2 / P12 production scope unrestricted;
-/// allows genome-wide indels with alt AD ≥ 2 and hets with solid depth;
-/// still blocks the L2 `p5_snp_chrlive` micro-het (Java `variant_emitted=false`).
-fn strict_java_non_p12_region_supports_emit(
-    event: &VariationEvent,
-    site_genotype: Option<&RegionGenotypeResult>,
-    read_ref_ad: i32,
-    read_alt_ad: i32,
-) -> bool {
-    if is_strict_java_p12_production_emit_scope(event) {
-        return true;
-    }
-    let Some(g) = site_genotype else {
-        return false;
-    };
-    let fmt_ref = g
-        .format
-        .ad
-        .first()
-        .copied()
-        .map(|d| d.as_i32())
-        .unwrap_or(0);
-    let fmt_alt = g.format.ad.get(1).copied().map(|d| d.as_i32()).unwrap_or(0);
-    // PairHMM "informative" FORMAT AD can undercount vs Java DepthPerAlleleBySample on
-    // dense hets (holdout `20:15009054` FORMAT 2/1 while pileup/Java ~12/16). Use the
-    // stronger of FORMAT vs region-read pileup for this emit-support gate only.
-    let ref_ad = fmt_ref.max(read_ref_ad.max(0));
-    let alt_ad = fmt_alt.max(read_alt_ad.max(0));
-    let gt_idx = biallelic_genotype_index_from_pl(&g.format.pl);
-    if event.is_indel() {
-        return alt_ad >= 2;
-    }
-    match gt_idx.get() {
-        // Historical p11 strong hom-alt path.
-        2 => alt_ad >= 10,
-        // Dense GIAB hets: require more support than the 3-alt/2-ref p5 micro case.
-        // When pileup AD alone clears the depth bar, do not also demand GQ≥30 — HMM
-        // FORMAT AD undercount can leave weak GQ while region reads show a clear het
-        // (holdout `20:15038220` read_AD=16/4 GQ=3).
-        1 => {
-            let depth_ok = alt_ad >= 4 && (ref_ad + alt_ad) >= 10;
-            if !depth_ok {
-                return false;
-            }
-            g.format.gq.as_i32() >= 30
-                || (read_alt_ad >= 4 && (read_ref_ad.max(0) + read_alt_ad.max(0)) >= 10)
-        }
-        _ => false,
-    }
-}
 
 /// Pipeline id written to VCF header (`GATK_RS_HC_PIPELINE`).
 pub const HC_PIPELINE_ASSEMBLY_REGION_V1: &str = "assembly-region-v1";
@@ -677,139 +623,6 @@ pub fn format_info_like_gatk(rec: &mut VcfRecord) {
             *v = InfoValue::String(std::mem::take(id), strs);
         }
     }
-}
-
-/// Try to emit a variant from one active `call_region` outcome.
-pub fn try_emit_call_region_variant(
-    region: &AssemblyRegion,
-    outcome: &CallRegionOutcome,
-    sample_name: &str,
-    stand_emit_confidence: f64,
-) -> GatkResult<Option<VcfRecord>> {
-    try_emit_call_region_variant_with_config(
-        region,
-        outcome,
-        sample_name,
-        stand_emit_confidence,
-        &HcGenotypingConfig::default(),
-    )
-}
-
-/// Same as [`try_emit_call_region_variant`] with explicit genotyping config (posterior / priors).
-pub fn try_emit_call_region_variant_with_config(
-    region: &AssemblyRegion,
-    outcome: &CallRegionOutcome,
-    sample_name: &str,
-    stand_emit_confidence: f64,
-    genotyping_config: &HcGenotypingConfig,
-) -> GatkResult<Option<VcfRecord>> {
-    let Some(genotype) = &outcome.genotype else {
-        return Ok(None);
-    };
-    if !genotyping_config.enable_java_strict()
-        && (genotype.format.gq.as_i32() as f64) < stand_emit_confidence
-    {
-        return Ok(None);
-    }
-    let haplotypes = &outcome.assembly.haplotypes;
-    if haplotypes.is_empty() {
-        return Ok(None);
-    }
-    let ref_idx = genotype.ref_haplotype_index.min(haplotypes.len() - 1);
-    let alt_idx = genotype.alt_haplotype_index.min(haplotypes.len() - 1);
-    let ref_hap = &haplotypes[ref_idx];
-    let alt_hap = &haplotypes[alt_idx];
-    if ref_hap.bases == alt_hap.bases {
-        return Ok(None);
-    }
-    let hap_anchor_1based = ref_hap
-        .genome_loc
-        .map(|g| g.start_1based())
-        .unwrap_or(region.extended_start.get());
-    let Some(pos) =
-        first_differing_position_1based(&ref_hap.bases, &alt_hap.bases, hap_anchor_1based)
-    else {
-        return Ok(None);
-    };
-    let ref_allele = allele_at_haplotype_position(ref_hap, pos, hap_anchor_1based)?;
-    let alt_allele = allele_at_haplotype_position(alt_hap, pos, hap_anchor_1based)?;
-    if ref_allele == alt_allele {
-        return Ok(None);
-    }
-    let assembly_events = outcome.assembly.variation_events();
-    if genotyping_config.enable_java_strict() {
-        let event = VariationEvent {
-            // CLONE: needed because owned contig id for output record.
-            contig: region.contig.clone(),
-            start_1based: GenomePosition::new_1based(pos),
-            end_1based: GenomePosition::new_1based(pos),
-            ref_allele: ref_allele.clone(),
-            alt_allele: alt_allele.clone(),
-        };
-        if outcome
-            .genotyped_calls
-            .iter()
-            .any(|c| c.event.start_1based == event.start_1based)
-        {
-            return Ok(None);
-        }
-        if p12_baseline_emit_oracle_blocks(&event) {
-            return Ok(None);
-        }
-        if strict_java_asm8_only_enabled()
-            && is_strict_java_p12_production_emit_scope(&event)
-            && !is_strict_java_production_emit_admits(&event)
-        {
-            return Ok(None);
-        }
-        let pad = outcome
-            .assembly
-            .haplotypes
-            .iter()
-            .find(|h| h.is_reference)
-            .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
-            .unwrap_or_else(|| outcome.assembly.padded_reference_start_1based());
-        let (read_ref_ad, read_alt_ad) = read_allele_depths_at_locus(&region.reads, &event, pad);
-        if !strict_java_non_p12_region_supports_emit(
-            &event,
-            Some(genotype),
-            read_ref_ad,
-            read_alt_ad,
-        ) {
-            return Ok(None);
-        }
-        if !java_emit_would_pass(
-            &event,
-            &genotype.genotype_log10_likelihoods,
-            &genotype.format,
-            stand_emit_confidence,
-            assembly_events,
-        )? {
-            return Ok(None);
-        }
-    }
-    let strand_likelihoods = hc_strand_bias_likelihoods(region, outcome, genotyping_config);
-    let rec = build_biallelic_variant_record(
-        &region.contig,
-        Some(region),
-        pos,
-        &ref_allele,
-        &alt_allele,
-        genotype,
-        sample_name,
-        genotyping_config,
-        Some(&strand_likelihoods),
-    )?;
-    let gt = rec
-        .samples
-        .first()
-        .and_then(|s| s.gt.as_ref())
-        .map(|g| g.alleles.as_slice())
-        .unwrap_or(&[]);
-    if matches!(gt, [0, 0]) {
-        return Ok(None);
-    }
-    Ok(Some(rec))
 }
 
 fn allele_at_haplotype_position(

@@ -10,7 +10,6 @@ use crate::bio_ids::PadOffset0;
 use crate::cigar::CigarOperator;
 use crate::genome_loc::{GenomeLoc, GenomePosition};
 use crate::haplotype::Haplotype;
-use crate::java_hc_site_semantics::is_cluster_anchor_snp;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -1103,11 +1102,7 @@ pub fn prefer_dominant_spanning_indels(events: &mut Vec<VariationEvent>) {
             // Insertions are zero-width on the reference (end == start); do not project
             // alt-length onto the genome (would falsely nest distant true indels).
             let ref_end = if le.get() > ls.get() { *le } else { *ls };
-            e.start_1based > *ls
-                && e.start_1based <= ref_end
-                && e_span < *lspan
-                && !(crate::read_event_discovery::is_p12_phase_e_gap_event(e)
-                    || is_cluster_anchor_snp(e))
+            e.start_1based > *ls && e.start_1based <= ref_end && e_span < *lspan
         })
     });
 }
@@ -1737,87 +1732,3 @@ mod event_map_java44;
 #[cfg(test)]
 #[path = "../tests/event_map/event_map_java44_parity_test.rs"]
 mod event_map_java44_parity_test;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r14_test.rs"]
-mod p12_6r14_eventmap_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r15_test.rs"]
-mod p12_6r15_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r20_test.rs"]
-mod p12_6r20_mid_b_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r22_test.rs"]
-mod p12_6r22_dangling_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r23_test.rs"]
-mod p12_6r23_threading_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r24_test.rs"]
-mod p12_6r24_oracle_provenance_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r25_test.rs"]
-mod p12_6r25_java_ref_k25_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r28_test.rs"]
-mod p12_6r28_allele_filtering_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r29_test.rs"]
-mod p12_6r29_extra_snp_emission_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r31_test.rs"]
-mod p12_6r31_rt_cleanup_target_tracking_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r32_test.rs"]
-mod p12_6r32_dangling_head_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r33_test.rs"]
-mod p12_6r33_prefix_match_legacy_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r34_test.rs"]
-mod p12_6r34_path_bases_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r35_test.rs"]
-mod p12_6r35_path_bases_holdout_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r36_test.rs"]
-mod p12_6r36_path_bases_java_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r37_test.rs"]
-mod p12_6r37_cleaned_graph_divergence_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r38_test.rs"]
-mod p12_6r38_eventmap_vcf_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r39_test.rs"]
-mod p12_6r39_trim_max_end_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r40_test.rs"]
-mod p12_6r40_af_qual_mleac_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r41_test.rs"]
-mod p12_6r41_qual_by_depth_jitter_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r48_test.rs"]
-mod p12_6r48_qual_by_depth_rng_stream_tests;

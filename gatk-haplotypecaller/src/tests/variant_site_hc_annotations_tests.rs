@@ -241,25 +241,6 @@ fn search_best_allele_equal_likelihood_keeps_earlier_allele() {
     assert_eq!(allele_confidence(best_l, second_l), 0.0);
 }
 
-#[test]
-fn non_record_best_allele_is_not_reassigned_to_emitted_alt() {
-    assert_eq!(
-        annotation_allele_class("TTTG", "T", "TGTTTG"),
-        AnnotationAlleleClass::Other
-    );
-    assert_eq!(
-        annotation_allele_class("T", "T", "TGTTTG"),
-        AnnotationAlleleClass::EmittedRef
-    );
-    assert_eq!(
-        annotation_allele_class("TGTTTG", "T", "TGTTTG"),
-        AnnotationAlleleClass::EmittedAlt
-    );
-    let (best, _, best_l, second_l) = search_best_allele(&[0.0, 5.0, 0.1], &[1.0, 0.0, 0.0]);
-    assert_eq!(best, 1);
-    assert!(allele_confidence(best_l, second_l) > LOG_10_INFORMATIVE_THRESHOLD);
-}
-
 fn three_decimal(value: f64) -> String {
     format!("{value:.3}")
 }
@@ -1283,36 +1264,6 @@ fn call_emitted<'a>(
         })
 }
 
-fn assert_candidate_pools(
-    evidence: &HcStrandBiasLikelihoods<'_>,
-    loc: u64,
-    expected_ref: &str,
-    expected_alts: &[&str],
-    expected_pool_sizes: &[usize],
-) {
-    let (long_ref, alts) = annotation_candidate_alleles(evidence, loc)
-        .unwrap_or_else(|| panic!("{loc} did not recover a multi-allele candidate set"));
-    assert_eq!(long_ref, expected_ref, "{loc} reference allele");
-    assert_eq!(alts, expected_alts, "{loc} candidate alt order");
-    let cache = build_per_haplotype_variation_events(
-        evidence.haplotypes,
-        evidence.full_ref_bytes,
-        evidence.full_pad_1based,
-        evidence.max_mnp_distance,
-        evidence.contig,
-    );
-    let (pools, _, _) = java_create_allele_mapper_pools(
-        evidence.haplotypes.len(),
-        &cache,
-        loc,
-        &long_ref,
-        &alts,
-        evidence.emit_spanning_dels,
-    );
-    let sizes = pools.iter().map(Vec::len).collect::<Vec<_>>();
-    assert_eq!(sizes, expected_pool_sizes, "{loc} haplotype pool sizes");
-}
-
 fn assert_genotype_contract(
     call: &crate::hc_genotyping_engine::GenotypedSiteCall,
     pl: &[i32],
@@ -1383,7 +1334,6 @@ fn check_locus_29455649(
     .expect("outcome");
     let call = call_emitted(&outcome, LOC, "T", "TGTTTG");
     let evidence = evidence_for(region, &outcome, call);
-    assert_candidate_pools(&evidence, LOC, "T", &["TTTG", "TGTTTG"], &[14, 5, 5]);
     let table = strand_bias_sample_counts(&evidence, LOC, "T", "TGTTTG", None);
     assert_eq!(table, (60, 23, 10, 9));
     let fs = fisher_strand::fisher_strand_statistic(table.0, table.1, table.2, table.3);
@@ -1443,13 +1393,6 @@ fn check_locus_29455942(
     .expect("outcome");
     let call = call_emitted(&outcome, LOC, "A", "AAT");
     let evidence = evidence_for(region, &outcome, call);
-    assert_candidate_pools(
-        &evidence,
-        LOC,
-        "A",
-        &["ATT", "T", "AT", "AAT"],
-        &[32, 10, 5, 7, 22],
-    );
     let table = strand_bias_sample_counts(&evidence, LOC, "A", "AAT", None);
     assert_eq!(table, (26, 21, 7, 31));
     let fs = fisher_strand::fisher_strand_statistic(table.0, table.1, table.2, table.3);

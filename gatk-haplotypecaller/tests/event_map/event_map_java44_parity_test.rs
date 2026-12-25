@@ -12,9 +12,10 @@ mod six_r19_tests {
     };
     use crate::genome_loc::GenomeLoc;
     use crate::haplotype::Haplotype;
-    use crate::read_event_discovery::{
-        P12_CLUSTER_ATG_START, P12_CLUSTER_TTC_START, SUPPLEMENT_HAPLOTYPE_SCORE,
-    };
+    // Test locus (NA12878 chr2 TTC/T + A/ATG cluster) with Java 4.4 reference output.
+    const P12_CLUSTER_TTC_START: u64 = 92307324;
+    const P12_CLUSTER_ATG_START: u64 = P12_CLUSTER_TTC_START + 3;
+    const SUPPLEMENT_HAPLOTYPE_SCORE: f64 = 1_000.0;
     use std::path::Path;
 
     const CHR: &str = "20";

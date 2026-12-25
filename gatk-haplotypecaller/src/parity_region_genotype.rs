@@ -7,9 +7,6 @@ use crate::genotyping::{
     ReadLikelihoodRow,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_genotyping_engine::{
-    biallelic_genotype_log10_likelihoods_gatk, biallelic_genotype_log10_likelihoods_parity_legacy,
-};
 use crate::pairhmm_log10::log10_pairhmm_likelihood_parity_defaults;
 use gatk_common::{GatkError, GatkResult};
 use std::io::Write;
@@ -222,3 +219,62 @@ mod tests {
         assert!(s.contains("genotyped\ttrue"), "output:\n{s}");
     }
 }
+
+/// Legacy parity helper (`HcParityRegionGenotype`): `2×lr` / `lr+la` / `2×la` per read.
+pub fn biallelic_genotype_log10_likelihoods_parity_legacy(
+    rows: &[ReadLikelihoodRow],
+    ref_idx: usize,
+    alt_idx: usize,
+) -> Vec<f64> {
+    let mut g0 = 0.0_f64;
+    let mut g1 = 0.0_f64;
+    let mut g2 = 0.0_f64;
+    for row in rows {
+        let lr = row.haplotype_log10_likelihoods[ref_idx];
+        let la = row.haplotype_log10_likelihoods[alt_idx];
+        g0 += 2.0 * lr;
+        g1 += lr + la;
+        g2 += 2.0 * la;
+    }
+    vec![g0, g1, g2]
+}
+
+/// Biallelic diploid GLs matching GATK `GenotypeLikelihoodCalculator` (ploidy 2).
+pub fn biallelic_genotype_log10_likelihoods_gatk(
+    rows: &[ReadLikelihoodRow],
+    ref_idx: usize,
+    alt_idx: usize,
+) -> Vec<f64> {
+    let read_count = rows.len();
+    if read_count == 0 {
+        return vec![0.0, 0.0, 0.0];
+    }
+    let log10_ploidy = 2.0_f64.log10();
+    let denominator = read_count as f64 * log10_ploidy;
+    let mut g0 = 0.0_f64;
+    let mut g1 = 0.0_f64;
+    let mut g2 = 0.0_f64;
+    for row in rows {
+        let lr = row.haplotype_log10_likelihoods[ref_idx];
+        let la = row.haplotype_log10_likelihoods[alt_idx];
+        let lr = if lr.is_finite() {
+            lr
+        } else {
+            MARGINALIZE_EMPTY_POOL_LOG10
+        };
+        let la = if la.is_finite() {
+            la
+        } else {
+            MARGINALIZE_EMPTY_POOL_LOG10
+        };
+        // GATK `GenotypeLikelihoodCalculator`: hom-ref/hom-alt add log10(copy count) per read.
+        // The heterozygote is `approximateLog10SumLog10`, not analytic `log10sumLog10`.
+        g0 += lr + log10_ploidy;
+        g2 += la + log10_ploidy;
+        g1 += approximate_log10_sum_log10_pair(lr, la);
+    }
+    vec![g0 - denominator, g1 - denominator, g2 - denominator]
+}
+
+const MARGINALIZE_EMPTY_POOL_LOG10: f64 = -50.0;
+use crate::activity_scoring::approximate_log10_sum_log10_pair;

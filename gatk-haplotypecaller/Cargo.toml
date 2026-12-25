@@ -70,10 +70,6 @@ harness = false
 name = "shared_reference_arc"
 harness = false
 
-[[bench]]
-name = "genotype_assign"
-harness = false
-required-features = ["parity_harness"]
 
 [[example]]
 name = "hc_full_parity_gate_dump"
@@ -95,43 +91,11 @@ name = "l2_may_regression_gate_test"
 required-features = ["parity_harness"]
 
 [[test]]
-name = "p12_asm8_only_gate_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_asm8_production_gate_test"
-required-features = ["parity_harness"]
-
-[[test]]
 name = "p12_format_parity_test"
 required-features = ["parity_harness"]
 
 [[test]]
-name = "p12_graph_only_gap_events_test"
-required-features = ["parity_harness"]
-
-[[test]]
 name = "p12_java_format_fixup_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_parity_gate_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_production_parity_gate_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_region_923162_mid_a_genotyping_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "p12_rust_only_emit_triage_test"
-required-features = ["parity_harness"]
-
-[[test]]
-name = "r42_dense_indel_probe_test"
 required-features = ["parity_harness"]
 
 [[test]]

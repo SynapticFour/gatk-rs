@@ -7,18 +7,17 @@
 #![warn(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::assembly_region_iterator::AssemblyRegion;
+#[allow(unused_imports)]
+use crate::compatibility::p12_constants::*;
 use crate::engine::{CallRegionArgs, CallRegionOutcome, HaplotypeCallerEngine};
 use crate::genotyping::{
     build_gvcf_blocks_hc_emit, decide_locus_emission, gvcf_block_to_record_fields, EmitMode,
     GvcfBlockRecordFields, ReferenceConfidenceLocus,
 };
 use crate::gvcf_writer::GATK_HC_DEFAULT_GQB;
+#[allow(unused_imports)]
+use crate::java_hc_site_semantics::*;
 use crate::locus_iterator::IntervalLocusIterator;
-use crate::read_event_discovery::{
-    is_p12_cluster_core_hom_ref_excluded, is_p12_l5_java_extra_variant_no_hom_ref_pos,
-    P12_CLUSTER_RCM_CONTIG, P12_DOWNSTREAM_CLUSTER_END, P12_DOWNSTREAM_CLUSTER_START,
-    P12_MID_B_JAVA_SPARSE_END, P12_MID_B_JAVA_SPARSE_START,
-};
 use crate::read_model::{passes_hc_read_filters_with_header, ReadFilterParams};
 use crate::ref_confidence::{
     reference_confidence_loci_for_active_call_none, reference_confidence_loci_for_active_region,
@@ -26,16 +25,10 @@ use crate::ref_confidence::{
     InactiveReferenceModelOutcome, ReferenceConfidenceConfig,
 };
 use crate::region_vcf_emit::try_emit_call_region_variants;
-use crate::walker::GATK_DEFAULT_ASSEMBLY_REGION_PADDING;
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
-use crate::walker_traversal::{
-    flatten_assembly_regions, traverse_assembly_region_walker, WalkerTraversalConfig,
-};
 use gatk_common::{GatkError, GatkResult};
 use gatk_core::io::vcf::{Genotype, InfoValue, SampleData, VcfRecord};
-use gatk_core::reference::{
-    parse_intervals_cli_string, IntervalSpec, ReferenceWindowCache, SequenceDictionary,
-};
+use gatk_core::reference::{IntervalSpec, ReferenceWindowCache, SequenceDictionary};
 use rust_htslib::bam;
 use rust_htslib::bam::Read as _;
 use std::collections::{BTreeMap, BTreeSet};

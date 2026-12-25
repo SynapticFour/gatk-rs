@@ -1,30 +1,22 @@
 //! HaplotypeCaller engine: traversal scaffold + `callRegion` assembly + likelihoods.
 
 use crate::active_region::{tile_closed_interval, TraversalTile, DEFAULT_TRAVERSAL_TILE_BP};
-use crate::allele_filtering::{ensure_reference_haplotype, filter_assembly_and_likelihoods};
 use crate::assembly_based_caller::{call_region_assemble, AssembleReadsArgs};
+use crate::assembly_events::ensure_reference_haplotype;
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::assembly_region_trimmer::{
     AssemblyRegionTrimmer, AssemblyRegionTrimmerConfig, TrimVariant,
 };
 use crate::assembly_result_set::AssemblyResultSet;
-use crate::event_map::collect_variation_events;
-use crate::genome_loc::GenomePosition;
 use crate::genotyping::EmitMode;
 use crate::given_alleles::{
     given_alleles_to_trim_variants, merge_given_alleles_into_assembly, GatkGivenAllele,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_genotyping_engine::{
-    read_overlaps_variant, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
-};
+use crate::hc_genotyping_engine::{GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult};
 use crate::likelihood_engine::HcLikelihoodEngineConfig;
 use crate::pileup_detection::PileupDetectionConfig;
 use crate::read_assembly_filter::{filter_non_passing_reads, AssemblyReadFilterConfig};
-use crate::read_event_discovery::{
-    active_region_has_read_variation, supplement_assembly_events_from_reads,
-    supplement_assembly_snps_from_reads, supplement_genotype_emit_events_from_reads,
-};
 use crate::read_model::ReadFilterParams;
 use crate::read_pre_len::unclipped_read_length;
 use crate::read_realignment::realign_reads_to_best_haplotype;
@@ -212,8 +204,7 @@ impl CallRegionArgs {
             pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
             enable_read_event_supplement: Self::read_supplement_from_env(),
             enable_allele_filtering: true,
-            enable_assembly_cluster_indel_inject:
-                crate::read_event_discovery::assembly_cluster_inject_enabled(),
+            enable_assembly_cluster_indel_inject: false,
         }
     }
 
@@ -246,7 +237,7 @@ fn union_genotyped_calls_into_variation_events(
     for call in calls {
         if !events
             .iter()
-            .any(|e| crate::read_event_discovery::events_match(e, &call.event))
+            .any(|e| crate::assembly_events::events_match(e, &call.event))
         {
             // CLONE: needed because owned element into collection.
             events.push(call.event.clone());
@@ -423,15 +414,7 @@ impl HaplotypeCallerEngine {
             .unwrap_or_else(|| untrimmed.padded_reference_start_1based());
         let sw = &args.assemble.assembler.haplotype_to_reference_sw;
         if untrimmed.variation_events.is_empty() {
-            crate::read_event_discovery::sync_assembly_events_from_haplotype_cigars_with_harvest(
-                &mut untrimmed,
-                &region.contig,
-                sw,
-                crate::read_event_discovery::SyncAssemblyOptions {
-                    harvest_trim_snps: false,
-                    strict_event_map_only: true,
-                },
-            );
+            crate::assembly_events::regenerate_variation_events(&mut untrimmed, &region.contig, sw);
         }
         let ref_ctx = ReferenceContext::from_interval(
             dictionary,

@@ -3,7 +3,6 @@
 //! / [`begin_hap_list_observe`] / [`begin_realign_observe`] is called on this thread.
 //! Does not change PairHMM or QUAL arithmetic.
 
-use crate::assembly_region_iterator::AssemblyRegion;
 use crate::haplotype::Haplotype;
 use crate::region_read_likelihood::RegionReadLikelihood;
 

@@ -3,8 +3,7 @@
 use crate::activity_scoring::genotype_log10_likelihoods_after_java_genotype_pl_roundtrip;
 use crate::af_calc::{
     biallelic_alt_pseudocount, calculate_biallelic_af_em,
-    calculate_biallelic_af_em_with_alt_pseudocount, diploid_af_log10_prob_only_ref_allele_exists,
-    AfCalculatorConfig,
+    calculate_biallelic_af_em_with_alt_pseudocount, AfCalculatorConfig,
 };
 use crate::annotator::plugins::{
     excess_het, fisher_strand, mapping_quality_rank_sum, qual_by_depth, rank_sum_baseq,
@@ -12,7 +11,7 @@ use crate::annotator::plugins::{
 };
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::event_map::{
-    build_per_haplotype_variation_events, merged_alleles_for_genotyping, overlapping_events,
+    build_per_haplotype_variation_events, merged_alleles_for_genotyping,
     variation_events_at_position_from_cache, VariationEvent,
 };
 use crate::fragment_overlap::{
@@ -20,11 +19,7 @@ use crate::fragment_overlap::{
 };
 use crate::genotyping::GenotypeFormatFields;
 use crate::haplotype::Haplotype;
-use crate::hc_allele_mapping::{create_allele_mapper_with_events, replace_span_del_events};
-use crate::hc_genotyping_engine::{
-    java_create_allele_mapper_pools, marginalize_rows_to_biallelic_alleles,
-    region_likelihoods_to_rows, HcGenotypingConfig, RegionGenotypeResult,
-};
+use crate::hc_genotyping_engine::{HcGenotypingConfig, RegionGenotypeResult};
 use crate::read_model::MAPPING_QUALITY_UNAVAILABLE;
 use crate::read_realignment::LOG_10_INFORMATIVE_THRESHOLD;
 use crate::region_read_likelihood::RegionReadLikelihood;
@@ -369,20 +364,6 @@ struct AnnotationAlleleDecision {
     class: AnnotationAlleleClass,
 }
 
-fn annotation_allele_class(
-    bases: &str,
-    ref_allele: &str,
-    alt_allele: &str,
-) -> AnnotationAlleleClass {
-    if bases == ref_allele {
-        AnnotationAlleleClass::EmittedRef
-    } else if bases == alt_allele {
-        AnnotationAlleleClass::EmittedAlt
-    } else {
-        AnnotationAlleleClass::Other
-    }
-}
-
 /// Select the best allele over every candidate at `loc`, then label it against the
 /// emitted REF/ALT pair.
 ///
@@ -426,142 +407,9 @@ fn annotation_allele_decisions(
             })
             .collect();
     }
-    if evidence.likelihoods.is_empty() || evidence.haplotypes.is_empty() {
-        return Vec::new();
-    }
-    if let Some((pre_ref, kept_alts)) =
-        pretrim_output_when_different(ref_allele, alt_allele, annotation_output)
-    {
-        if let Some(decisions) =
-            pretrim_annotation_decisions(evidence, loc_1based, pre_ref, kept_alts)
-        {
-            return decisions;
-        }
-    }
-    if let Some(decisions) =
-        multi_allele_annotation_decisions(evidence, loc_1based, ref_allele, alt_allele)
-    {
-        return decisions;
-    }
-    biallelic_annotation_decisions(evidence, loc_1based, ref_allele, alt_allele)
-}
-
-/// Use the retained pre-trim pair only when it is not the emitted representation.
-fn pretrim_output_when_different<'a>(
-    emitted_ref: &str,
-    emitted_alt: &str,
-    annotation_output: PretrimAnnotationAlleles<'a>,
-) -> PretrimAnnotationAlleles<'a> {
-    let (pre_ref, kept_alts) = annotation_output?;
-    let same = pre_ref == emitted_ref && kept_alts.len() == 1 && kept_alts[0] == emitted_alt;
-    if same {
-        None
-    } else {
-        Some((pre_ref, kept_alts))
-    }
-}
-
-/// Java `createAlleleMapper` on the pre-trim call: search the full candidate set,
-/// including spanning `*`, and count REF/ALT only for the kept pre-trim alleles.
-fn pretrim_annotation_decisions(
-    evidence: &HcStrandBiasLikelihoods<'_>,
-    loc_1based: u64,
-    pre_ref: &str,
-    kept_alts: &[String],
-) -> Option<Vec<AnnotationAlleleDecision>> {
-    let cache = build_per_haplotype_variation_events(
-        evidence.haplotypes,
-        evidence.full_ref_bytes,
-        evidence.full_pad_1based,
-        evidence.max_mnp_distance,
-        evidence.contig,
-    );
-    let raw =
-        variation_events_at_position_from_cache(&cache, loc_1based, evidence.emit_spanning_dels);
-    let events = if evidence.emit_spanning_dels {
-        replace_span_del_events(
-            &raw,
-            loc_1based,
-            evidence.full_pad_1based,
-            evidence.full_ref_bytes,
-        )
-    } else {
-        raw
-    };
-    let (long_ref, mut alts) = merged_alleles_for_genotyping(&events, loc_1based)?;
-    if long_ref != pre_ref || kept_alts.is_empty() {
-        return None;
-    }
-    if kept_alts
-        .iter()
-        .any(|kept| !alts.iter().any(|alt| alt == kept))
-    {
-        return None;
-    }
-    if evidence.emit_spanning_dels && !alts.iter().any(|alt| alt == "*") {
-        let spans = (0..evidence.haplotypes.len()).any(|hap| {
-            overlapping_events(cache.events_for(hap), loc_1based)
-                .iter()
-                .any(|event| event.start_1based.get() != loc_1based)
-        });
-        if spans {
-            alts.push("*".to_string());
-        }
-    }
-    let (pools, _, _) = java_create_allele_mapper_pools(
-        evidence.haplotypes.len(),
-        &cache,
-        loc_1based,
-        &long_ref,
-        &alts,
-        evidence.emit_spanning_dels,
-    );
-    if pools.len() != 1 + alts.len() {
-        return None;
-    }
-    let mut allele_bases = Vec::with_capacity(pools.len());
-    allele_bases.push(long_ref.as_str());
-    for alt in &alts {
-        allele_bases.push(alt.as_str());
-    }
-    let rows = region_likelihoods_to_rows(evidence.likelihoods, evidence.haplotypes.len());
-    let mut priorities = vec![0.0; allele_bases.len()];
-    priorities[0] = 1.0;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let lls: Vec<f64> = pools
-            .iter()
-            .map(|pool| max_log10_over_haplotype_indices(&row.haplotype_log10_likelihoods, pool))
-            .collect();
-        let (best_i, _second_i, best_l, second_l) = search_best_allele(&lls, &priorities);
-        let confidence = if best_l == second_l {
-            0.0
-        } else {
-            best_l - second_l
-        };
-        let bases = allele_bases.get(best_i).copied().unwrap_or("");
-        out.push(AnnotationAlleleDecision {
-            read_index: row.read_index,
-            best_index: best_i,
-            informative: confidence > LOG_10_INFORMATIVE_THRESHOLD,
-            class: annotation_allele_class_kept(bases, pre_ref, kept_alts),
-        });
-    }
-    Some(out)
-}
-
-fn annotation_allele_class_kept(
-    bases: &str,
-    pre_ref: &str,
-    kept_alts: &[String],
-) -> AnnotationAlleleClass {
-    if bases == pre_ref {
-        AnnotationAlleleClass::EmittedRef
-    } else if kept_alts.iter().any(|alt| alt == bases) {
-        AnnotationAlleleClass::EmittedAlt
-    } else {
-        AnnotationAlleleClass::Other
-    }
+    // Without the call's own decisions there is no GATK annotation likelihood to read.
+    let _ = (loc_1based, ref_allele, alt_allele, annotation_output);
+    Vec::new()
 }
 
 /// Candidate alleles in haplotype-encounter order, reference first.
@@ -583,137 +431,6 @@ fn annotation_candidate_alleles(
         return None;
     }
     Some((long_ref, alts))
-}
-
-fn multi_allele_annotation_decisions(
-    evidence: &HcStrandBiasLikelihoods<'_>,
-    loc_1based: u64,
-    ref_allele: &str,
-    alt_allele: &str,
-) -> Option<Vec<AnnotationAlleleDecision>> {
-    let cache = build_per_haplotype_variation_events(
-        evidence.haplotypes,
-        evidence.full_ref_bytes,
-        evidence.full_pad_1based,
-        evidence.max_mnp_distance,
-        evidence.contig,
-    );
-    let events = variation_events_at_position_from_cache(&cache, loc_1based, false);
-    let (long_ref, alts) = merged_alleles_for_genotyping(&events, loc_1based)?;
-    if alts.len() < 2 || long_ref != ref_allele || !alts.iter().any(|alt| alt == alt_allele) {
-        return None;
-    }
-    let (pools, _, _) = java_create_allele_mapper_pools(
-        evidence.haplotypes.len(),
-        &cache,
-        loc_1based,
-        &long_ref,
-        &alts,
-        evidence.emit_spanning_dels,
-    );
-    if pools.len() != 1 + alts.len() {
-        return None;
-    }
-    let mut allele_bases = Vec::with_capacity(pools.len());
-    allele_bases.push(long_ref.as_str());
-    for alt in &alts {
-        allele_bases.push(alt.as_str());
-    }
-    let rows = region_likelihoods_to_rows(evidence.likelihoods, evidence.haplotypes.len());
-    let mut priorities = vec![0.0; allele_bases.len()];
-    priorities[0] = 1.0;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let lls: Vec<f64> = pools
-            .iter()
-            .map(|pool| max_log10_over_haplotype_indices(&row.haplotype_log10_likelihoods, pool))
-            .collect();
-        let (best_i, _second_i, best_l, second_l) = search_best_allele(&lls, &priorities);
-        let confidence = if best_l == second_l {
-            0.0
-        } else {
-            best_l - second_l
-        };
-        let bases = allele_bases.get(best_i).copied().unwrap_or("");
-        out.push(AnnotationAlleleDecision {
-            read_index: row.read_index,
-            best_index: best_i,
-            informative: confidence > LOG_10_INFORMATIVE_THRESHOLD,
-            class: annotation_allele_class(bases, ref_allele, alt_allele),
-        });
-    }
-    Some(out)
-}
-
-/// Previous emitted-pair projection, used when the locus has a single ALT.
-fn biallelic_annotation_decisions(
-    evidence: &HcStrandBiasLikelihoods<'_>,
-    loc_1based: u64,
-    ref_allele: &str,
-    alt_allele: &str,
-) -> Vec<AnnotationAlleleDecision> {
-    let event = VariationEvent::from_alleles(evidence.contig, loc_1based, ref_allele, alt_allele);
-    let hap_cache = build_per_haplotype_variation_events(
-        evidence.haplotypes,
-        evidence.full_ref_bytes,
-        evidence.full_pad_1based,
-        evidence.max_mnp_distance,
-        evidence.contig,
-    );
-    let mapping = create_allele_mapper_with_events(
-        &event,
-        loc_1based,
-        evidence.haplotypes,
-        evidence.pad_start_1based,
-        evidence.ref_bytes,
-        evidence.max_mnp_distance,
-        evidence.emit_spanning_dels,
-        Some(&hap_cache),
-    );
-    let rows = region_likelihoods_to_rows(evidence.likelihoods, evidence.haplotypes.len());
-    let marg = marginalize_rows_to_biallelic_alleles(
-        &rows,
-        &mapping.ref_haplotype_indices,
-        &mapping.alt_haplotype_indices,
-    );
-    let mut out = Vec::with_capacity(marg.len());
-    for row in &marg {
-        let lls = &row.haplotype_log10_likelihoods;
-        let ll_ref = lls.first().copied().unwrap_or(f64::NEG_INFINITY);
-        let ll_alt = lls.get(1).copied().unwrap_or(f64::NEG_INFINITY);
-        if !ll_ref.is_finite() && !ll_alt.is_finite() {
-            out.push(AnnotationAlleleDecision {
-                read_index: row.read_index,
-                best_index: 0,
-                informative: false,
-                class: AnnotationAlleleClass::Other,
-            });
-            continue;
-        }
-        let (best_is_ref, best, second) = if ll_ref > ll_alt {
-            (true, ll_ref, ll_alt)
-        } else if ll_alt > ll_ref {
-            (false, ll_alt, ll_ref)
-        } else {
-            (true, ll_ref, ll_alt)
-        };
-        let gap = if second.is_finite() {
-            best - second
-        } else {
-            f64::INFINITY
-        };
-        out.push(AnnotationAlleleDecision {
-            read_index: row.read_index,
-            best_index: usize::from(!best_is_ref),
-            informative: gap > LOG_10_INFORMATIVE_THRESHOLD,
-            class: if best_is_ref {
-                AnnotationAlleleClass::EmittedRef
-            } else {
-                AnnotationAlleleClass::EmittedAlt
-            },
-        });
-    }
-    out
 }
 
 /// GATK `AlleleLikelihoods.searchBestAllele` plus the default tie priority.

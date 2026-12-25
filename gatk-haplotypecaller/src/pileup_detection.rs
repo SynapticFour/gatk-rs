@@ -4,11 +4,6 @@
 //! Rust parity bridge: [`supplement_assembly_pileup_events_from_reads`] (strict read pileup) after
 //! trim when [`PileupDetectionConfig::enable_event_supplement`] is set.
 
-use crate::alignment::SwParameters;
-use crate::assembly_result_set::AssemblyResultSet;
-use crate::read_event_discovery::supplement_assembly_pileup_events_from_reads;
-use gatk_common::GatkResult;
-
 /// GATK `PileupDetectionArgumentCollection.usePileupDetection` default for HC.
 pub const GATK_HC_USE_PILEUP_DETECTION_DEFAULT: bool = false;
 

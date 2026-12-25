@@ -1,20 +1,15 @@
 //! GATK `ReadThreadingAssembler` production path on [`crate::assembly::AssemblyGraph`].
 
-use crate::alignment::{
-    calculate_haplotype_cigar_for_assembly, calculate_haplotype_cigar_for_assembly_with_offset,
-    SwParameters,
-};
+use crate::alignment::{calculate_haplotype_cigar_for_assembly_with_offset, SwParameters};
 use crate::assembly::{
     AssemblyGraph, AssemblyGraphParams, AssemblyGraphPruningParams, AssemblyRead,
 };
 use crate::assembly_dangling_recovery::{DanglingRecoveryParams, DanglingRecoverySwParams};
+use crate::assembly_events::refresh_alt_haplotype_indel_cigars;
 use crate::cigar::{Cigar, CigarOperator};
-use crate::event_map::variation_events_for_haplotype;
 use crate::event_map::EventMap;
-use crate::genome_loc::GenomePosition;
 use crate::haplotype::{HapSeqSet, Haplotype};
 use crate::kbest_haplotype::{find_best_haplotypes_for_assembly, KBestPath};
-use crate::read_event_discovery::refresh_alt_haplotype_indel_cigars;
 use crate::read_threading_graph::{
     assembly_graph_from_ref_and_reads_threading_with_summary, reference_has_non_unique_kmers,
 };
@@ -274,7 +269,6 @@ fn assemble_from_ref_and_reads_inner(
     // -> SeqGraph -> `findBestPaths`; the result is returned as is.
     assemble_from_ref_and_reads_seq_graph(reference, reads, args)
 }
-
 
 /// GATK `assembleKmerGraphsAndHaplotypeCall`: all kmer SeqGraphs with variation → `findBestPaths`.
 fn assemble_from_ref_and_reads_seq_graph(
@@ -848,14 +842,14 @@ fn extract_rt_haplotypes_from_built_graph(
     let ref_cigar_len = ref_hap.cigar.as_ref().unwrap().reference_length();
     let (paths, mut graph) =
         find_best_haplotypes_for_assembly(graph, args.num_best_haplotypes_per_graph)?;
-    let mut haps = extract_haplotypes_from_kbest_paths(
+    let haps = extract_haplotypes_from_kbest_paths(
         &paths,
         &graph,
         &ref_hap,
         ref_cigar_len,
         &args.haplotype_to_reference_sw,
     )?;
-    let dangling = std::mem::take(&mut graph.dangling_merge_haps);
+    let _dangling = std::mem::take(&mut graph.dangling_merge_haps);
     // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
@@ -1063,7 +1057,7 @@ fn try_assemble_kmer(
         ref_cigar_len,
         &args.haplotype_to_reference_sw,
     )?;
-    let dangling = std::mem::take(&mut graph.dangling_merge_haps);
+    let _dangling = std::mem::take(&mut graph.dangling_merge_haps);
     // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize

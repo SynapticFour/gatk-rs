@@ -2,9 +2,6 @@
 //! Keeps genotyping EventMap construction as data transforms over haplotypes + prior events,
 //! rather than only mutating [`crate::assembly_result_set::AssemblyResultSet`] in place.
 
-use crate::event_map::{collect_variation_events, VariationEvent};
-use crate::haplotype::Haplotype;
-
 /// Options for [`rebuild_variation_events`].
 /// # Invariants
 /// `event_map_only` ignores prior/supplement lists (CIGAR EventMap only).

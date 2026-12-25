@@ -300,13 +300,13 @@ pub fn assemble_reads_with_finalized(
     );
     // Given alleles: Java `addGivenAlleles` runs in `call_region` after `trimTo`, not in `assembleReads`.
     let sw = &args.assembler.haplotype_to_reference_sw;
-    let apply_bases = assembly.reference_bases_shared();
-    let apply_pad = assembly.padded_reference_start_1based();
+    let _apply_bases = assembly.reference_bases_shared();
+    let _apply_pad = assembly.padded_reference_start_1based();
     let contig = region.contig.clone();
     // `from_assembly_for_calling` already ran `collect_variation_events`. Re-sync only when
     // some alt still needs an indel CIGAR refresh (length≠ref-hap without I/D ops) or EventMap empty.
     let needs_event_resync = assembly.variation_events.is_empty()
-        || crate::read_event_discovery::alt_needs_indel_cigar_refresh(&assembly.haplotypes);
+        || crate::assembly_events::alt_needs_indel_cigar_refresh(&assembly.haplotypes);
     crate::runtime_config::rss_trace_checkpoint(
         "assemble_before_event_sync",
         &format!(
@@ -316,11 +316,7 @@ pub fn assemble_reads_with_finalized(
         ),
     );
     if needs_event_resync {
-        crate::read_event_discovery::sync_assembly_events_from_haplotype_cigars(
-            &mut assembly,
-            &contig,
-            sw,
-        );
+        crate::assembly_events::regenerate_variation_events(&mut assembly, &contig, sw);
     }
     crate::runtime_config::rss_trace_checkpoint(
         "assemble_after_event_sync",

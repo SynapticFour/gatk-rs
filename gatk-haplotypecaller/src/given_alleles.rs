@@ -4,17 +4,18 @@
 //! See `docs/ARCHITECTURE.md` (T3-5).
 
 use crate::alignment::SwParameters;
+use crate::assembly_events::{apply_event_to_ref, events_match, tag_alt_haplotype_from_reference};
 use crate::assembly_region_trimmer::TrimVariant;
 use crate::assembly_result_set::AssemblyResultSet;
 use crate::event_map::{collect_variation_events, VariationEvent};
 use crate::genome_loc::GenomePosition;
 use crate::haplotype::Haplotype;
 use crate::haplotype_cigar::calculate_haplotype_cigar_with_strategy;
-use crate::read_event_discovery::{
-    apply_event_to_ref, events_match, tag_alt_haplotype_from_reference,
-};
 use crate::smith_waterman::SwOverhangStrategy;
 use gatk_common::GatkResult;
+
+/// Score of haplotypes built from forced alleles (not from the assembly graph).
+const GIVEN_ALLELE_HAPLOTYPE_SCORE: f64 = 1000.0;
 
 /// One forced allele site (`-alleles` / `givenAlleles` VCF input).
 /// # Invariants
@@ -147,9 +148,10 @@ pub fn merge_given_alleles_into_assembly(
                 continue;
             };
             let mut h = Haplotype::new(alt_bases, false);
-            tag_alt_haplotype_from_reference(&mut h, &ref_hap, kmer);
+            tag_alt_haplotype_from_reference(&mut h, &ref_hap);
+            h.kmer_size = kmer;
             h.cigar = Some(cigar);
-            h.score = crate::read_event_discovery::SUPPLEMENT_HAPLOTYPE_SCORE;
+            h.score = GIVEN_ALLELE_HAPLOTYPE_SCORE;
             assembly.haplotypes.push(h);
         }
     }

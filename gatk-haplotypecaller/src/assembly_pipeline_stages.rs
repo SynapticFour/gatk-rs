@@ -1,6 +1,6 @@
 //! Typed assembly → genotyping pipeline stages (Sprint **K-5**).
 //! Documents the Java mutation sequence that `call_region` mirrors. The double
-//! [`crate::read_event_discovery::sync_assembly_events_from_haplotype_cigars_with_harvest`]
+//! [`crate::assembly_events::regenerate_variation_events`]
 //! call is intentional: EventMap must be current **before** `filterAlleles` and again
 //! **after** haplotype set changes.
 

@@ -2,9 +2,8 @@
 //! Split out in Sprint I-2a for navigability. Sprint **K-2**: [`GenotypingSemantics`] is the
 //! mode source of truth.
 
+use super::semantics::GenotypingSemantics;
 use crate::genotyping::BiallelicDiploidPriorModel;
-
-pub use super::semantics::GenotypingSemantics;
 
 /// Default GATK `informativeReadOverlapMargin` (bases).
 pub const DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN: i32 = 2;

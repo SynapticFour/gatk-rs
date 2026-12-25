@@ -8,7 +8,6 @@ use crate::read_downsample::compare_read_coordinates_java;
 use crate::read_model::ReadFilterParams;
 use crate::read_pre_len::unclipped_read_length;
 use crate::read_unclip::alignment_end_1based;
-use crate::walker::GATK_DEFAULT_ASSEMBLY_REGION_PADDING;
 use crate::walker_apply::{
     call_disposition, select_region_for_asm_dump, AssemblyRegionCallDisposition,
 };

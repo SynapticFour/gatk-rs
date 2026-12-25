@@ -13,10 +13,6 @@ pub use sink::{is_enabled, try_init_from_runtime, TraceSinkHandle};
 use serde_json::{json, Value};
 
 use crate::assembly_region_iterator::AssemblyRegion;
-use crate::assembly_result_set::AssemblyResultSet;
-use crate::haplotype::Haplotype;
-use crate::hc_genotyping_engine::GenotypedSiteCall;
-use crate::region_read_likelihood::RegionReadLikelihood;
 use gatk_core::io::vcf::VcfRecord;
 
 /// Emit one checkpoint when tracing is enabled.

@@ -5,8 +5,7 @@ use crate::genotyping::emit_genotype_format_fields;
 use crate::hc_genotyping_engine::{HcGenotypingConfig, RegionGenotypeResult};
 use crate::read_model::ReadFilterParams;
 use crate::region_vcf_emit::{
-    build_biallelic_variant_record, try_emit_call_region_variant, try_emit_call_region_variants,
-    DEFAULT_STAND_EMIT_CONFIDENCE,
+    build_biallelic_variant_record, try_emit_call_region_variants, DEFAULT_STAND_EMIT_CONFIDENCE,
 };
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
 use crate::walker_traversal::{
@@ -228,8 +227,14 @@ pub fn dump_call_region_format_tsv(
         else {
             continue;
         };
-        if let Some(rec) =
-            try_emit_call_region_variant(region, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)?
+        if let Some(rec) = try_emit_call_region_variants(
+            region,
+            &outcome,
+            "SAMPLE",
+            DEFAULT_STAND_EMIT_CONFIDENCE,
+        )?
+        .into_iter()
+        .next()
         {
             emitted = Some(rec);
             break;
