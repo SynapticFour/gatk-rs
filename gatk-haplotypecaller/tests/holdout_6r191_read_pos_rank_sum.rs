@@ -196,6 +196,7 @@ fn holdout_6r191_read_pos_rank_sum() {
         full_pad_1based: full_pad,
         max_mnp_distance: outcome.assembly.max_mnp_distance(),
         emit_spanning_dels: !cfg.disable_spanning_event_genotyping,
+        decisions: None,
     };
     let (refs, alts) = read_pos_rank_sum_quals_from_likelihoods(&evidence, TARGET, "A", "C");
     assert_eq!(refs.len(), 0);

@@ -143,6 +143,8 @@ pub struct GenotypedSiteCall {
     pub annotation_output_alleles: Option<(String, Vec<String>)>,
     /// `AFCalculationResult.getAlleleCountAtMLE` per output ALT (MLEAC), when known.
     pub mle_ac: Vec<i32>,
+    /// Annotation evidence from `gatk_genotyping` (decisions, INFO DP, MQ).
+    pub gatk_annotation: Option<gatk_genotyping::GatkCallAnnotationEvidence>,
 }
 
 impl GenotypedSiteCall {
@@ -155,6 +157,7 @@ impl GenotypedSiteCall {
             qual_log10_p_error: None,
             annotation_likelihoods: Vec::new(),
             mle_ac: Vec::new(),
+            gatk_annotation: None,
             annotation_output_alleles: None,
         }
     }

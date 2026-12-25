@@ -287,6 +287,7 @@ fn hc_strand_bias_likelihoods<'a>(
         full_pad_1based: full_pad,
         max_mnp_distance: outcome.assembly.max_mnp_distance(),
         emit_spanning_dels: !genotyping_config.disable_spanning_event_genotyping,
+        decisions: None,
     }
 }
 
@@ -307,6 +308,10 @@ fn annotation_likelihoods_for_call<'a>(
             full_pad_1based: region_wide.full_pad_1based,
             max_mnp_distance: region_wide.max_mnp_distance,
             emit_spanning_dels: region_wide.emit_spanning_dels,
+            decisions: call
+                .gatk_annotation
+                .as_ref()
+                .map(|a| a.decisions.as_slice()),
         }
     } else {
         HcStrandBiasLikelihoods {
@@ -320,6 +325,10 @@ fn annotation_likelihoods_for_call<'a>(
             full_pad_1based: region_wide.full_pad_1based,
             max_mnp_distance: region_wide.max_mnp_distance,
             emit_spanning_dels: region_wide.emit_spanning_dels,
+            decisions: call
+                .gatk_annotation
+                .as_ref()
+                .map(|a| a.decisions.as_slice()),
         }
     }
 }

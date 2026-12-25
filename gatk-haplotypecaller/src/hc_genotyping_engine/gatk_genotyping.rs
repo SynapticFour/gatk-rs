@@ -467,6 +467,26 @@ fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
 
 // ------------------------------------------------------------------- the walk
 
+/// Per-read annotation decision on the call's `readAlleleLikelihoods` (merged alleles):
+/// `bestAllelesBreakingTies` + `isInformative`, classified against the call alleles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GatkAnnotationDecision {
+    pub read_index: usize,
+    /// Best allele is the call's REF.
+    pub is_ref: bool,
+    /// Best allele is one of the call's ALTs.
+    pub is_alt: bool,
+    pub informative: bool,
+}
+
+/// Annotation evidence carried on [`GenotypedSiteCall`].
+#[derive(Debug, Clone, Default)]
+pub struct GatkCallAnnotationEvidence {
+    pub decisions: Vec<GatkAnnotationDecision>,
+    pub info_dp: i32,
+    pub mq: Option<f64>,
+}
+
 /// One emitted call before conversion to [`GenotypedSiteCall`].
 #[derive(Debug, Clone)]
 pub struct GatkCall {
@@ -482,6 +502,12 @@ pub struct GatkCall {
     pub ad: Vec<i32>,
     /// MLE allele counts of the output ALTs.
     pub mle_ac: Vec<i32>,
+    /// Annotation decisions for FS/SOR/RankSums.
+    pub decisions: Vec<GatkAnnotationDecision>,
+    /// `Coverage` (INFO DP): retained reads + overlapping filtered reads.
+    pub info_dp: i32,
+    /// `RMSMappingQuality` over the same evidence (MQ 255 excluded); `None` without reads.
+    pub mq: Option<f64>,
     /// Read × haplotype likelihoods of the reads kept by `retainEvidence` (the emit path
     /// marginalizes these itself for annotations).
     pub retained_likelihoods: Vec<RegionReadLikelihood>,
@@ -501,6 +527,9 @@ pub struct GatkGenotypingInput<'a> {
     pub contig: &'a str,
     pub max_mnp_distance: usize,
     pub config: &'a HcGenotypingConfig,
+    /// Reads removed by the HC read filter (`filteredReadsByRead`); added to the annotation
+    /// likelihoods with zero likelihoods when they overlap the call.
+    pub filtered_reads: &'a [SharedBamRecord],
 }
 
 pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<GatkCall> {
@@ -727,6 +756,46 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             }
         }
 
+        // Annotation likelihoods (`prepareReadAlleleLikelihoodsForAnnotation`): the genotyping
+        // matrix over all merged alleles plus overlapping filtered reads with zero likelihoods.
+        let mut decisions = Vec::with_capacity(rows.len());
+        let mut mq_sum: u64 = 0;
+        let mut mq_n: u64 = 0;
+        for (r, row) in &rows {
+            let best = max_element_index(row);
+            let second = row
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != best)
+                .map(|(_, &v)| v)
+                .fold(f64::NEG_INFINITY, f64::max);
+            decisions.push(GatkAnnotationDecision {
+                read_index: *r,
+                is_ref: best == 0,
+                is_alt: best != 0 && out_alts.contains(&best),
+                informative: row[best] - second > LOG10_INFORMATIVE_THRESHOLD,
+            });
+            let mq = input.reads[*r].mapq();
+            if mq != 255 {
+                mq_sum += u64::from(mq) * u64::from(mq);
+                mq_n += 1;
+            }
+        }
+        let mut info_dp = rows.len() as i32;
+        for rec in input.filtered_reads {
+            let rs = (rec.pos() + 1).max(1) as u64;
+            let re = (crate::read_unclip::alignment_end_1based(rec).max(1)) as u64;
+            if ov_start <= re && rs <= ov_end {
+                info_dp += 1;
+                let mq = rec.mapq();
+                if mq != 255 {
+                    mq_sum += u64::from(mq) * u64::from(mq);
+                    mq_n += 1;
+                }
+            }
+        }
+        let mq = (mq_n > 0).then(|| (mq_sum as f64 / mq_n as f64).sqrt());
+
         let alleles = if out_alleles.len() == n_alleles {
             out_alleles.clone()
         } else {
@@ -742,6 +811,9 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             log10_p_error: log10_conf,
             ad,
             mle_ac: out_alts.iter().map(|&a| af.mle_counts[a]).collect(),
+            decisions,
+            info_dp,
+            mq,
             retained_likelihoods,
         });
     }
@@ -782,6 +854,11 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
             call.extra_alt_alleles = c.alleles[2..].to_vec();
             call.qual_log10_p_error = Some(c.log10_p_error);
             call.mle_ac = c.mle_ac;
+            call.gatk_annotation = Some(GatkCallAnnotationEvidence {
+                decisions: c.decisions,
+                info_dp: c.info_dp,
+                mq: c.mq,
+            });
             call.annotation_likelihoods = c.retained_likelihoods;
             if c.alleles != c.untrimmed_alleles {
                 call.annotation_output_alleles = Some((

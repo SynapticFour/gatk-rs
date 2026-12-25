@@ -130,6 +130,10 @@ pub struct HcStrandBiasLikelihoods<'a> {
     pub full_pad_1based: u64,
     pub max_mnp_distance: usize,
     pub emit_spanning_dels: bool,
+    /// Decisions from the call's own `readAlleleLikelihoods` (GATK genotyping); when set,
+    /// FS/SOR/RankSums use them instead of re-deriving alleles from haplotypes.
+    pub decisions:
+        Option<&'a [crate::hc_genotyping_engine::gatk_genotyping::GatkAnnotationDecision]>,
 }
 
 fn apply_strand_min_count(table: (u32, u32, u32, u32), min_count: u32) -> (u32, u32, u32, u32) {
@@ -405,6 +409,23 @@ fn annotation_allele_decisions(
     alt_allele: &str,
     annotation_output: PretrimAnnotationAlleles<'_>,
 ) -> Vec<AnnotationAlleleDecision> {
+    if let Some(decisions) = evidence.decisions {
+        return decisions
+            .iter()
+            .map(|d| AnnotationAlleleDecision {
+                read_index: d.read_index,
+                best_index: usize::from(!d.is_ref),
+                informative: d.informative,
+                class: if d.is_ref {
+                    AnnotationAlleleClass::EmittedRef
+                } else if d.is_alt {
+                    AnnotationAlleleClass::EmittedAlt
+                } else {
+                    AnnotationAlleleClass::Other
+                },
+            })
+            .collect();
+    }
     if evidence.likelihoods.is_empty() || evidence.haplotypes.is_empty() {
         return Vec::new();
     }

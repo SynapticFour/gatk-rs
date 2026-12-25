@@ -1247,6 +1247,7 @@ fn evidence_for<'a>(
         full_pad_1based: full_pad,
         max_mnp_distance: outcome.assembly.max_mnp_distance(),
         emit_spanning_dels: !HcGenotypingConfig::strict_java().disable_spanning_event_genotyping,
+        decisions: None,
     }
 }
 

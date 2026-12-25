@@ -269,6 +269,7 @@ fn forensic_6r170_read_pos_rank_sum_java_evidence_source() {
         full_pad_1based: full_pad,
         max_mnp_distance: outcome.assembly.max_mnp_distance(),
         emit_spanning_dels: !cfg.disable_spanning_event_genotyping,
+        decisions: None,
     };
     kv(
         "likelihood_object",

@@ -477,7 +477,18 @@ impl HaplotypeCallerEngine {
         if !args.given_alleles.is_empty() {
             merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
         }
+        // `filterNonPassingReads`: the removed reads still feed INFO DP / MQ (annotations).
+        let pre_filter_reads = region_for_genotyping.reads.clone();
         filter_non_passing_reads(&mut region_for_genotyping, &args.read_filter);
+        let kept: std::collections::HashSet<*const _> = region_for_genotyping
+            .reads
+            .iter()
+            .map(std::sync::Arc::as_ptr)
+            .collect();
+        let filtered_reads: Vec<crate::shared_bam::SharedBamRecord> = pre_filter_reads
+            .into_iter()
+            .filter(|r| !kept.contains(&std::sync::Arc::as_ptr(r)))
+            .collect();
         if region_for_genotyping.reads.is_empty() && !args.disable_optimizations {
             return Ok(None);
         }
@@ -529,6 +540,7 @@ impl HaplotypeCallerEngine {
                         contig: &region.contig,
                         max_mnp_distance: assembly.max_mnp_distance(),
                         config: &args.genotyping,
+                        filtered_reads: &filtered_reads,
                     },
                 );
             crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(

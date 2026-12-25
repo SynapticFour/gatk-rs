@@ -298,6 +298,7 @@ fn holdout_6r203_ranksum_get_element() {
         full_pad_1based: full_pad,
         max_mnp_distance: tg_outcome.assembly.max_mnp_distance(),
         emit_spanning_dels: true,
+        decisions: None,
     };
     let (ref_bq, alt_bq) = baseq_rank_sum_quals_from_likelihoods(&evidence, TARGET, "C", "A");
     let (ref_rp, alt_rp) = read_pos_rank_sum_quals_from_likelihoods(&evidence, TARGET, "C", "A");
