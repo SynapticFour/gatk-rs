@@ -583,7 +583,7 @@ impl HaplotypeCallerEngine {
         reference_fasta: &Path,
         args: &CallRegionArgs,
     ) -> GatkResult<Option<CallRegionOutcome>> {
-        if args.is_strict_java() && crate::parity_harness::env_flag_true("GATK_RS_LEAN") {
+        if args.is_strict_java() && std::env::var("GATK_RS_LEAN").is_ok_and(|v| v == "1") {
             return Self::call_region_gatk(region, dictionary, reference_fasta, args);
         }
         #[cfg(test)]
