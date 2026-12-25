@@ -40,14 +40,11 @@ pub use call_region_audit::{
 
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
-#[cfg(test)]
-use engine_observe::forensic_6r306_note_pre_filter_reads;
 use engine_observe::{
     capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline,
-    forensic_6r306_exclude_zero_row, note_forensic_6r307_records,
-    note_production_failed_mate_exclusion, observe_poorly_modeled_haplotypes,
-    production_failed_mate_key, record_poorly_modeled_filter_read,
-    record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
+    note_forensic_6r307_records, observe_poorly_modeled_haplotypes,
+    record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns,
+    start_poorly_modeled_filter_pass,
 };
 
 /// Engine state after resolving intervals into traversal tiles.
@@ -361,13 +358,9 @@ impl HaplotypeCallerEngine {
             return Ok(None);
         }
         let mut read_likelihoods = Vec::new();
-        // `filterNonPassingReads` output as Java sees it: the finalized (clipped) reads of
-        // `regionForGenotyping`. They feed INFO DP / MQ with zero likelihoods
-        // (`prepareReadAlleleLikelihoodsForAnnotation`).
-        let mut filtered_reads: Vec<crate::shared_bam::SharedBamRecord> = Vec::new();
         if args.compute_read_likelihoods {
             crate::smith_waterman::release_sw_tls_scratch();
-            let (ll, scored, filtered) = compute_region_read_likelihoods(
+            let (ll, scored) = compute_region_read_likelihoods(
                 &region_for_genotyping,
                 &assembly.haplotypes,
                 &args.likelihood,
@@ -375,7 +368,6 @@ impl HaplotypeCallerEngine {
                 Some(assemble_finalized),
             )?;
             read_likelihoods = ll;
-            filtered_reads = filtered;
             if !scored.is_empty() {
                 region_for_genotyping.reads = scored;
             }
@@ -413,7 +405,6 @@ impl HaplotypeCallerEngine {
                         contig: &region.contig,
                         max_mnp_distance: assembly.max_mnp_distance(),
                         config: &args.genotyping,
-                        filtered_reads: &filtered_reads,
                     },
                 );
             crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(

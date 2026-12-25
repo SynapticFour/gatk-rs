@@ -26,10 +26,9 @@ pub(super) fn compute_region_read_likelihoods(
 ) -> GatkResult<(
     Vec<RegionReadLikelihood>,
     Vec<crate::shared_bam::SharedBamRecord>,
-    Vec<crate::shared_bam::SharedBamRecord>,
 )> {
     if haplotypes.is_empty() {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new()));
     }
     // A2: consume assemble finalize buffer when present (clip in place — no second owned copy).
     let mut finalized = if let Some(mut pre) = pre_finalized.filter(|p| !p.is_empty()) {
@@ -46,20 +45,6 @@ pub(super) fn compute_region_read_likelihoods(
     };
     // Java `callRegion` drops these stubs on `regionForGenotyping` before PairHMM.
     finalized.retain(|r| unclipped_read_length(r) >= GATK_MINIMUM_READ_LENGTH_AFTER_TRIMMING);
-    // Mate contig lives on the pre-filter originals. Clipped copies have no `mtid`.
-    // 6R.311: drop the read from PairHMM. 7R.6: move that same record to Coverage.
-    let mut coverage_only = Vec::new();
-    let mut scored_finalized = Vec::with_capacity(finalized.len());
-    for record in finalized {
-        if super::production_failed_mate_key(record.qname(), record.flags()) {
-            super::note_production_failed_mate_exclusion(record.qname(), record.flags());
-            coverage_only.push(crate::shared_bam::share_record(record));
-        } else {
-            scored_finalized.push(record);
-        }
-    }
-    let finalized = scored_finalized;
-    super::engine_observe::replace_coverage_only_failed_mates(coverage_only.clone());
     super::note_forensic_6r307_records("pairhmm_input", &finalized);
     let active_span = Some((region.start.get(), region.end.get()));
     // Trim/hard-clip can drop sparse-BAM reads that still overlap the active locus.
@@ -78,7 +63,7 @@ pub(super) fn compute_region_read_likelihoods(
             apply_normalize,
             active_span,
         );
-        return Ok((ll, region.reads.clone(), coverage_only));
+        return Ok((ll, region.reads.clone()));
     }
     let out = score_pairhmm_from_records_java_mate_contig(
         &finalized,
@@ -93,7 +78,7 @@ pub(super) fn compute_region_read_likelihoods(
         .into_iter()
         .map(crate::shared_bam::share_record)
         .collect();
-    Ok((ll, scored, coverage_only))
+    Ok((ll, scored))
 }
 
 /// GATK `filterNonPassingReads` mate-contig membership at PairHMM construction.
@@ -167,10 +152,6 @@ fn score_pairhmm_from_records_java_mate_contig<
     let eligible = super::pairhmm_eligible_haplotype_indices(haplotypes);
     for (i, ok) in pass.iter().enumerate() {
         if *ok {
-            continue;
-        }
-        let rec = reads[i].borrow();
-        if super::forensic_6r306_exclude_zero_row(rec.qname(), rec.flags()) {
             continue;
         }
         for &hi in &eligible {
@@ -302,7 +283,6 @@ fn score_pairhmm_from_records<R: std::borrow::Borrow<rust_htslib::bam::Record> +
 
 #[cfg(test)]
 mod holdout_6r314 {
-    use super::super::forensic_6r306_note_pre_filter_reads;
     use super::score_pairhmm_from_records_java_mate_contig;
 
     fn holdout_6r314_rec(
@@ -365,7 +345,6 @@ mod holdout_6r314 {
             share_record(low_mapq.clone()),
             share_record(cross.clone()),
         ];
-        forensic_6r306_note_pre_filter_reads(&originals);
         let hap = Haplotype::new(b"ACGTACGTACGTACGT".to_vec(), true);
         let scored = [
             keeper.clone(),
@@ -396,9 +375,11 @@ mod holdout_6r314 {
             "same-contig row is a PairHMM score, not an inserted zero"
         );
         assert!(!mapq_rows.is_empty(), "low MAPQ is not a mate exclusion");
+        // `filterNonPassingReads` removes it before PairHMM; Java adds it back for the
+        // annotations with zero likelihoods (`addEvidence(filtered, 0)`).
         assert!(
-            cross_rows.is_empty(),
-            "different-contig mate has no zero row"
+            !cross_rows.is_empty() && cross_rows.iter().all(|v| *v == 0.0),
+            "different-contig mate is a zero row, got {cross_rows:?}"
         );
         assert!(
             !ghost_rows.is_empty(),
@@ -408,7 +389,6 @@ mod holdout_6r314 {
             ghost_rows.iter().all(|v| *v == 0.0),
             "absent original receives 0.0 cells, got {ghost_rows:?}"
         );
-        forensic_6r306_note_pre_filter_reads(&[]);
         println!("6R314\tcheckpoint\tzero_row\tPASS");
     }
 }

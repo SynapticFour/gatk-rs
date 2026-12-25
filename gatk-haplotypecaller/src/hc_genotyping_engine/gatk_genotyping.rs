@@ -527,9 +527,6 @@ pub struct GatkGenotypingInput<'a> {
     pub contig: &'a str,
     pub max_mnp_distance: usize,
     pub config: &'a HcGenotypingConfig,
-    /// Reads removed by the HC read filter (`filteredReadsByRead`); added to the annotation
-    /// likelihoods with zero likelihoods when they overlap the call.
-    pub filtered_reads: &'a [SharedBamRecord],
 }
 
 pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<GatkCall> {
@@ -757,7 +754,9 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         }
 
         // Annotation likelihoods (`prepareReadAlleleLikelihoodsForAnnotation`): the genotyping
-        // matrix over all merged alleles plus overlapping filtered reads with zero likelihoods.
+        // matrix over all merged alleles. Reads removed by `filterNonPassingReads` are already
+        // rows of that matrix with zero likelihoods (`addEvidence(filtered, 0)`), so they count
+        // for Coverage / MQ and are uninformative for everything else.
         let mut decisions = Vec::with_capacity(rows.len());
         let mut mq_sum: u64 = 0;
         let mut mq_n: u64 = 0;
@@ -782,18 +781,6 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             }
         }
         let mut info_dp = rows.len() as i32;
-        for rec in input.filtered_reads {
-            let rs = (rec.pos() + 1).max(1) as u64;
-            let re = (crate::read_unclip::alignment_end_1based(rec).max(1)) as u64;
-            if ov_start <= re && rs <= ov_end {
-                info_dp += 1;
-                let mq = rec.mapq();
-                if mq != 255 {
-                    mq_sum += u64::from(mq) * u64::from(mq);
-                    mq_n += 1;
-                }
-            }
-        }
         let mq = (mq_n > 0).then(|| (mq_sum as f64 / mq_n as f64).sqrt());
 
         let alleles = if out_alleles.len() == n_alleles {

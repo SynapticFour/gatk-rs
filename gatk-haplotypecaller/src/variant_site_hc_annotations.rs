@@ -692,30 +692,11 @@ pub fn coverage_evidence_count(
     for cell in likelihoods {
         seen.insert(cell.read_index.get());
     }
-    // 7R.6: mate-on-other-contig reads are omitted from PairHMM and have no
-    // likelihood row. Java Coverage still counts the overlapping ones.
-    crate::engine::engine_observe::with_coverage_only_failed_mates(|mates| {
-        for (i, rec) in mates.iter().enumerate() {
-            if !crate::hc_genotyping_engine::java_alignment_read_overlaps_interval(
-                rec,
-                start_1based,
-                end_1based,
-                margin,
-            ) {
-                continue;
-            }
-            seen.insert(reads.len().saturating_add(i));
-        }
-    });
     seen.len() as i32
 }
 
 /// 6R.168: Java RMS on [`rms_mapping_quality_sample_mapqs`], then `%.2f`.
 ///
-/// 7R.9: Java `sampleEvidence` after `addEvidence` also contains overlapping
-/// mate-filtered reads. `with_coverage_only_failed_mates` is exactly the reads
-/// the 6R.311 retain removed from the scored list, so they have no likelihood
-/// index and are not already in `mqs`.
 fn mq_rms_of_sample_evidence(
     reads: &[SharedBamRecord],
     likelihoods: &[RegionReadLikelihood],
@@ -724,21 +705,6 @@ fn mq_rms_of_sample_evidence(
     margin: i32,
 ) -> f64 {
     let mut mqs = rms_mapping_quality_sample_mapqs(reads, likelihoods);
-    crate::engine::engine_observe::with_coverage_only_failed_mates(|mates| {
-        for rec in mates {
-            if rec.mapq() == MAPPING_QUALITY_UNAVAILABLE {
-                continue;
-            }
-            if crate::hc_genotyping_engine::java_alignment_read_overlaps_interval(
-                rec,
-                start_1based,
-                end_1based,
-                margin,
-            ) {
-                mqs.push(rec.mapq());
-            }
-        }
-    });
     match rms_mapping_quality_raw(&mqs) {
         Some((_, _, rms)) => java_finalize_mq(rms),
         None => 0.0,
