@@ -133,11 +133,6 @@ fn env_is(name: &str, values: &[&str]) -> bool {
     })
 }
 
-/// Process-wide debug helpers (cheap; reads env each call — dump/debug only).
-pub fn strict_cluster_debug_enabled() -> bool {
-    RuntimeConfig::from_env().debug.strict_cluster_debug
-}
-
 /// `GATK_RS_HC_SEQUENTIAL=1` — force one assembly region at a time (16 GiB hosts).
 pub fn hc_force_sequential_regions() -> bool {
     RuntimeConfig::from_env().execution.sequential_regions

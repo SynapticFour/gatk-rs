@@ -426,7 +426,7 @@ pub use reverse_trim::reverse_trim_alleles;
 pub use run::run_haplotype_caller;
 pub use shared_bam::{
     empty_shared_record, empty_shared_record_ref, into_unique_records, is_empty_shared_record,
-    record_make_mut, share_record, share_records, split_shared_for_finalize, BamRecordSlot,
+    record_make_mut, share_record, split_shared_for_finalize, BamRecordSlot,
     SharedBamRecord,
 };
 pub use walker::{make_read_shards, ReadShard, GATK_DEFAULT_ASSEMBLY_REGION_PADDING};

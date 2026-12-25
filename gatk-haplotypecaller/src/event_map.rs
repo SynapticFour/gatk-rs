@@ -777,26 +777,6 @@ pub fn build_per_haplotype_variation_events(
     PerHaplotypeVariationEvents { events_by_hap }
 }
 
-/// GATK `getVariantContextsFromActiveHaplotypes` → `VariationEvent` list.
-pub fn variation_events_at_position(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    ref_loc_start_1based: u64,
-    loc_1based: u64,
-    include_spanning_events: bool,
-    max_mnp_distance: usize,
-    contig: &str,
-) -> Vec<VariationEvent> {
-    let cache = build_per_haplotype_variation_events(
-        haplotypes,
-        ref_bytes,
-        ref_loc_start_1based,
-        max_mnp_distance,
-        contig,
-    );
-    variation_events_at_position_from_cache(&cache, loc_1based, include_spanning_events)
-}
-
 /// Filter cached per-hap events at `loc` (same selection as [`variation_events_at_position`]).
 pub fn variation_events_at_position_from_cache(
     cache: &PerHaplotypeVariationEvents,
@@ -826,20 +806,6 @@ pub fn variation_events_at_position_from_cache(
         }
     }
     out
-}
-
-/// Whether a haplotype's cached events support `(ref,alt)` starting at `loc` (indel EventMap path).
-#[inline]
-pub fn cached_events_support_allele_at(
-    events: &[VariationEvent],
-    loc_1based: u64,
-    ref_allele: &str,
-    alt_allele: &str,
-) -> bool {
-    let loc = GenomePosition::new_1based(loc_1based);
-    events
-        .iter()
-        .any(|e| e.start_1based == loc && e.ref_allele == ref_allele && e.alt_allele == alt_allele)
 }
 
 /// Remap a shorter-REF allele onto a longer REF that shares the same start pad
@@ -1068,43 +1034,6 @@ pub fn merged_biallelic_sites_at_position(
             alt_allele: alt,
         })
         .collect()
-}
-
-/// Drop short indels / SNPs nested inside a longer indel’s genomic span.
-/// Complements [`prefer_indel_over_colocated_snps`] (same-start only). Used after
-/// EventMap union so fragment alleles do not genotype beside a dominant long allele.
-/// Same-start shorter alleles are **kept** — they feed
-/// [`merged_biallelic_sites_at_position`] longest-REF remapping (STR multi-allelics).
-pub fn prefer_dominant_spanning_indels(events: &mut Vec<VariationEvent>) {
-    let long_indels: Vec<(GenomePosition, GenomePosition, usize)> = events
-        .iter()
-        .filter(|e| e.is_indel())
-        .map(|e| {
-            (
-                e.start_1based,
-                e.end_1based,
-                e.ref_allele.len().abs_diff(e.alt_allele.len()),
-            )
-        })
-        .filter(|(_, _, span)| *span >= 5)
-        .collect();
-    if long_indels.is_empty() {
-        return;
-    }
-    events.retain(|e| {
-        let e_span = e.ref_allele.len().abs_diff(e.alt_allele.len());
-        !long_indels.iter().any(|(ls, le, lspan)| {
-            // Keep colocated alleles at the long indel’s start (multi-allelic merge).
-            if e.start_1based == *ls {
-                return false;
-            }
-            // Nested fragment / SNP strictly inside the long allele's *reference* span.
-            // Insertions are zero-width on the reference (end == start); do not project
-            // alt-length onto the genome (would falsely nest distant true indels).
-            let ref_end = if le.get() > ls.get() { *le } else { *ls };
-            e.start_1based > *ls && e.start_1based <= ref_end && e_span < *lspan
-        })
-    });
 }
 
 #[cfg(test)]

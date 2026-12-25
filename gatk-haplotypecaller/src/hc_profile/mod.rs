@@ -272,16 +272,6 @@ fn flush_active_region_tls() {
     }
 }
 
-/// Accumulate AD/annotation wall (thread-local; drained into genotype samples).
-#[inline]
-pub fn note_ad_wall(d: Duration) {
-    if !enabled() {
-        return;
-    }
-    let ns = d.as_nanos() as u64;
-    AD_WALL_NS.with(|c| c.set(c.get().saturating_add(ns)));
-}
-
 /// Flush JSON + Markdown reports. Idempotent; safe to call from Drop/atexit paths.
 pub fn flush() {
     if !enabled() {

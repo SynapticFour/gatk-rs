@@ -77,23 +77,6 @@ pub fn alignment_start_from_haplotype_sw(
     }
 }
 
-/// GATK `ReadThreadingAssembler` cigar path: SoftClip first for equal-length;
-/// length-changing alts go Indel-first (SoftClip rarely passes the ref-span check).
-pub fn calculate_haplotype_cigar_for_assembly(
-    ref_seq: &[u8],
-    alt_seq: &[u8],
-    ref_cigar_length: usize,
-    parameters: &SwParameters,
-) -> Option<Cigar> {
-    calculate_haplotype_cigar_for_assembly_with_offset(
-        ref_seq,
-        alt_seq,
-        ref_cigar_length,
-        parameters,
-    )
-    .map(|r| r.cigar)
-}
-
 /// The CIGAR GATK 4.4 `ReadThreadingAssembler.findBestPaths` keeps for a k-best path, or
 /// `None` where GATK drops the path:
 /// - SOFTCLIP-strategy padded SW (`CigarUtils.calculateCigar`); `null` -> dropped;

@@ -625,16 +625,6 @@ pub fn format_info_like_gatk(rec: &mut VcfRecord) {
     }
 }
 
-fn allele_at_haplotype_position(
-    hap: &Haplotype,
-    pos_1based: u64,
-    region_start_1based: u64,
-) -> GatkResult<String> {
-    let off = pos_1based.saturating_sub(region_start_1based) as usize;
-    let b = hap.bases.get(off).copied().unwrap_or(b'N');
-    Ok(String::from_utf8(vec![b]).unwrap_or_else(|_| "N".to_string()))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
