@@ -16,7 +16,7 @@ use crate::given_alleles::{
 };
 use crate::haplotype::Haplotype;
 use crate::hc_genotyping_engine::{
-    GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
+    read_overlaps_variant, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
 };
 use crate::likelihood_engine::HcLikelihoodEngineConfig;
 use crate::pileup_detection::PileupDetectionConfig;
@@ -49,7 +49,8 @@ pub use call_region_audit::{
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
 use engine_observe::{
-    capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline, forensic_6r306_exclude_zero_row, note_forensic_6r307_records, note_production_failed_mate_exclusion,
+    capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline, forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
+    note_forensic_6r307_records, note_production_failed_mate_exclusion,
     observe_poorly_modeled_haplotypes, production_failed_mate_key, record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
 };
 

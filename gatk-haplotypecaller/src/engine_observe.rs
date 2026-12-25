@@ -481,6 +481,20 @@ pub(super) fn note_forensic_6r307_records<R: std::borrow::Borrow<rust_htslib::ba
     FORENSIC_6R307_STAGES.with(|s| s.borrow_mut().push((stage.to_string(), rows)));
 }
 
+/// QNAME+FLAG of a read that fails `passes_mate_on_same_contig_or_no_mapped_mate`.
+pub fn failed_mate_key_of(rec: &rust_htslib::bam::Record) -> Option<(Vec<u8>, u16)> {
+    if crate::read_pre_mate::passes_mate_on_same_contig_or_no_mapped_mate(rec) {
+        None
+    } else {
+        Some((rec.qname().to_vec(), rec.flags()))
+    }
+}
+
+pub(crate) fn forensic_6r306_note_pre_filter_reads(reads: &[crate::shared_bam::SharedBamRecord]) {
+    let fail = reads.iter().filter_map(|r| failed_mate_key_of(r)).collect();
+    FORENSIC_6R306_MATE_FAIL.with(|s| *s.borrow_mut() = fail);
+}
+
 pub(crate) fn production_failed_mate_key(qname: &[u8], flags: u16) -> bool {
     FORENSIC_6R306_MATE_FAIL.with(|s| s.borrow().contains(&(qname.to_vec(), flags)))
 }
@@ -488,6 +502,10 @@ pub(crate) fn production_failed_mate_key(qname: &[u8], flags: u16) -> bool {
 /// Reads removed from PairHMM by the 6R.311 mate retain. Coverage still counts them.
 pub(crate) fn replace_coverage_only_failed_mates(reads: Vec<crate::shared_bam::SharedBamRecord>) {
     COVERAGE_ONLY_FAILED_MATES.with(|s| *s.borrow_mut() = reads);
+}
+
+pub(crate) fn clear_coverage_only_failed_mates() {
+    COVERAGE_ONLY_FAILED_MATES.with(|s| s.borrow_mut().clear());
 }
 
 /// Borrow failed-mate reads omitted from PairHMM and kept for Coverage (7R.6).

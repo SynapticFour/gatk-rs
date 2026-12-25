@@ -255,6 +255,18 @@ pub fn materialize_arc(key: &KmerKey, k: usize) -> Arc<[u8]> {
     }
 }
 
+/// Last base of a packed ACGT k-mer (or of byte key).
+pub fn suffix_byte(key: &KmerKey, k: usize) -> u8 {
+    match key {
+        KmerKey::Packed64(code) => decode_acgt(*code as u8),
+        KmerKey::Packed128(code) => decode_acgt(*code as u8),
+        KmerKey::Bytes(b) => {
+            let _ = k;
+            b.last().copied().unwrap_or(b'N')
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

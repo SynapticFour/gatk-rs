@@ -312,6 +312,18 @@ pub(crate) struct HapSeqSet {
 }
 
 impl HapSeqSet {
+    pub(crate) fn from_haps(haps: &[Haplotype]) -> Self {
+        let mut s = Self {
+            by_hash: HashMap::new(),
+        };
+        for (i, h) in haps.iter().enumerate() {
+            s.by_hash
+                .entry((hash_hap_bases(&h.bases), h.is_reference))
+                .or_default()
+                .push(i);
+        }
+        s
+    }
 
     pub(crate) fn new() -> Self {
         Self {

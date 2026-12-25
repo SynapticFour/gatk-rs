@@ -383,6 +383,17 @@ pub fn load_all_records_for_contig_raw(
     Ok((header, out))
 }
 
+/// Linear BAM/SAM scan: all primary-filtered records on `contig` (for small fixtures).
+pub fn load_all_records_for_contig(
+    bam_path: &Path,
+    contig: &str,
+    filters: &ReadFilterParams,
+) -> GatkResult<(bam::HeaderView, Vec<SharedBamRecord>)> {
+    let (header, mut out) = load_all_records_for_contig_raw(bam_path, contig)?;
+    out.retain(|rec| passes_hc_read_filters_with_header(rec, &header, filters));
+    Ok((header, out))
+}
+
 /// Records for a shard via indexed interval query (Java `SamReaderQueryingIterator` / `queryOverlapping`).
 pub fn load_records_for_shard_raw(
     bam_path: &Path,

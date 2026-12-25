@@ -984,6 +984,93 @@ pub fn merged_alleles_for_genotyping(
     }
 }
 
+/// Colocated SNP + indel after longest-REF remap (not L10 nested-STR dels).
+pub fn is_colocated_snp_indel_merged_site(long_ref: &str, alts: &[String]) -> bool {
+    if alts.len() < 2 {
+        return false;
+    }
+    let snp_like = alts.iter().any(|a| a.len() == long_ref.len());
+    let indel = alts.iter().any(|a| a.len() != long_ref.len());
+    snp_like && indel
+}
+
+/// Java `simpleMerge` of same-REF multi-indel alts (6R.110).
+///
+/// Distinct from 6R.61 SNP+indel (unequal REF lengths / remap) and from 6R.104
+/// SNP+`*` (only one non-star alt). Nested-STR dels with unequal REF lengths are
+/// not this class — they still take the remapped biallelic walk.
+pub fn is_same_ref_multi_indel_merged_site(
+    events: &[VariationEvent],
+    loc_1based: u64,
+    long_ref: &str,
+    alts: &[String],
+) -> bool {
+    let loc = GenomePosition::new_1based(loc_1based);
+    let at_loc: Vec<&VariationEvent> = events.iter().filter(|e| e.start_1based == loc).collect();
+    if at_loc.len() < 2 {
+        return false;
+    }
+    if !at_loc.iter().all(|e| e.ref_allele == long_ref) {
+        return false;
+    }
+    let non_star: Vec<&String> = alts.iter().filter(|a| a.as_str() != "*").collect();
+    non_star.len() >= 2 && non_star.iter().all(|a| a.len() != long_ref.len())
+}
+
+/// GATK `makeMergedVariantContext` lite: one biallelic site per unique ALT at `loc`.
+/// L10: shorter-REF colocated alleles are remapped onto the longest REF so nested
+/// STR deletions become a single multi-allelic site (holdout `20:15031984`).
+pub fn merged_biallelic_sites_at_position(
+    events: &[VariationEvent],
+    loc_1based: u64,
+) -> Vec<VariationEvent> {
+    let loc = GenomePosition::new_1based(loc_1based);
+    let at_loc: Vec<&VariationEvent> = events.iter().filter(|e| e.start_1based == loc).collect();
+    if at_loc.is_empty() {
+        return events
+            .iter()
+            .filter(|e| e.start_1based <= loc && e.end_1based >= loc)
+            .take(1)
+            .cloned()
+            .collect();
+    }
+    let ref_allele = at_loc
+        .iter()
+        .map(|e| e.ref_allele.as_str())
+        .max_by_key(|r| r.len())
+        .unwrap_or("N")
+        .to_string();
+    let mut alts = BTreeSet::new();
+    // Contig shared across remapped biallelics at this locus (clone once per ALT below).
+    let contig = at_loc.first().map(|e| e.contig.as_str()).unwrap_or("");
+    for e in &at_loc {
+        if e.ref_allele == ref_allele {
+            if e.alt_allele != ref_allele {
+                // CLONE: needed because owned HashMap/BTree/HashSet key or value.
+                alts.insert(e.alt_allele.clone());
+            }
+            continue;
+        }
+        if let Some(remapped) = AllelePair::from_event(e).remap_onto_longer_ref(&ref_allele) {
+            if remapped.alt_allele() != ref_allele {
+                alts.insert(remapped.alt_allele().to_string());
+            }
+        }
+    }
+    alts.into_iter()
+        .map(|alt| VariationEvent {
+            contig: contig.to_string(),
+            start_1based: loc,
+            end_1based: GenomePosition::new_1based(
+                loc.get()
+                    .saturating_add(ref_allele.len().saturating_sub(1) as u64),
+            ),
+            ref_allele: ref_allele.clone(),
+            alt_allele: alt,
+        })
+        .collect()
+}
+
 /// Drop short indels / SNPs nested inside a longer indel’s genomic span.
 /// Complements [`prefer_indel_over_colocated_snps`] (same-start only). Used after
 /// EventMap union so fragment alleles do not genotype beside a dominant long allele.

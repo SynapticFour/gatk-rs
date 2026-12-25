@@ -15,6 +15,10 @@ pub const GATK_DEFAULT_ACTIVE_PROB_THRESHOLD: f64 =
 pub const GATK_DEFAULT_MAX_PROB_PROPAGATION_DISTANCE: u32 =
     AssemblyRegionConfig::GATK_DEFAULT_MAX_PROB_PROPAGATION_DISTANCE;
 
+/// GATK `BandPassActivityProfile.MAX_FILTER_SIZE`.
+pub const GATK_BAND_PASS_MAX_FILTER_SIZE: u32 =
+    AssemblyRegionConfig::GATK_ACTIVITY_PROFILE_MAX_FILTER_SIZE;
+
 /// GATK `BandPassActivityProfile.DEFAULT_SIGMA` (Gaussian kernel σ for the band-pass smoother).
 pub const GATK_BAND_PASS_DEFAULT_SIGMA: f64 = AssemblyRegionConfig::GATK_ACTIVITY_PROFILE_SIGMA;
 

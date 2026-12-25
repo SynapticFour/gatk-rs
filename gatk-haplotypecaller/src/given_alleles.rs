@@ -213,3 +213,10 @@ pub fn load_given_alleles_from_vcf_path(
     }
     Ok(out)
 }
+
+/// Apply `GATK_RS_HC_GIVEN_VCF` when set (N3 harness only — ignored in production release).
+pub fn given_alleles_from_env() -> Vec<GatkGivenAllele> {
+    crate::parity_harness::env_string("GATK_RS_HC_GIVEN_VCF")
+        .and_then(|p| load_given_alleles_from_vcf_path(std::path::Path::new(&p)).ok())
+        .unwrap_or_default()
+}

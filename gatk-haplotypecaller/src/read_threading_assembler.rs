@@ -897,6 +897,239 @@ fn haplotypes_have_indel_cigar(haplotypes: &[Haplotype]) -> bool {
         .any(|h| h.cigar.as_ref().is_some_and(haplotype_cigar_has_indel))
 }
 
+fn kmer_sizes_for_rt_merge(
+    args: &ReadThreadingAssemblerArgs,
+    variation_kmers: &[usize],
+) -> Vec<usize> {
+    let mut sizes: Vec<usize> = args.kmer_sizes.clone();
+    sizes.extend_from_slice(variation_kmers);
+    if !args.dont_increase_kmer_sizes_for_cycles {
+        let mut kmer = *sizes.last().unwrap_or(&25) + 10;
+        for _ in 1..=6 {
+            sizes.push(kmer);
+            kmer += 10;
+        }
+    }
+    sizes.sort_unstable();
+    sizes.dedup();
+    sizes
+}
+
+/// RT graph for supplement: dangling recovery on, but keep off-spine branches until k-best (ASM-2).
+pub fn extract_rt_haplotypes_before_remove_paths(
+    reference: &AssemblyRead,
+    reads: &[AssemblyRead],
+    args: &ReadThreadingAssemblerArgs,
+    kmer_size: usize,
+    allow_low_complexity: bool,
+    allow_non_unique_ref: bool,
+) -> GatkResult<Vec<Haplotype>> {
+    extract_rt_haplotypes_from_built_graph(
+        reference,
+        reads,
+        args,
+        kmer_size,
+        allow_low_complexity,
+        allow_non_unique_ref,
+        true,
+    )
+}
+
+fn extract_rt_haplotypes_from_built_graph(
+    reference: &AssemblyRead,
+    reads: &[AssemblyRead],
+    args: &ReadThreadingAssemblerArgs,
+    kmer_size: usize,
+    allow_low_complexity: bool,
+    allow_non_unique_ref: bool,
+    before_remove_paths: bool,
+) -> GatkResult<Vec<Haplotype>> {
+    // Java `createGraph`: `if (generateSeqGraph && rtgraph.hasCycles()) return null`
+    // before dangling recovery. SeqGraph-path RT extract (merge_rt / supplement_p12)
+    // must honor that gate. `use_seq_graph=false` fallback keeps abort off.
+    let abort_cyclic_before_dangling = args.use_seq_graph && args.abort_seq_graph_on_cycles;
+    let cache_key = crate::rt_region_cache::RtExtractKey {
+        kmer_size,
+        allow_low_complexity,
+        allow_non_unique_ref,
+        before_remove_paths,
+        abort_cyclic_before_dangling,
+    };
+    if let Some(cached) = crate::rt_region_cache::get_cached(&cache_key) {
+        crate::runtime_config::rss_trace_checkpoint(
+            "rt_extract_cache_hit",
+            &format!(
+                "kmer={kmer_size} before_remove={before_remove_paths} abort_cyclic={abort_cyclic_before_dangling} haps={}",
+                cached.len()
+            ),
+        );
+        return Ok(cached);
+    }
+
+    let mut local_args = args.clone();
+    if before_remove_paths {
+        local_args.remove_paths_not_connected_to_ref = false;
+        local_args.skip_post_dangling_prune = true;
+    }
+    crate::runtime_config::rss_trace_checkpoint(
+        "rt_graph_build_begin",
+        &format!(
+            "kmer={kmer_size} before_remove_paths={before_remove_paths} abort_cyclic={abort_cyclic_before_dangling}"
+        ),
+    );
+    let Some(graph) = build_threading_graph_core(
+        reference,
+        reads,
+        kmer_size,
+        &local_args,
+        allow_low_complexity,
+        allow_non_unique_ref,
+        abort_cyclic_before_dangling,
+    )?
+    else {
+        crate::runtime_config::rss_trace_checkpoint(
+            "rt_graph_build_none",
+            &format!("kmer={kmer_size}"),
+        );
+        return Ok(crate::rt_region_cache::put_cached(cache_key, Vec::new()));
+    };
+    crate::runtime_config::rss_trace_checkpoint(
+        "rt_graph_built",
+        &format!(
+            "kmer={kmer_size} nodes={} edges={}",
+            graph.node_count(),
+            graph.edge_count()
+        ),
+    );
+    // Peak-RSS: bushy RT graphs (seen climbing past ~800 MiB on NA12878 20:10098169) —
+    // skip k-best rather than expand a multi-GiB frontier. Normal HC regions here are ~1–2 k nodes.
+    if assembly_graph_too_bushy(
+        graph.node_count(),
+        graph.edge_count(),
+        graph.max_out_degree(),
+    ) {
+        crate::runtime_config::rss_trace_checkpoint(
+            "rt_graph_skip_huge",
+            &format!(
+                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
+                graph.node_count(),
+                graph.edge_count(),
+                graph.max_out_degree()
+            ),
+        );
+        drop(graph);
+        return Ok(crate::rt_region_cache::put_cached(cache_key, Vec::new()));
+    }
+    let mut ref_hap = Haplotype::new(reference.bases.as_slice(), true);
+    let mut ref_cigar = Cigar::new();
+    ref_cigar.push(ref_hap.bases.len(), CigarOperator::Match);
+    ref_hap.cigar = Some(ref_cigar);
+    let ref_cigar_len = ref_hap.cigar.as_ref().unwrap().reference_length();
+    let (paths, mut graph) =
+        find_best_haplotypes_for_assembly(graph, args.num_best_haplotypes_per_graph)?;
+    let mut haps = extract_haplotypes_from_kbest_paths(
+        &paths,
+        &graph,
+        &ref_hap,
+        ref_cigar_len,
+        &args.haplotype_to_reference_sw,
+    )?;
+    let dangling = std::mem::take(&mut graph.dangling_merge_haps);
+    // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
+    let _rt_freed = std::mem::take(&mut graph);
+    // 6R.164: Java-exact path keeps the graph splice but does not materialize
+    // dangling `path_bases` as an independent Haplotype.
+    if !args.dangling_java_exact {
+        crate::assembly_dangling_recovery::apply_dangling_merge_haplotypes(
+            &mut haps,
+            &ref_hap,
+            &dangling,
+            reference.bases.as_slice(),
+            &args.haplotype_to_reference_sw,
+        );
+    }
+    // Keep SW TLS warm for further k-mer extracts in this region; PairHMM path
+    // releases SW once before likelihoods (`engine` before_pairhmm).
+    // CIGAR indel refresh is deferred to one end-of-assemble pass
+    // (`assemble_reads_with_finalized`) so RT-first / merge_rt / supplement do not
+    // pay SW repeatedly on the same alts.
+    let cached = crate::rt_region_cache::put_cached(cache_key, haps);
+    Ok(cached)
+}
+
+/// Optional `only_kmer` limits RT merge to one kmer (Java `AssemblyResultSet` minimum-kmer graph).
+pub fn merge_rt_kbest_pre_remove_paths_at_kmer(
+    reference: &AssemblyRead,
+    reads: &[AssemblyRead],
+    args: &ReadThreadingAssemblerArgs,
+    variation_kmers: &[usize],
+    haplotypes: &mut Vec<Haplotype>,
+    only_kmer: Option<usize>,
+) -> GatkResult<()> {
+    let ref_bytes = reference.bases.as_slice();
+    let mut ref_hap = Haplotype::new(ref_bytes, true);
+    let mut ref_cigar = Cigar::new();
+    ref_cigar.push(ref_hap.bases.len(), CigarOperator::Match);
+    ref_hap.cigar = Some(ref_cigar);
+
+    let mut seen = HapSeqSet::from_haps(haplotypes);
+    let configured: HashSet<usize> = args.kmer_sizes.iter().copied().collect();
+
+    for kmer_size in kmer_sizes_for_rt_merge(args, variation_kmers) {
+        if only_kmer.is_some_and(|k| kmer_size != k) {
+            continue;
+        }
+        // Soft-land before another RT assemble+k-best when Peak already blew the budget.
+        if crate::runtime_config::hc_rss_abort_triggered() {
+            return Err(crate::runtime_config::rss_abort_memory_error());
+        }
+        let is_expanded = !configured.contains(&kmer_size);
+        // RT-first already proved this configured before_remove extract empty — do not rebuild.
+        if !is_expanded && crate::rt_region_cache::configured_kmer_already_empty(kmer_size) {
+            crate::runtime_config::rss_trace_checkpoint(
+                "merge_rt_skip_empty_configured",
+                &format!("kmer={kmer_size}"),
+            );
+            continue;
+        }
+        let allow_lc = if is_expanded {
+            allow_low_complexity_expanded_kmer(args, true)
+        } else {
+            allow_low_complexity_configured_kmer(args)
+        };
+        let allow_nu = if is_expanded {
+            allow_non_unique_expanded_kmer(args, true)
+        } else {
+            allow_non_unique_configured_kmer(args)
+        };
+        // Match Java-oriented historical merge and L2 `g2-subset-live`: before-remove keeps
+        // off-spine alt branches that after-remove drops on tiny synthetic graphs.
+        // Peak-RSS on bushy non-P12 loci is gated by early-stop once alts appear (below),
+        // not by switching extract mode here.
+        let batch = extract_rt_haplotypes_before_remove_paths(
+            reference, reads, args, kmer_size, allow_lc, allow_nu,
+        )?;
+        for h in batch {
+            seen.insert(haplotypes, h);
+        }
+        // Peak-RSS: once we have alt+ref, further expanded k-mers on bushy loci dominate RSS.
+        // L2 tiny fixtures often need a later/earlier k-mer than `min(variation)` before alts
+        // appear — so only stop after success, never after empty extracts alone.
+        if only_kmer.is_none() && haplotypes.iter().any(|h| !h.is_reference) && haplotypes.len() > 1
+        {
+            crate::runtime_config::rss_trace_checkpoint(
+                "merge_rt_early_stop",
+                &format!("kmer={kmer_size} haps={}", haplotypes.len()),
+            );
+            break;
+        }
+    }
+    if args.ensure_reference_in_result {
+        ensure_reference_haplotype(haplotypes, &ref_hap);
+    }
+    Ok(())
+}
+
 pub fn extract_haplotypes_from_seq_kbest_paths(
     paths: &[KBestPath],
     graph: &SeqGraph,

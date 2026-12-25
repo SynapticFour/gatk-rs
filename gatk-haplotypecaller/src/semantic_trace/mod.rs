@@ -147,6 +147,16 @@ fn round6(x: f64) -> f64 {
     (x * 1_000_000.0).round() / 1_000_000.0
 }
 
+/// Stable FNV-1a digest of haplotype / reference bases (not cryptographic).
+pub fn bases_digest(bases: &[u8]) -> String {
+    let mut h: u64 = 14695981039346656037;
+    for &b in bases {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(1099511628211);
+    }
+    format!("{:016x}:{}", h, bases.len())
+}
+
 impl RegionKey {
     pub fn from_assembly_region(region: &AssemblyRegion) -> Self {
         Self {

@@ -16,7 +16,7 @@ use crate::genotyping::{
     diploid_genotype_alleles_from_pl_index,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_emit_policy::{vcf_emit_key};
+use crate::hc_emit_policy::{passes_cluster_anchor_read_support, vcf_emit_key};
 use crate::hc_genotyping_engine::{
     java_emit_would_pass, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
 };

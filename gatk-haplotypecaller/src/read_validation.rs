@@ -4,6 +4,28 @@
 
 use gatk_common::{GatkError, GatkResult};
 
+pub fn validate_mapped_read_sanity(
+    read_len: usize,
+    qual_len: usize,
+    reference_start: i64,
+    reference_end: i64,
+) -> GatkResult<()> {
+    if read_len == 0 {
+        return Err(GatkError::read("Malformed read: empty read bases"));
+    }
+    if qual_len != 0 && qual_len != read_len {
+        return Err(GatkError::read(format!(
+            "Malformed read: base/quality length mismatch (bases={read_len}, quals={qual_len})"
+        )));
+    }
+    if reference_end < reference_start {
+        return Err(GatkError::read(format!(
+            "Malformed read: negative reference span (start={reference_start}, end={reference_end})"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

@@ -242,6 +242,17 @@ impl Default for HcLikelihoodEngineConfig {
     }
 }
 
+/// Apply GATK production BQ/MQ capping before PairHMM (matches `PairHMMLikelihoodCalculationEngine`).
+pub fn prepare_read_quals_for_pairhmm(
+    read_quals: &[u8],
+    read_mapq: u8,
+    config: &HcLikelihoodEngineConfig,
+) -> Vec<u8> {
+    let mut quals = read_quals.to_vec();
+    prepare_read_quals_for_pairhmm_inplace(&mut quals, read_mapq, config);
+    quals
+}
+
 /// In-place BQ/MQ cap (avoids an extra allocation when the caller already owns a buffer).
 pub fn prepare_read_quals_for_pairhmm_inplace(
     read_quals: &mut [u8],

@@ -166,6 +166,10 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
+fn unique_likelihood_read_indices(ll: &[RegionReadLikelihood]) -> HashSet<usize> {
+    ll.iter().map(|e| e.read_index.get()).collect()
+}
+
 /// GATK 4.4 `createAlleleMapper` EventMap walk: unmatched events leave the hap in **no** pool.
 /// Dual alt membership is allowed. Leftover unmatched haps are **not** dumped into REF.
 pub(crate) fn java_create_allele_mapper_pools(

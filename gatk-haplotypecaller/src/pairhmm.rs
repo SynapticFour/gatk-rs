@@ -308,6 +308,16 @@ pub fn pairhmm_log10_likelihoods_vectorized(
     )
 }
 
+/// Deterministic floating-point equivalence rule for PairHMM comparisons (Phase 6, step 86).
+pub fn pairhmm_fp_eq(a: f64, b: f64, policy: PairHmmFpPolicy) -> bool {
+    let diff = (a - b).abs();
+    if diff <= policy.abs_epsilon {
+        return true;
+    }
+    let scale = a.abs().max(b.abs()).max(1.0);
+    diff <= policy.rel_epsilon * scale
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -25,6 +25,17 @@ pub struct ReadLikelihoodRow {
 }
 
 impl ReadLikelihoodRow {
+    /// Resolve matrix row index: prefer `read_index` when `read_id` is empty.
+    #[inline]
+    pub fn matrix_read_index(&self) -> Option<usize> {
+        if self.read_id.is_empty() {
+            return Some(self.read_index);
+        }
+        self.read_id
+            .strip_prefix("read_")
+            .and_then(|s| s.parse().ok())
+            .or(Some(self.read_index))
+    }
 }
 
 /// Aggregated log10 likelihood sums over all reads for each haplotype.
@@ -128,6 +139,25 @@ impl Default for BiallelicDiploidPriorModel {
     }
 }
 
+pub fn biallelic_diploid_log10_priors(model: BiallelicDiploidPriorModel) -> GatkResult<[f64; 3]> {
+    if !(0.0..=1.0).contains(&model.het_prior) || !(0.0..=1.0).contains(&model.hom_var_prior) {
+        return Err(GatkError::argument(
+            "genotype prior model values must be in [0,1]",
+        ));
+    }
+    let hom_ref_prior = 1.0 - model.het_prior - model.hom_var_prior;
+    if hom_ref_prior <= 0.0 {
+        return Err(GatkError::argument(
+            "genotype prior model must leave positive probability for hom-ref",
+        ));
+    }
+    Ok([
+        hom_ref_prior.log10(),
+        model.het_prior.log10(),
+        model.hom_var_prior.log10(),
+    ])
+}
+
 /// Normalized genotype posterior over diploid (or general) genotype indices.
 /// # Invariants
 /// `genotype_log10_posteriors` and `genotype_posteriors` have equal length and sum to ~1 in linear space.
@@ -183,6 +213,11 @@ impl GenotypeFormatFields {
                 .collect(),
             dp: ReadDepth::from_i32_saturating(dp),
         }
+    }
+
+    /// PL vector as signed ints for VCF emit / Java PL round-trip.
+    pub fn pl_as_i32(&self) -> Vec<i32> {
+        self.pl.iter().map(|p| p.as_i32()).collect()
     }
 
     /// AD vector as signed ints for VCF emit.
@@ -448,6 +483,113 @@ impl Default for GvcfMergeSemantics {
     }
 }
 
+/// Production HC gVCF block merge (Java `GVCFWriter` fringe + P8 base semantics).
+pub fn gvcf_merge_semantics_hc_emit() -> GvcfMergeSemantics {
+    GvcfMergeSemantics {
+        max_rgq_delta_within_block: 10,
+        java_gvcf_band_merge: true,
+    }
+}
+
+fn trim_common_allele_context(position_1based: &mut usize, alleles: &mut [String]) {
+    if alleles.is_empty() {
+        return;
+    }
+    loop {
+        if alleles.iter().any(|a| a.len() <= 1) {
+            break;
+        }
+        let first = alleles[0].as_bytes()[0];
+        if alleles.iter().all(|a| a.as_bytes()[0] == first) {
+            for a in alleles.iter_mut() {
+                a.remove(0);
+            }
+            *position_1based += 1;
+        } else {
+            break;
+        }
+    }
+    loop {
+        if alleles.iter().any(|a| a.len() <= 1) {
+            break;
+        }
+        let first = alleles[0].as_bytes()[alleles[0].len() - 1];
+        if alleles.iter().all(|a| a.as_bytes()[a.len() - 1] == first) {
+            for a in alleles.iter_mut() {
+                a.pop();
+            }
+        } else {
+            break;
+        }
+    }
+}
+
+/// Normalize emitted alleles via minimal trimming and repeat-aware left alignment.
+/// Inputs are expected in VCF representation (1-based `position_1based`,
+/// non-empty REF and ALT alleles). `contig_bases` must contain the full contig sequence.
+pub fn normalize_variant_alleles_left_aligned(
+    position_1based: usize,
+    reference: &str,
+    alternates: &[String],
+    contig_bases: &str,
+) -> GatkResult<NormalizedVariantAlleles> {
+    if position_1based == 0 {
+        return Err(GatkError::argument(
+            "variant position must be 1-based and >= 1",
+        ));
+    }
+    if reference.is_empty() || alternates.is_empty() || alternates.iter().any(|a| a.is_empty()) {
+        return Err(GatkError::argument(
+            "variant normalization requires non-empty REF and ALT alleles",
+        ));
+    }
+    let contig_len = contig_bases.len();
+    if position_1based > contig_len {
+        return Err(GatkError::argument(
+            "variant normalization position is outside contig sequence",
+        ));
+    }
+
+    let mut pos = position_1based;
+    let mut alleles = std::iter::once(reference.to_string())
+        .chain(alternates.iter().cloned())
+        .collect::<Vec<_>>();
+
+    trim_common_allele_context(&mut pos, &mut alleles);
+
+    // Left-align in repetitive context for indel-like alleles by rotating one base left.
+    let has_length_difference = alleles.iter().skip(1).any(|a| a.len() != alleles[0].len());
+    if has_length_difference {
+        while pos > 1 {
+            let prev_base = contig_bases.as_bytes()[pos - 2] as char;
+            let can_shift = alleles.iter().all(|a| {
+                if let Some(last) = a.chars().last() {
+                    last == prev_base
+                } else {
+                    false
+                }
+            });
+            if !can_shift {
+                break;
+            }
+            for a in alleles.iter_mut() {
+                let mut rotated = String::with_capacity(a.len());
+                rotated.push(prev_base);
+                rotated.push_str(&a[..a.len() - 1]);
+                *a = rotated;
+            }
+            pos -= 1;
+            trim_common_allele_context(&mut pos, &mut alleles);
+        }
+    }
+
+    Ok(NormalizedVariantAlleles {
+        position_1based: pos,
+        reference: alleles[0].clone(),
+        alternates: alleles[1..].to_vec(),
+    })
+}
+
 fn allele_to_gt_token(allele: i32) -> String {
     if allele < 0 {
         ".".to_string()
@@ -589,6 +731,38 @@ pub fn canonicalize_format_keys(keys: &[String]) -> Vec<String> {
     }
     out.extend(seen.into_iter().map(str::to_string));
     out
+}
+
+/// Sort genotyped calls deterministically by dictionary order, then position, then allele key.
+pub fn sort_genotyped_calls_deterministic(
+    calls: &mut [GenotypedVariantCall],
+    contig_order: &[String],
+) -> GatkResult<()> {
+    let rank = contig_order
+        .iter()
+        .enumerate()
+        .map(|(idx, c)| (c.as_str(), idx))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for c in calls.iter() {
+        if !rank.contains_key(c.contig.as_str()) {
+            return Err(GatkError::argument(format!(
+                "deterministic sort missing contig '{}' in contig order",
+                c.contig
+            )));
+        }
+    }
+    calls.sort_by(|a, b| {
+        let ra = rank[a.contig.as_str()];
+        let rb = rank[b.contig.as_str()];
+        ra.cmp(&rb)
+            .then(a.position_1based.cmp(&b.position_1based))
+            .then(a.reference.cmp(&b.reference))
+            .then(a.alternates.join(",").cmp(&b.alternates.join(",")))
+    });
+    for c in calls {
+        c.format_keys = canonicalize_format_keys(&c.format_keys);
+    }
+    Ok(())
 }
 
 /// Build GVCF reference-confidence blocks from per-locus confidence observations.
@@ -752,6 +926,46 @@ pub fn build_gvcf_blocks_hc_emit(
     build_gvcf_blocks_java_combiner(loci, gq_bands)
 }
 
+/// Second-pass merge for emitted gVCF blocks (Java `GVCFWriter` / `GvcfBlockCombiner` fringe).
+/// Merges adjacent blocks when combined `min_rgq` stays in the same GQ band as the left block
+/// and per-block min RGQ values are within `max_rgq_delta` (hom-ref span absorption).
+pub fn coalesce_gvcf_blocks_for_emit(
+    blocks: Vec<GvcfBlock>,
+    gq_bands: &[i32],
+    max_rgq_delta: i32,
+) -> Vec<GvcfBlock> {
+    if blocks.is_empty() {
+        return blocks;
+    }
+    // Lifetime: take ownership of the first block by move; no clone of `GvcfBlock`.
+    let mut blocks = blocks.into_iter();
+    let Some(first) = blocks.next() else {
+        return vec![];
+    };
+    let mut out = vec![first];
+    for block in blocks {
+        let Some(cur) = out.last_mut() else {
+            continue;
+        };
+        let contiguous = block.start_1based == cur.end_1based + 1;
+        let combined_min = cur.min_rgq.min(block.min_rgq);
+        let rgq_ok = (cur.min_rgq - block.min_rgq).abs() <= max_rgq_delta;
+        let band_ok = gq_band_upper(combined_min, gq_bands) == gq_band_upper(cur.min_rgq, gq_bands);
+        // Only absorb low-GQ fringe into a leading hom-ref (min_rgq==0) span — avoids over-merge in active tails.
+        let zero_hom_ref_fringe = cur.min_rgq == 0 && block.min_rgq <= max_rgq_delta;
+        if contiguous && zero_hom_ref_fringe && rgq_ok && band_ok {
+            cur.end_1based = block.end_1based;
+            cur.min_rgq = combined_min;
+            cur.gq_band_upper = gq_band_upper(cur.min_rgq, gq_bands);
+            cur.min_dp = cur.min_dp.min(block.min_dp);
+            cur.max_dp = cur.max_dp.max(block.max_dp);
+        } else {
+            out.push(block);
+        }
+    }
+    out
+}
+
 /// Convert a computed GVCF block into record-facing fields.
 /// Step-103 contract:
 /// `END` equals block end position (inclusive),
@@ -900,6 +1114,52 @@ pub fn validate_joint_compatibility_gvcf_records(
     Ok(JointCompatibilitySummary {
         records_total: records.len(),
         compatible: true,
+    })
+}
+
+/// Combine genotype likelihoods and priors in log10 space and normalize to posterior probabilities.
+pub fn genotype_posteriors_from_log10_likelihoods(
+    genotype_log10_likelihoods: &[f64],
+    genotype_log10_priors: &[f64],
+) -> GatkResult<GenotypePosterior> {
+    if genotype_log10_likelihoods.is_empty() {
+        return Err(GatkError::argument(
+            "genotype posterior requires at least one genotype likelihood",
+        ));
+    }
+    if genotype_log10_likelihoods.len() != genotype_log10_priors.len() {
+        return Err(GatkError::argument(
+            "genotype posterior requires matching likelihood and prior vector lengths",
+        ));
+    }
+
+    let mut log10_post = Vec::with_capacity(genotype_log10_likelihoods.len());
+    for (idx, (ll, prior)) in genotype_log10_likelihoods
+        .iter()
+        .copied()
+        .zip(genotype_log10_priors.iter().copied())
+        .enumerate()
+    {
+        if !ll.is_finite() || !prior.is_finite() {
+            return Err(GatkError::argument(format!(
+                "genotype posterior requires finite likelihood/prior values (idx={idx})"
+            )));
+        }
+        log10_post.push(ll + prior);
+    }
+
+    // Lifetime: keep owned `log10_post` for the return value; normalize borrows it.
+    let post = normalize_from_log10_to_linear_space(&log10_post);
+    let most_likely_genotype_index = post
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    Ok(GenotypePosterior {
+        genotype_log10_posteriors: log10_post,
+        genotype_posteriors: post,
+        most_likely_genotype_index,
     })
 }
 

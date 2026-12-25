@@ -308,7 +308,7 @@ pub use activity_profile::{
     make_gaussian_kernel, normal_distribution, ActivityEvidence, ActivityProfileRegion,
     ActivityProfileState, ActivityProfileStateKind, BandPassActivityProfile,
     BandPassActivityProfileParams, PositiveSigma, GATK_BAND_PASS_DEFAULT_SIGMA,
-    GATK_BAND_PASS_MIN_PROB_TO_KEEP_IN_FILTER,
+    GATK_BAND_PASS_MAX_FILTER_SIZE, GATK_BAND_PASS_MIN_PROB_TO_KEEP_IN_FILTER,
     GATK_DEFAULT_ACTIVE_PROB_THRESHOLD, GATK_DEFAULT_MAX_PROB_PROPAGATION_DISTANCE,
 };
 pub use activity_scoring::{
@@ -329,7 +329,7 @@ pub use allele_filter_options::{ActiveRegionSpan, AlleleFilterOptions};
 pub use allele_filtering::{
     filter_assembly_and_likelihoods, MAX_NON_REF_HAPLOTYPES_FOR_GENOTYPING,
 };
-pub use allele_subsetting_pl::{UnusedAltSubsetResult};
+pub use allele_subsetting_pl::{subset_unused_alts_after_merged_genotyping, UnusedAltSubsetResult};
 pub use annotator::{
     annotate_parity_v1_site, AnnotatedSite, VariantAnnotationContext, PARITY_V1_FORMAT_KEYS,
     PARITY_V1_INFO_KEYS,
@@ -341,7 +341,7 @@ pub use assembly_based_caller::{
     AssembledRegion,
 };
 pub use assembly_region_iterator::{
-    load_all_records_for_contig_raw, load_records_for_shard_raw,
+    load_all_records_for_contig, load_all_records_for_contig_raw, load_records_for_shard_raw,
     refuse_oversized_assembly_region_reads, sync_read_qnames, AssemblyRegion,
     AssemblyRegionIterator, AssemblyRegionIteratorConfig, MAX_READS_PER_ASSEMBLY_REGION,
 };
@@ -361,7 +361,7 @@ pub use bio_ids::{
 };
 pub use combine_gvcfs::{run_combine_gvcfs, CombineGvcfsArgs};
 pub use engine::engine_observe::{
-    observe_poorly_modeled_haplotypes, with_coverage_only_failed_mates,
+    failed_mate_key_of, observe_poorly_modeled_haplotypes, with_coverage_only_failed_mates,
     Forensic6r307Read, HapListColumn, HapListSnap, HapListTrimSpan, LikelihoodPipelineCell,
     LikelihoodPipelineSnap, PoorlyModeledHapColumn, PoorlyModeledObserveCell,
     PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap, TrimCalcVar,
@@ -376,7 +376,8 @@ pub use genotyping::*;
 pub use given_alleles::{merge_given_alleles_into_assembly, GatkGivenAllele};
 pub use haplotype::Haplotype;
 pub use hc_genotyping_engine::{
-    biallelic_genotype_log10_likelihoods_gatk, marginalize_rows_to_biallelic_alleles, region_likelihoods_to_rows,
+    biallelic_genotype_log10_likelihoods_gatk, java_emit_af_decision, java_vcf_shaped_rescue_gl,
+    marginalize_rows_to_biallelic_alleles, region_likelihoods_to_rows,
     region_likelihoods_to_rows_uncached_pub, subset_biallelic_haplotype_indices,
     with_region_likelihood_rows, ColocatedMergeNumerics, GenotypeRejectReason, GenotypingSemantics,
     HcGenotypingConfig, InformativeAd, JavaEmitAfDecision, RegionGenotypeResult,
@@ -394,7 +395,7 @@ pub use likelihood_engine::{
 };
 pub use locus_iterator::{IntervalLocusIterator, LocusPileupState, LocusPileupWalker};
 pub use pairhmm::{
-    pairhmm_log10_likelihood, pairhmm_log10_likelihood_slices,
+    pairhmm_fp_eq, pairhmm_log10_likelihood, pairhmm_log10_likelihood_slices,
     pairhmm_log10_likelihoods_vectorized, pairhmm_log10_likelihoods_vectorized_slices,
     PairHmmFpPolicy, PairHmmInput, PairHmmParams,
 };
@@ -404,7 +405,7 @@ pub use pairhmm_log10::{
     GATK_PARITY_DEFAULT_GCP, GATK_PARITY_DEFAULT_INS_QUAL,
 };
 pub use pairhmm_logless::{
-    logless_pairhmm_likelihood, INITIAL_CONDITION,
+    logless_pairhmm_likelihood, logless_pairhmm_likelihood_parity_defaults, INITIAL_CONDITION,
     INITIAL_CONDITION_LOG10,
 };
 pub use pairhmm_simd::{
@@ -429,7 +430,7 @@ pub use read_model::{
     FLAG_VENDOR_QUALITY_FAILED, GATK_HC_DEFAULT_MIN_MAPPING_QUALITY, MAPPING_QUALITY_UNAVAILABLE,
     STANDARD_HC_READ_FILTER_JAVA_NAMES,
 };
-pub use read_projection::{query_index_at_reference_position};
+pub use read_projection::{query_index_at_reference_position, reference_position_at_query_index};
 pub use read_threading_assembler::{
     assemble_from_ref_and_reads, AssemblyResult as ThreadingAssemblyResult, AssemblyStatus,
     ReadThreadingAssemblerArgs, ThreadingDanglingAudit, DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
@@ -443,6 +444,7 @@ pub use read_threading_graph::{
     assembly_graph_from_ref_and_reads_threading_with_summary, reference_has_non_unique_kmers,
     threading_non_unique_summary, ThreadingNonUniqueSummary,
 };
+pub use read_validation::validate_mapped_read_sanity;
 pub use ref_confidence::{
     reference_gq_from_log10_gl, reference_model_for_no_variation_region,
     InactiveReferenceModelOutcome, ReferenceConfidenceConfig, ReferenceConfidenceLocusDetail,
@@ -458,7 +460,7 @@ pub use reverse_trim::reverse_trim_alleles;
 pub use run::run_haplotype_caller;
 pub use shared_bam::{
     empty_shared_record, empty_shared_record_ref, into_unique_records, is_empty_shared_record,
-    share_record, split_shared_for_finalize, BamRecordSlot,
+    record_make_mut, share_record, share_records, split_shared_for_finalize, BamRecordSlot,
     SharedBamRecord,
 };
 pub use walker::{make_read_shards, ReadShard, GATK_DEFAULT_ASSEMBLY_REGION_PADDING};
@@ -565,7 +567,7 @@ pub use ploidy_dump::dump_ploidy_resolution_tsv;
 pub use pre_dragstr_dump::dump_dragstr_calibration_tsv;
 /// Deterministic ingress order helpers (foundation Step 35 + HC tiling).
 pub use read_binding::{
-    count_reads_overlapping_tile, total_read_tile_overlaps,
+    count_reads_overlapping_tile, filtered_read_iteration_order, total_read_tile_overlaps,
 };
 #[cfg(feature = "dev-dumps")]
 pub use read_downsample::dump_positional_downsample_summary_tsv;
