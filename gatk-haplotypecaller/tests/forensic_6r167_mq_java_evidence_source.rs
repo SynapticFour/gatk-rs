@@ -19,7 +19,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::{
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use rust_htslib::bam::Record;
 use std::collections::BTreeSet;
@@ -273,9 +273,7 @@ fn forensic_6r167_mq_java_evidence_source() {
         "membership match must not hide the remaining mean-vs-RMS split"
     );
 
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "SAMPLE").expect("emit");
     let rec = emitted
         .iter()
         .find(|r| {

@@ -24,19 +24,7 @@ pub struct ReadLikelihoodRow {
     pub haplotype_log10_likelihoods: Vec<f64>,
 }
 
-impl ReadLikelihoodRow {
-    /// Resolve matrix row index: prefer `read_index` when `read_id` is empty.
-    #[inline]
-    pub fn matrix_read_index(&self) -> Option<usize> {
-        if self.read_id.is_empty() {
-            return Some(self.read_index);
-        }
-        self.read_id
-            .strip_prefix("read_")
-            .and_then(|s| s.parse().ok())
-            .or(Some(self.read_index))
-    }
-}
+impl ReadLikelihoodRow {}
 
 /// Aggregated log10 likelihood sums over all reads for each haplotype.
 /// # Invariants

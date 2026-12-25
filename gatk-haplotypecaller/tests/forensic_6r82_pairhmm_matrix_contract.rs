@@ -447,7 +447,6 @@ fn live_pairhmm_matrix_java_vs_rust() {
         call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
         try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs,
         HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
-        DEFAULT_STAND_EMIT_CONFIDENCE,
     };
     use std::path::Path;
 
@@ -503,13 +502,8 @@ fn live_pairhmm_matrix_java_vs_rust() {
     )
     .expect("call")
     .expect("Some");
-    let emitted = try_emit_call_region_variants(
-        covering[0],
-        &outcome,
-        "SAMPLE",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .unwrap_or_default();
+    let emitted =
+        try_emit_call_region_variants(covering[0], &outcome, "SAMPLE").unwrap_or_default();
     let vcf = emitted.iter().find(|r| {
         r.position == POS_SNP && r.reference == "T" && r.alternate.iter().any(|a| a == "C")
     });

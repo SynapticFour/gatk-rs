@@ -153,11 +153,6 @@ impl SeqGraph {
         &self.edges
     }
 
-    /// Max out-degree over vertices (Peak bushiness gate).
-    pub(crate) fn max_out_degree(&self) -> usize {
-        self.outgoing.values().map(|s| s.len()).max().unwrap_or(0)
-    }
-
     pub fn reference_source_vertex(&self) -> Option<usize> {
         (0..self.vertices.len()).find(|&v| self.is_ref_source(v))
     }
@@ -869,15 +864,3 @@ mod post_repair_simplify_tests;
 #[cfg(test)]
 #[path = "seq_graph_path_bases_probe_test.rs"]
 mod path_bases_probe_tests;
-
-#[cfg(test)]
-#[path = "seq_graph_p12_waiver_gate_test.rs"]
-mod p12_waiver_gate_tests;
-
-#[cfg(test)]
-#[path = "seq_graph_p12_k85_topology_test.rs"]
-mod p12_k85_topology_tests;
-
-#[cfg(test)]
-#[path = "seq_graph_p12_k85_threading_test.rs"]
-mod p12_k85_threading_tests;

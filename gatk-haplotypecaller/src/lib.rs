@@ -17,12 +17,9 @@ pub mod activity_profile;
 pub mod activity_scoring;
 pub mod ad_read_dump;
 pub mod alignment;
-pub mod allele_filter_options;
-pub mod allele_filtering;
 pub mod assembly;
 pub mod assembly_based_caller;
 pub mod assembly_dangling_recovery;
-pub(crate) mod assembly_pipeline_stages;
 pub mod assembly_pruning;
 pub(crate) mod assembly_region_evaluator;
 pub mod assembly_region_finalize;
@@ -34,7 +31,8 @@ pub mod cigar;
 pub(crate) mod cigar_builder;
 /// Multi-sample gVCF merge (GATK CombineGVCFs algorithm slice).
 pub mod combine_gvcfs;
-pub mod emit_gates;
+#[allow(dead_code)]
+pub(crate) mod compatibility;
 pub mod engine;
 pub mod event_map;
 pub mod feature_context;
@@ -47,8 +45,6 @@ pub mod given_alleles;
 pub(crate) mod gvcf_writer;
 pub mod haplotype;
 pub mod haplotype_cigar;
-pub mod hc_allele_mapping;
-pub mod hc_emit_policy;
 pub mod hc_genotyping_engine;
 /// Observe-only production HC profiler (`GATK_RS_HC_PROFILE`).
 pub(crate) mod hc_profile;
@@ -85,7 +81,8 @@ pub mod reference_vcf_emit;
 /// Leaf likelihood-row type (breaks engine ↔ genotyping module cycle).
 pub mod region_read_likelihood;
 pub mod region_vcf_emit;
-pub(crate) mod rt_first_configured;
+pub(crate) use compatibility::java_hc_site_semantics;
+pub mod assembly_events;
 pub(crate) mod rt_region_cache;
 pub mod run;
 /// Process env → typed config (Sprint I-4). Prefer over scattered `std::env::var`.
@@ -118,7 +115,6 @@ pub(crate) mod allele_subsetting_pl;
 pub(crate) mod annotator;
 pub(crate) mod bamout;
 pub(crate) mod dragen_mq;
-pub(crate) mod event_map_rebuild;
 pub mod fragment_overlap;
 pub(crate) mod gatk_well_rng;
 pub(crate) mod genotype_limits;
@@ -182,12 +178,6 @@ pub(crate) mod assembly_region_stages_dump;
 pub mod assembly_regions_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod assembly_regions_dump;
-/// Java-compatibility / P12-interval semantics (Sprint I-1 quarantine).
-#[cfg(feature = "parity_harness")]
-pub mod compatibility;
-#[cfg(not(feature = "parity_harness"))]
-#[allow(dead_code, unused_imports)]
-pub(crate) mod compatibility;
 #[cfg(feature = "dev-dumps")]
 pub mod genotyping_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
@@ -212,11 +202,6 @@ pub(crate) mod likelihood_engine_dump;
 pub mod locus_pileup_detail_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod locus_pileup_detail_dump;
-#[cfg(feature = "parity_harness")]
-pub mod p12_java_format_fixup;
-#[cfg(not(feature = "parity_harness"))]
-#[allow(dead_code, unused_imports)]
-pub(crate) mod p12_java_format_fixup;
 #[cfg(feature = "dev-dumps")]
 pub mod pairhmm_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
@@ -247,14 +232,6 @@ pub(crate) mod ploidy_dump;
 pub mod pre_dragstr_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod pre_dragstr_dump;
-/// Read-event fallback / P12 discovery — not part of Java `HaplotypeCaller.callRegion` API.
-#[doc(hidden)]
-#[cfg(feature = "parity_harness")]
-pub mod read_event_discovery;
-#[doc(hidden)]
-#[cfg(not(feature = "parity_harness"))]
-#[allow(dead_code, unused_imports)]
-pub(crate) mod read_event_discovery;
 #[cfg(feature = "dev-dumps")]
 pub mod read_filter_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
@@ -292,13 +269,6 @@ pub mod region_vcf_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod region_vcf_dump;
 
-/// Crate-internal path for P12 tables (call sites use `crate::java_hc_site_semantics::…`).
-/// Not part of the default public API; with `parity_harness` the same path is `pub`.
-#[cfg(feature = "parity_harness")]
-pub use compatibility::java_hc_site_semantics;
-#[cfg(not(feature = "parity_harness"))]
-pub(crate) use compatibility::java_hc_site_semantics;
-
 // --------------------------------------------------------------------------
 // Product re-exports (default feature set)
 // --------------------------------------------------------------------------
@@ -324,10 +294,6 @@ pub use activity_scoring::{
 pub use alignment::*;
 pub use allele_downsample::{
     apply_contamination_to_pileup, select_allele_biased_evidence_indices, target_allele_counts,
-};
-pub use allele_filter_options::{ActiveRegionSpan, AlleleFilterOptions};
-pub use allele_filtering::{
-    filter_assembly_and_likelihoods, MAX_NON_REF_HAPLOTYPES_FOR_GENOTYPING,
 };
 pub use allele_subsetting_pl::{subset_unused_alts_after_merged_genotyping, UnusedAltSubsetResult};
 pub use annotator::{
@@ -366,7 +332,7 @@ pub use engine::engine_observe::{
     LikelihoodPipelineSnap, PoorlyModeledHapColumn, PoorlyModeledObserveCell,
     PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap, TrimCalcVar,
 };
-pub use engine::{CallRegionArgs, CallRegionMode, CallRegionOutcome, HaplotypeCallerEngine};
+pub use engine::{CallRegionArgs, CallRegionOutcome, HaplotypeCallerEngine};
 pub use event_map::{AlleleBytes, Event, EventMap, IndelSpan};
 pub use feature_context::{FeatureContext, FeatureDataSources, FeatureLocatable};
 pub use gatk_well_rng::{Well19937c, GATK_WELL19937C_SEED};
@@ -376,13 +342,8 @@ pub use genotyping::*;
 pub use given_alleles::{merge_given_alleles_into_assembly, GatkGivenAllele};
 pub use haplotype::Haplotype;
 pub use hc_genotyping_engine::{
-    biallelic_genotype_log10_likelihoods_gatk, java_emit_af_decision, java_vcf_shaped_rescue_gl,
-    marginalize_rows_to_biallelic_alleles, region_likelihoods_to_rows,
-    region_likelihoods_to_rows_uncached_pub, subset_biallelic_haplotype_indices,
-    with_region_likelihood_rows, ColocatedMergeNumerics, GenotypeRejectReason, GenotypingSemantics,
-    HcGenotypingConfig, InformativeAd, JavaEmitAfDecision, RegionGenotypeResult,
-    RegionLikelihoodRowsLookupTrace, SiteScoreInnerTrace, SparsePlShape,
-    DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN, DEFAULT_STAND_EMIT_CONFIDENCE,
+    subset_biallelic_haplotype_indices, GenotypeRejectReason, HcGenotypingConfig,
+    RegionGenotypeResult, DEFAULT_INFORMATIVE_READ_OVERLAP_MARGIN,
 };
 #[cfg(feature = "dev-dumps")]
 pub use kbest_haplotype::{
@@ -418,9 +379,6 @@ pub use read_downsample::{
     GATK_DEFAULT_MAX_READS_PER_ALIGNMENT_START, GATK_JAVA_RANDOM_SEED,
 };
 /// Production ASM-8 / P12-bridge env flags (public so integration tests need no `parity_harness`).
-pub use read_event_discovery::{
-    strict_java_asm8_only_enabled, strict_java_p12_ensure_bridges_enabled,
-};
 pub use read_header_semantics::{ReadHeaderSemantics, ResolvedReadHeaderSemantics};
 pub use read_model::{
     mapq_passes_minimum, passes_hc_read_filter_set, passes_hc_read_filters,
@@ -453,15 +411,13 @@ pub use reference_context::ReferenceContext;
 pub use region_pileup::RegionPileupLocus;
 pub use region_read_likelihood::RegionReadLikelihood;
 pub use region_vcf_emit::{
-    try_emit_call_region_variant, try_emit_call_region_variants, HC_PIPELINE_ASSEMBLY_REGION_V1,
-    HC_PIPELINE_SCAFFOLD,
+    try_emit_call_region_variants, HC_PIPELINE_ASSEMBLY_REGION_V1, HC_PIPELINE_SCAFFOLD,
 };
 pub use reverse_trim::reverse_trim_alleles;
 pub use run::run_haplotype_caller;
 pub use shared_bam::{
     empty_shared_record, empty_shared_record_ref, into_unique_records, is_empty_shared_record,
-    record_make_mut, share_record, share_records, split_shared_for_finalize, BamRecordSlot,
-    SharedBamRecord,
+    record_make_mut, share_record, split_shared_for_finalize, BamRecordSlot, SharedBamRecord,
 };
 pub use walker::{make_read_shards, ReadShard, GATK_DEFAULT_ASSEMBLY_REGION_PADDING};
 pub use walker_apply::{call_disposition, AssemblyRegionCallDisposition, WalkerApplyStats};

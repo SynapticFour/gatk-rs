@@ -8,7 +8,7 @@ use gatk_haplotypecaller::seq_kbest_resource_policy::SeqKbestResourcePolicy;
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegion, AssemblyRegionCallDisposition, CallRegionArgs,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -171,13 +171,7 @@ fn default_unbounded_canonical_hc_matches_established_java_event() {
             compare_java_matrix(&root.join(JAVA_LL_REL), &outcome);
             compare_java_haps(&root.join(JAVA_LL_REL), haps);
         }
-        let emitted = try_emit_call_region_variants(
-            region,
-            &outcome,
-            "SAMPLE",
-            DEFAULT_STAND_EMIT_CONFIDENCE,
-        )
-        .expect("emit");
+        let emitted = try_emit_call_region_variants(region, &outcome, "SAMPLE").expect("emit");
         for rec in emitted {
             live.insert(record_key(&rec), rec);
         }

@@ -24,7 +24,7 @@ SOURCES = [ROOT / "gatk-haplotypecaller/src"]
 
 MARKERS = {
     "p12_cluster_hacks": r"\bP12\b|\bp12_|_p12\b",
-    "supplement_haplotypes": r"(?i)supplement",
+    "supplement_haplotypes": r"(?i)supplement(?!ary)",  # not the BAM flag
     "java_output_shaping": r"java_vcf|java_format_fixup|JAVA_OUTPUT|java_shape",
     "forensic_tags": r"\b6R\.\d+",
     "rescue_paths": r"(?i)_rescue\b|\brescue_",

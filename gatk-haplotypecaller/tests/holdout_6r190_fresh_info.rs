@@ -11,7 +11,7 @@ use gatk_core::reference::{parse_intervals_cli_string, SequenceDictionary};
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -178,16 +178,9 @@ fn holdout_6r190_fresh_info() {
     assert_eq!(target.genotype.format.dp.as_i32(), 3);
     assert_eq!(closed_gt.genotype.format.dp.as_i32(), 2);
 
-    let closed_emitted = try_emit_call_region_variants(
-        covering_closed,
-        &closed_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("closed emit");
-    let emitted =
-        try_emit_call_region_variants(covering, &outcome, "NA12878", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit");
+    let closed_emitted = try_emit_call_region_variants(covering_closed, &closed_outcome, "NA12878")
+        .expect("closed emit");
+    let emitted = try_emit_call_region_variants(covering, &outcome, "NA12878").expect("emit");
     let closed_gt_rec = closed_emitted
         .iter()
         .find(|r| r.position == CLOSED_SNP && r.reference == "G")

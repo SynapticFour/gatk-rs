@@ -1,7 +1,4 @@
 //! HaplotypeCaller CLI pipeline entry.
-//! **gVCF RCM scope (H1-3):** post-walk `reconcile_p12_cluster_rcm_band`
-//! `reconcile_fragmented_dense_cluster_bands` run only when walker layout fragments P12 dense
-//! cluster bands on `chr2:92300000–92350000`. Not genome-wide Java RCM parity.
 
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::engine::{CallRegionArgs, HaplotypeCallerEngine};
@@ -17,8 +14,7 @@ use crate::ref_confidence::{
 use crate::reference_context::ReferenceContext;
 use crate::reference_vcf_emit::{
     active_region_reference_confidence_loci, emit_mode_from_output_mode,
-    inactive_reference_model_to_vcf_records, reconcile_fragmented_dense_cluster_bands,
-    GvcfIntervalCollector,
+    inactive_reference_model_to_vcf_records, GvcfIntervalCollector,
 };
 use crate::region_vcf_emit::{
     populate_hc_vcf_header_schema, try_emit_call_region_variants,
@@ -526,11 +522,10 @@ fn assembly_region_variant_records(
     let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
     let gvcf_global = emit_mode == EmitMode::Gvcf;
 
-    // GVCF path: sequential streaming (interval-wide collector + P12 reconcile on shells).
+    // GVCF path: sequential streaming (interval-wide collector).
     // Non-GVCF: stream regions in bounded rayon batches — never retain all region.reads at once.
     if gvcf_global {
         let mut gvcf_collector = GvcfIntervalCollector::new();
-        let mut region_shells: Vec<AssemblyRegion> = Vec::new();
         for bam in input_bams {
             let bam_path = Path::new(bam);
             let header = bam::Reader::from_path(bam_path)
@@ -562,27 +557,13 @@ fn assembly_region_variant_records(
                         sample_name,
                     )?;
                     release_region_tls_scratch();
-                    // Keep span metadata for P12 reconcile; drop owned BAM/ref payloads immediately.
                     strip_region_payloads(region);
-                    region_shells.push(region.clone());
                     Ok(())
                 },
             )?;
         }
         if let Some(bam) = input_bams.last() {
             let bam_path = Path::new(bam);
-            reconcile_fragmented_dense_cluster_bands(
-                &mut gvcf_collector,
-                reference_fasta,
-                bam_path,
-                &dict,
-                &mut ref_cache,
-                read_filters,
-                ref_confidence_config,
-                &args,
-                stand_emit_confidence,
-                &region_shells,
-            )?;
             gvcf_collector.fill_interval_gaps_from_pileup(
                 interval_specs,
                 &dict,
@@ -816,12 +797,7 @@ fn process_one_region_vcf(
                 HaplotypeCallerEngine::call_region_mut(region, dict, reference_fasta, args)?
             {
                 let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
-                for rec in try_emit_call_region_variants_raw_qd(
-                    region,
-                    &outcome,
-                    sample_name,
-                    stand_emit_confidence,
-                )? {
+                for rec in try_emit_call_region_variants_raw_qd(region, &outcome, sample_name)? {
                     if let Some(e) = emitted.as_mut() {
                         // CLONE: needed because owned element into collection.
                         e.push(rec.clone());
@@ -921,9 +897,7 @@ fn process_one_region_gvcf(
                 return Ok(());
             };
             let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
-            for rec in
-                try_emit_call_region_variants(region, &outcome, sample_name, stand_emit_confidence)?
-            {
+            for rec in try_emit_call_region_variants(region, &outcome, sample_name)? {
                 gvcf_collector.add_variant_position(&rec.chromosome, rec.position);
                 if let Some(e) = emitted.as_mut() {
                     // CLONE: needed because owned element into collection.
@@ -951,7 +925,7 @@ fn process_one_region_gvcf(
     Ok(())
 }
 
-/// Drop heavy per-region payloads after apply; keep span/active flags for P12 reconcile.
+/// Drop heavy per-region payloads after apply; keep span/active flags.
 fn strip_region_payloads(region: &mut AssemblyRegion) {
     region.reads.clear();
     region.read_qnames.clear();

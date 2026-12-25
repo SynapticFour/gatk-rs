@@ -7,8 +7,7 @@
 #
 # Logs: parity/reports/p12_l4_signoff_<timestamp>.log
 #
-# L4.2 gate: p12_format_parity with P12_PHASE_E=1, P12_L4_JAVA_FORMAT unset (algorithmic).
-# L4.1 harness: same test with P12_L4_JAVA_FORMAT=1 (fixture overlay at emit).
+# L4.2 gate: p12_format_parity with P12_PHASE_E=1 (algorithmic; the fixture overlay was removed).
 #
 # Note: macOS BSD env(1) has no `env -u`; this script uses bash unset in subshells.
 set -euo pipefail
@@ -50,31 +49,10 @@ run_test() {
   "$@"
 }
 
-run_l4_harness() {
-  (
-    unset P12_L4_JAVA_FORMAT GATK_RS_P12_EVENT_REGISTRY
-    export P12_PHASE_E=1
-    export P12_REFERENCE="${P12_REFERENCE}"
-    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
-    "$@"
-  )
-}
-
 run_l4_algorithmic() {
-  (
-    unset P12_L4_JAVA_FORMAT GATK_RS_P12_EVENT_REGISTRY
-    export P12_PHASE_E=1
-    export P12_REFERENCE="${P12_REFERENCE}"
-    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
-    "$@"
-  )
-}
-
-run_l4_fixture_overlay() {
   (
     unset GATK_RS_P12_EVENT_REGISTRY
     export P12_PHASE_E=1
-    export P12_L4_JAVA_FORMAT=1
     export P12_REFERENCE="${P12_REFERENCE}"
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${repo_root}/target}"
     "$@"
@@ -90,21 +68,9 @@ run_test "L4.0 cluster FORMAT fixture (3 rows)" \
   "${PHC[@]}" --test p12_format_parity_test \
   p12_cluster_format_fixture --release
 
-run_test "L4.1 emit fixup unit tests" \
-  "${PHC[@]}" --test p12_java_format_fixup_test --release
-
-# --- L3 regression (emit set must stay 66/66) ---
-run_test "L3a emit gate (P12_PHASE_E=1)" \
-  run_l4_harness "${PHC[@]}" --test p12_parity_gate_test \
-  p12_parity_gate --release -- --ignored --nocapture
-
 # --- L4 long gates (ignored; ~4–5 min each) ---
 run_test "L4.2 algorithmic FORMAT (no fixture overlay)" \
   run_l4_algorithmic "${PHC[@]}" --test p12_format_parity_test \
-  p12_format_parity --release -- --ignored --nocapture
-
-run_test "L4.1 harness FORMAT (fixture overlay)" \
-  run_l4_fixture_overlay "${PHC[@]}" --test p12_format_parity_test \
   p12_format_parity --release -- --ignored --nocapture
 
 cp -f "${log}" "${canonical}"

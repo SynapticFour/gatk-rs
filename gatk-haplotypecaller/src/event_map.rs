@@ -10,7 +10,6 @@ use crate::bio_ids::PadOffset0;
 use crate::cigar::CigarOperator;
 use crate::genome_loc::{GenomeLoc, GenomePosition};
 use crate::haplotype::Haplotype;
-use crate::java_hc_site_semantics::is_cluster_anchor_snp;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -778,26 +777,6 @@ pub fn build_per_haplotype_variation_events(
     PerHaplotypeVariationEvents { events_by_hap }
 }
 
-/// GATK `getVariantContextsFromActiveHaplotypes` → `VariationEvent` list.
-pub fn variation_events_at_position(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    ref_loc_start_1based: u64,
-    loc_1based: u64,
-    include_spanning_events: bool,
-    max_mnp_distance: usize,
-    contig: &str,
-) -> Vec<VariationEvent> {
-    let cache = build_per_haplotype_variation_events(
-        haplotypes,
-        ref_bytes,
-        ref_loc_start_1based,
-        max_mnp_distance,
-        contig,
-    );
-    variation_events_at_position_from_cache(&cache, loc_1based, include_spanning_events)
-}
-
 /// Filter cached per-hap events at `loc` (same selection as [`variation_events_at_position`]).
 pub fn variation_events_at_position_from_cache(
     cache: &PerHaplotypeVariationEvents,
@@ -827,20 +806,6 @@ pub fn variation_events_at_position_from_cache(
         }
     }
     out
-}
-
-/// Whether a haplotype's cached events support `(ref,alt)` starting at `loc` (indel EventMap path).
-#[inline]
-pub fn cached_events_support_allele_at(
-    events: &[VariationEvent],
-    loc_1based: u64,
-    ref_allele: &str,
-    alt_allele: &str,
-) -> bool {
-    let loc = GenomePosition::new_1based(loc_1based);
-    events
-        .iter()
-        .any(|e| e.start_1based == loc && e.ref_allele == ref_allele && e.alt_allele == alt_allele)
 }
 
 /// Remap a shorter-REF allele onto a longer REF that shares the same start pad
@@ -1069,47 +1034,6 @@ pub fn merged_biallelic_sites_at_position(
             alt_allele: alt,
         })
         .collect()
-}
-
-/// Drop short indels / SNPs nested inside a longer indel’s genomic span.
-/// Complements [`prefer_indel_over_colocated_snps`] (same-start only). Used after
-/// EventMap union so fragment alleles do not genotype beside a dominant long allele.
-/// Same-start shorter alleles are **kept** — they feed
-/// [`merged_biallelic_sites_at_position`] longest-REF remapping (STR multi-allelics).
-pub fn prefer_dominant_spanning_indels(events: &mut Vec<VariationEvent>) {
-    let long_indels: Vec<(GenomePosition, GenomePosition, usize)> = events
-        .iter()
-        .filter(|e| e.is_indel())
-        .map(|e| {
-            (
-                e.start_1based,
-                e.end_1based,
-                e.ref_allele.len().abs_diff(e.alt_allele.len()),
-            )
-        })
-        .filter(|(_, _, span)| *span >= 5)
-        .collect();
-    if long_indels.is_empty() {
-        return;
-    }
-    events.retain(|e| {
-        let e_span = e.ref_allele.len().abs_diff(e.alt_allele.len());
-        !long_indels.iter().any(|(ls, le, lspan)| {
-            // Keep colocated alleles at the long indel’s start (multi-allelic merge).
-            if e.start_1based == *ls {
-                return false;
-            }
-            // Nested fragment / SNP strictly inside the long allele's *reference* span.
-            // Insertions are zero-width on the reference (end == start); do not project
-            // alt-length onto the genome (would falsely nest distant true indels).
-            let ref_end = if le.get() > ls.get() { *le } else { *ls };
-            e.start_1based > *ls
-                && e.start_1based <= ref_end
-                && e_span < *lspan
-                && !(crate::read_event_discovery::is_p12_phase_e_gap_event(e)
-                    || is_cluster_anchor_snp(e))
-        })
-    });
 }
 
 #[cfg(test)]
@@ -1737,87 +1661,3 @@ mod event_map_java44;
 #[cfg(test)]
 #[path = "../tests/event_map/event_map_java44_parity_test.rs"]
 mod event_map_java44_parity_test;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r14_test.rs"]
-mod p12_6r14_eventmap_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r15_test.rs"]
-mod p12_6r15_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r20_test.rs"]
-mod p12_6r20_mid_b_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r22_test.rs"]
-mod p12_6r22_dangling_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r23_test.rs"]
-mod p12_6r23_threading_audit_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r24_test.rs"]
-mod p12_6r24_oracle_provenance_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r25_test.rs"]
-mod p12_6r25_java_ref_k25_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r28_test.rs"]
-mod p12_6r28_allele_filtering_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r29_test.rs"]
-mod p12_6r29_extra_snp_emission_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r31_test.rs"]
-mod p12_6r31_rt_cleanup_target_tracking_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r32_test.rs"]
-mod p12_6r32_dangling_head_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r33_test.rs"]
-mod p12_6r33_prefix_match_legacy_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r34_test.rs"]
-mod p12_6r34_path_bases_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r35_test.rs"]
-mod p12_6r35_path_bases_holdout_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r36_test.rs"]
-mod p12_6r36_path_bases_java_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r37_test.rs"]
-mod p12_6r37_cleaned_graph_divergence_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r38_test.rs"]
-mod p12_6r38_eventmap_vcf_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r39_test.rs"]
-mod p12_6r39_trim_max_end_parity_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r40_test.rs"]
-mod p12_6r40_af_qual_mleac_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r41_test.rs"]
-mod p12_6r41_qual_by_depth_jitter_tests;
-
-#[cfg(test)]
-#[path = "../tests/event_map/event_map_p12_6r48_test.rs"]
-mod p12_6r48_qual_by_depth_rng_stream_tests;

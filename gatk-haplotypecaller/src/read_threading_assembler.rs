@@ -1,20 +1,15 @@
 //! GATK `ReadThreadingAssembler` production path on [`crate::assembly::AssemblyGraph`].
 
-use crate::alignment::{
-    calculate_haplotype_cigar_for_assembly, calculate_haplotype_cigar_for_assembly_with_offset,
-    SwParameters,
-};
+use crate::alignment::{calculate_haplotype_cigar_for_assembly_with_offset, SwParameters};
 use crate::assembly::{
     AssemblyGraph, AssemblyGraphParams, AssemblyGraphPruningParams, AssemblyRead,
 };
 use crate::assembly_dangling_recovery::{DanglingRecoveryParams, DanglingRecoverySwParams};
+use crate::assembly_events::refresh_alt_haplotype_indel_cigars;
 use crate::cigar::{Cigar, CigarOperator};
-use crate::event_map::variation_events_for_haplotype;
 use crate::event_map::EventMap;
-use crate::genome_loc::GenomePosition;
 use crate::haplotype::{HapSeqSet, Haplotype};
 use crate::kbest_haplotype::{find_best_haplotypes_for_assembly, KBestPath};
-use crate::read_event_discovery::refresh_alt_haplotype_indel_cigars;
 use crate::read_threading_graph::{
     assembly_graph_from_ref_and_reads_threading_with_summary, reference_has_non_unique_kmers,
 };
@@ -26,104 +21,8 @@ use std::collections::HashSet;
 pub const DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH: usize = 128;
 pub const MIN_HAPLOTYPE_REFERENCE_LENGTH: usize = 30;
 
-/// Fail-closed Peak guard: skip k-best when an RT/SeqGraph exceeds this node count.
-///
-/// Normal HC assembly regions here are ~1–2 k nodes. Bushy graphs (NA12878 spike
-/// `20:10098169`, dense GIAB 1 Mb shards) climb past ~800 MiB / multi‑GiB during
-/// k-best expansion. Applied on primary SeqGraph + RT assemble paths as well as
-/// RT-supplement extract (same threshold).
-pub const MAX_ASSEMBLY_GRAPH_NODES: usize = 8_000;
-/// Edge-count bushiness gate (≤8k-node DAGs can still be edge-dense).
-pub const MAX_ASSEMBLY_GRAPH_EDGES: usize = 16_000;
-/// Max single-vertex out-degree before skipping k-best.
-pub const MAX_ASSEMBLY_OUT_DEGREE: usize = 32;
-
-#[inline]
-fn assembly_graph_too_bushy(nodes: usize, edges: usize, max_out: usize) -> bool {
-    nodes > MAX_ASSEMBLY_GRAPH_NODES
-        || edges > MAX_ASSEMBLY_GRAPH_EDGES
-        || max_out > MAX_ASSEMBLY_OUT_DEGREE
-}
-
-/// Optional active-region coordinates for choosing among k-mer assembly attempts (P12 cluster).
-/// # Invariants
-/// `active_start_1based` ≤ `active_end_1based` when used for overlap checks.
-/// [`Self::overlaps_p12_cluster`] uses fixed P12 cluster TTC anchor constants.
-/// # Ownership
-/// Owns `contig` string; coordinates are copied into assembler args.
-/// # Mutation
-/// Immutable scoring context attached to [`ReadThreadingAssemblerArgs::scoring`].
-/// # Biological assumptions
-/// Active window overlap steers k-mer attempt selection toward cluster-coupled EventMap sites.
-/// # Java equivalence
-/// Rust-native P12 cluster scoring hook; no direct Java type.
-#[derive(Debug, Clone)]
-pub struct AssemblyScoringContext {
-    pub padded_reference_start_1based: u64,
-    pub active_start_1based: u64,
-    pub active_end_1based: u64,
-    pub contig: String,
-}
-
-fn active_window_indel_event_count(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    pad: u64,
-    contig: &str,
-    active_start: u64,
-    active_end: u64,
-) -> usize {
-    let ref_hap = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .cloned()
-        .unwrap_or_else(|| Haplotype::new(ref_bytes, true));
-    let mut n = 0usize;
-    for h in haplotypes.iter().filter(|h| !h.is_reference) {
-        for e in variation_events_for_haplotype(h, &ref_hap, ref_bytes, pad, 1, contig) {
-            if e.start_1based >= GenomePosition::new_1based(active_start)
-                && e.start_1based <= GenomePosition::new_1based(active_end)
-                && e.ref_allele.len() != e.alt_allele.len()
-            {
-                n += 1;
-            }
-        }
-    }
-    n
-}
-
-fn assembly_result_score(
-    result: &AssemblyResult,
-    reference: &AssemblyRead,
-    scoring: Option<&AssemblyScoringContext>,
-) -> u64 {
-    let ref_bytes = reference.bases.as_slice();
-    let mut score = 0u64;
-    if haplotypes_have_indel_cigar(&result.haplotypes) {
-        score += 10;
-    }
-    if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
-        score += 1;
-    }
-    if let Some(ctx) = scoring {
-        let indels = active_window_indel_event_count(
-            &result.haplotypes,
-            ref_bytes,
-            ctx.padded_reference_start_1based,
-            &ctx.contig,
-            ctx.active_start_1based,
-            ctx.active_end_1based,
-        );
-        score += (indels as u64).saturating_mul(100);
-    }
-    score
-}
-
 fn cigar_refresh_pad(args: &ReadThreadingAssemblerArgs) -> u64 {
-    args.scoring
-        .as_ref()
-        .map(|c| c.padded_reference_start_1based)
-        .unwrap_or(1)
+    args.padded_reference_start_1based.unwrap_or(1)
 }
 
 /// GATK `createGraph` for each entry in `kmerSizes`: `allowLowComplexityGraphs` = `dontIncreaseKmerSizesForCycles`.
@@ -193,10 +92,8 @@ pub struct ReadThreadingAssemblerArgs {
     pub num_best_haplotypes_per_graph: usize,
     pub haplotype_to_reference_sw: SwParameters,
     pub dangling_end_sw: DanglingRecoverySwParams,
-    /// When set, prefer k-mer graphs that yield P12 cluster coupled EventMap sites.
-    pub scoring: Option<AssemblyScoringContext>,
-    /// GATK-exact dangling: single pass, no ASM-1 tail suffix rescue (`strict_java_assembly`).
-    pub dangling_java_exact: bool,
+    /// 1-based start of the padded graph reference (CIGAR refresh coordinates).
+    pub padded_reference_start_1based: Option<u64>,
 }
 
 impl Default for ReadThreadingAssemblerArgs {
@@ -224,8 +121,7 @@ impl Default for ReadThreadingAssemblerArgs {
             num_best_haplotypes_per_graph: DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
             haplotype_to_reference_sw: SwParameters::gatk_haplotype_to_reference(),
             dangling_end_sw: DanglingRecoverySwParams::gatk_defaults(),
-            scoring: None,
-            dangling_java_exact: false,
+            padded_reference_start_1based: None,
         }
     }
 }
@@ -346,113 +242,9 @@ fn assemble_from_ref_and_reads_inner(
     reads: &[AssemblyRead],
     args: &ReadThreadingAssemblerArgs,
 ) -> GatkResult<AssemblyResult> {
-    if args.use_seq_graph {
-        // Java 4.4 default HC: `generateSeqGraph = true` -> `assembleKmerGraphsAndHaplotypeCall`
-        // -> SeqGraph -> `findBestPaths`; the result is returned as is.
-        return assemble_from_ref_and_reads_seq_graph(reference, reads, args);
-    }
-    let out = assemble_from_ref_and_reads_rt_graph(reference, reads, args)?;
-    Ok(out)
-}
-
-fn assemble_from_ref_and_reads_rt_graph(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-) -> GatkResult<AssemblyResult> {
-    let mut kmer_sizes = args.kmer_sizes.clone();
-    kmer_sizes.sort_unstable();
-    kmer_sizes.dedup();
-
-    let prefer_best_variation = args.scoring.is_some();
-    let mut best_variation: Option<AssemblyResult> = None;
-    let mut best_variation_score = 0u64;
-    let mut last_fail = None;
-    let mut last_attempted_kmer = kmer_sizes.first().copied().unwrap_or(10);
-    for &kmer_size in &kmer_sizes {
-        last_attempted_kmer = kmer_size;
-        if let Some(result) = try_assemble_kmer(
-            reference,
-            reads,
-            kmer_size,
-            args,
-            allow_low_complexity_configured_kmer(args),
-            allow_non_unique_configured_kmer(args),
-        )? {
-            if result.status == AssemblyStatus::AssembledSomeVariation {
-                if prefer_best_variation {
-                    let score = assembly_result_score(&result, reference, args.scoring.as_ref());
-                    if args.scoring.is_some() {
-                        let ref_bytes = reference.bases.as_slice();
-                        if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
-                            let early = result;
-                            return Ok(early);
-                        }
-                    }
-                    if score > best_variation_score {
-                        best_variation_score = score;
-                        best_variation = Some(result);
-                    }
-                } else {
-                    let early = result;
-                    return Ok(early);
-                }
-            } else if result.status != AssemblyStatus::Failed {
-                last_fail = Some(result);
-            }
-        }
-    }
-
-    if !args.dont_increase_kmer_sizes_for_cycles {
-        let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
-        for iter in 1..=6 {
-            last_attempted_kmer = kmer_size;
-            let last = iter == 6;
-            if let Some(result) = try_assemble_kmer(
-                reference,
-                reads,
-                kmer_size,
-                args,
-                allow_low_complexity_expanded_kmer(args, last),
-                allow_non_unique_expanded_kmer(args, last),
-            )? {
-                if result.status == AssemblyStatus::AssembledSomeVariation {
-                    if prefer_best_variation {
-                        let score =
-                            assembly_result_score(&result, reference, args.scoring.as_ref());
-                        if args.scoring.is_some() {
-                            let ref_bytes = reference.bases.as_slice();
-                            if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
-                                let early = result;
-                                return Ok(early);
-                            }
-                        }
-                        if score > best_variation_score {
-                            best_variation_score = score;
-                            best_variation = Some(result);
-                        }
-                    } else {
-                        let early = result;
-                        return Ok(early);
-                    }
-                } else if result.status != AssemblyStatus::Failed {
-                    last_fail = Some(result);
-                }
-            }
-            kmer_size += 10;
-        }
-    }
-    if let Some(best) = best_variation {
-        return Ok(best);
-    }
-
-    let fail = last_fail.unwrap_or(AssemblyResult {
-        status: AssemblyStatus::Failed,
-        kmer_size: last_attempted_kmer,
-        haplotypes: Vec::new(),
-        event_maps: Vec::new(),
-    });
-    Ok(fail)
+    // Java 4.4 default HC: `generateSeqGraph = true` -> `assembleKmerGraphsAndHaplotypeCall`
+    // -> SeqGraph -> `findBestPaths`; the result is returned as is.
+    assemble_from_ref_and_reads_seq_graph(reference, reads, args)
 }
 
 /// GATK `assembleKmerGraphsAndHaplotypeCall`: all kmer SeqGraphs with variation → `findBestPaths`.
@@ -671,24 +463,6 @@ fn try_build_seq_graph_kmer(
             graph.edge_count()
         ),
     );
-    // Peak-RSS: skip bushy RT graphs before SeqGraph cleanup / k-best (primary path).
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "seq_rt_skip_huge",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        drop(graph);
-        return Ok(None);
-    }
     let mut seq = SeqGraph::from_assembly_graph(&graph);
     drop(graph); // Peak-RSS: free RT graph before SeqGraph cleanup / k-best
     seq.clean_non_ref_paths();
@@ -701,18 +475,6 @@ fn try_build_seq_graph_kmer(
     // GATK `assembleKmerGraphsAndHaplotypeCall`: admit graphs with ASSEMBLED_SOME_VARIATION only
     // (Java does not require KBest path bytes != reference before `nonRefSeqGraphs.add`).
     if seq.reference_source_vertex().is_none() || seq.reference_sink_vertex().is_none() {
-        return Ok(None);
-    }
-    if assembly_graph_too_bushy(seq.node_count(), seq.edge_count(), seq.max_out_degree()) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "seq_skip_huge",
-            &format!(
-                "kmer={kmer_size} seq_nodes={} seq_edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                seq.node_count(),
-                seq.edge_count(),
-                seq.max_out_degree()
-            ),
-        );
         return Ok(None);
     }
     crate::runtime_config::rss_trace_checkpoint(
@@ -945,8 +707,7 @@ fn extract_rt_haplotypes_from_built_graph(
     before_remove_paths: bool,
 ) -> GatkResult<Vec<Haplotype>> {
     // Java `createGraph`: `if (generateSeqGraph && rtgraph.hasCycles()) return null`
-    // before dangling recovery. SeqGraph-path RT extract (merge_rt / supplement_p12)
-    // must honor that gate. `use_seq_graph=false` fallback keeps abort off.
+    // before dangling recovery.
     let abort_cyclic_before_dangling = args.use_seq_graph && args.abort_seq_graph_on_cycles;
     let cache_key = crate::rt_region_cache::RtExtractKey {
         kmer_size,
@@ -1001,25 +762,6 @@ fn extract_rt_haplotypes_from_built_graph(
             graph.edge_count()
         ),
     );
-    // Peak-RSS: bushy RT graphs (seen climbing past ~800 MiB on NA12878 20:10098169) —
-    // skip k-best rather than expand a multi-GiB frontier. Normal HC regions here are ~1–2 k nodes.
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_graph_skip_huge",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        drop(graph);
-        return Ok(crate::rt_region_cache::put_cached(cache_key, Vec::new()));
-    }
     let mut ref_hap = Haplotype::new(reference.bases.as_slice(), true);
     let mut ref_cigar = Cigar::new();
     ref_cigar.push(ref_hap.bases.len(), CigarOperator::Match);
@@ -1027,27 +769,17 @@ fn extract_rt_haplotypes_from_built_graph(
     let ref_cigar_len = ref_hap.cigar.as_ref().unwrap().reference_length();
     let (paths, mut graph) =
         find_best_haplotypes_for_assembly(graph, args.num_best_haplotypes_per_graph)?;
-    let mut haps = extract_haplotypes_from_kbest_paths(
+    let haps = extract_haplotypes_from_kbest_paths(
         &paths,
         &graph,
         &ref_hap,
         ref_cigar_len,
         &args.haplotype_to_reference_sw,
     )?;
-    let dangling = std::mem::take(&mut graph.dangling_merge_haps);
     // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
     // dangling `path_bases` as an independent Haplotype.
-    if !args.dangling_java_exact {
-        crate::assembly_dangling_recovery::apply_dangling_merge_haplotypes(
-            &mut haps,
-            &ref_hap,
-            &dangling,
-            reference.bases.as_slice(),
-            &args.haplotype_to_reference_sw,
-        );
-    }
     // Keep SW TLS warm for further k-mer extracts in this region; PairHMM path
     // releases SW once before likelihoods (`engine` before_pairhmm).
     // CIGAR indel refresh is deferred to one end-of-assemble pass
@@ -1217,24 +949,6 @@ fn try_assemble_kmer(
             graph.edge_count()
         ),
     );
-    // Peak-RSS: same fail-closed bushiness caps as SeqGraph primary + RT-supplement.
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_primary_skip_huge",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        drop(graph);
-        return Ok(None);
-    }
 
     let mut ref_hap = Haplotype::new(reference.bases.as_slice(), true);
     let mut ref_cigar = Cigar::new();
@@ -1251,20 +965,10 @@ fn try_assemble_kmer(
         ref_cigar_len,
         &args.haplotype_to_reference_sw,
     )?;
-    let dangling = std::mem::take(&mut graph.dangling_merge_haps);
     // Peak-RSS: clear RT topology before dangling-merge SW / PairHMM.
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
     // dangling `path_bases` as an independent Haplotype.
-    if !args.dangling_java_exact {
-        crate::assembly_dangling_recovery::apply_dangling_merge_haplotypes(
-            &mut haplotypes,
-            &ref_hap,
-            &dangling,
-            reference.bases.as_slice(),
-            &args.haplotype_to_reference_sw,
-        );
-    }
     if args.ensure_reference_in_result {
         ensure_reference_haplotype(&mut haplotypes, &ref_hap);
     }
@@ -1427,27 +1131,6 @@ fn build_threading_graph_core(
         return Ok(None);
     }
 
-    // Peak-RSS / wall: graphs already past the bushy caps never enter k-best
-    // (`rt_graph_skip_huge` / `seq_rt_skip_huge`). Paying dangling SW on them only
-    // burns wall — same empty extract outcome without the SW.
-    if assembly_graph_too_bushy(
-        graph.node_count(),
-        graph.edge_count(),
-        graph.max_out_degree(),
-    ) {
-        crate::runtime_config::rss_trace_checkpoint(
-            "rt_build_skip_dangling_bushy",
-            &format!(
-                "kmer={kmer_size} nodes={} edges={} max_out={} caps={MAX_ASSEMBLY_GRAPH_NODES}/{MAX_ASSEMBLY_GRAPH_EDGES}/{MAX_ASSEMBLY_OUT_DEGREE}",
-                graph.node_count(),
-                graph.edge_count(),
-                graph.max_out_degree()
-            ),
-        );
-        CORE_GATK_NULL.with(|c| c.set(false));
-        return Ok(None);
-    }
-
     if args.recover_dangling_branches && !graph.ref_nodes.is_empty() {
         let dangling = DanglingRecoveryParams::from_assembler_args(args);
         let sinks = (0..graph.node_count())
@@ -1456,10 +1139,9 @@ fn build_threading_graph_core(
         crate::runtime_config::rss_trace_checkpoint(
             "rt_build_dangling_begin",
             &format!(
-                "kmer={kmer_size} nodes={} sinks={} java_exact={}",
+                "kmer={kmer_size} nodes={} sinks={}",
                 graph.node_count(),
-                sinks,
-                dangling.dangling_java_exact
+                sinks
             ),
         );
         let _ = graph.recover_dangling_branches(&dangling)?;

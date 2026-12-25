@@ -70,8 +70,7 @@ fn p12_site_92324471_emit() {
                     );
                 }
             }
-            let recs =
-                try_emit_call_region_variants(&region, &outcome, "SAMPLE", 10.0).expect("emit");
+            let recs = try_emit_call_region_variants(&region, &outcome, "SAMPLE").expect("emit");
             if let Some(rec) = recs.iter().find(|r| r.position == POS) {
                 emitted = true;
                 let s = rec.samples.first().unwrap();

@@ -1,6 +1,5 @@
 //! Inactive-region and gVCF reference-confidence VCF emission.
 //! # RCM scope (waiver **W-H3**)
-//! `reconcile_p12_cluster_rcm_band` and related dense-band helpers apply only on the P12
 //! validation interval (`chr2:92300000–92350000`). Band rules live in
 //! [`crate::compatibility::java_hc_site_semantics`]; they are **not** genome-wide generic RCM.
 //! See `docs/CLAIM_MATRIX.md`.
@@ -8,35 +7,27 @@
 #![warn(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::assembly_region_iterator::AssemblyRegion;
-use crate::engine::{CallRegionArgs, CallRegionOutcome, HaplotypeCallerEngine};
+#[allow(unused_imports)]
+use crate::compatibility::p12_constants::*;
+use crate::engine::CallRegionOutcome;
 use crate::genotyping::{
     build_gvcf_blocks_hc_emit, decide_locus_emission, gvcf_block_to_record_fields, EmitMode,
     GvcfBlockRecordFields, ReferenceConfidenceLocus,
 };
 use crate::gvcf_writer::GATK_HC_DEFAULT_GQB;
+#[allow(unused_imports)]
+use crate::java_hc_site_semantics::*;
 use crate::locus_iterator::IntervalLocusIterator;
-use crate::read_event_discovery::{
-    is_p12_cluster_core_hom_ref_excluded, is_p12_l5_java_extra_variant_no_hom_ref_pos,
-    P12_CLUSTER_RCM_CONTIG, P12_DOWNSTREAM_CLUSTER_END, P12_DOWNSTREAM_CLUSTER_START,
-    P12_MID_B_JAVA_SPARSE_END, P12_MID_B_JAVA_SPARSE_START,
-};
 use crate::read_model::{passes_hc_read_filters_with_header, ReadFilterParams};
 use crate::ref_confidence::{
-    reference_confidence_loci_for_active_call_none, reference_confidence_loci_for_active_region,
-    reference_confidence_loci_for_bam_gap_span, ClusterRcmEvidenceMode,
-    InactiveReferenceModelOutcome, ReferenceConfidenceConfig,
+    reference_confidence_loci_for_active_region, reference_confidence_loci_for_bam_gap_span,
+    ClusterRcmEvidenceMode, InactiveReferenceModelOutcome, ReferenceConfidenceConfig,
 };
 use crate::region_vcf_emit::try_emit_call_region_variants;
-use crate::walker::GATK_DEFAULT_ASSEMBLY_REGION_PADDING;
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
-use crate::walker_traversal::{
-    flatten_assembly_regions, traverse_assembly_region_walker, WalkerTraversalConfig,
-};
 use gatk_common::{GatkError, GatkResult};
 use gatk_core::io::vcf::{Genotype, InfoValue, SampleData, VcfRecord};
-use gatk_core::reference::{
-    parse_intervals_cli_string, IntervalSpec, ReferenceWindowCache, SequenceDictionary,
-};
+use gatk_core::reference::{IntervalSpec, ReferenceWindowCache, SequenceDictionary};
 use rust_htslib::bam;
 use rust_htslib::bam::Read as _;
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,9 +166,9 @@ fn gvcf_block_fields_to_vcf_record(
 pub fn emitted_variant_starts_in_region(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
-    stand_emit_confidence: f64,
+    _stand_emit_confidence: f64,
 ) -> GatkResult<Vec<u64>> {
-    let records = try_emit_call_region_variants(region, outcome, "SAMPLE", stand_emit_confidence)?;
+    let records = try_emit_call_region_variants(region, outcome, "SAMPLE")?;
     let mut starts: Vec<u64> = records.iter().map(|r| r.position).collect();
     starts.sort_unstable();
     starts.dedup();
@@ -193,9 +184,9 @@ pub fn emitted_variant_starts_in_region(
 pub fn first_emitted_variant_start_in_region(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
-    stand_emit_confidence: f64,
+    _stand_emit_confidence: f64,
 ) -> GatkResult<Option<u64>> {
-    let records = try_emit_call_region_variants(region, outcome, "SAMPLE", stand_emit_confidence)?;
+    let records = try_emit_call_region_variants(region, outcome, "SAMPLE")?;
     Ok(records.iter().map(|r| r.position).min())
 }
 
@@ -584,169 +575,6 @@ pub struct ClusterRcmReconcileBand {
     pub band_start: u64,
     pub band_end: u64,
     pub evidence_mode: ClusterRcmEvidenceMode,
-}
-
-/// Per active assembly fragment when activity splits mid-band (J8).
-fn reconcile_cluster_rcm_fragmented_span(
-    collector: &mut GvcfIntervalCollector,
-    reference_fasta: &Path,
-    bam_path: &Path,
-    dictionary: &SequenceDictionary,
-    ref_cache: &mut ReferenceWindowCache,
-    read_filters: &ReadFilterParams,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    call_args: &CallRegionArgs,
-    stand_emit_confidence: f64,
-    regions: &[AssemblyRegion],
-    contig: &str,
-    band_start: u64,
-    band_end: u64,
-    evidence_mode: ClusterRcmEvidenceMode,
-) -> GatkResult<()> {
-    let mut active: Vec<_> = regions
-        .iter()
-        .filter(|r| {
-            r.contig == contig
-                && matches!(
-                    call_disposition(r),
-                    AssemblyRegionCallDisposition::ActiveFull
-                )
-                && r.start.get() <= band_end
-                && r.end.get() >= band_start
-        })
-        .collect();
-    active.sort_by_key(|r| r.start.get());
-    for region in active {
-        let frag_start = region.start.get().max(band_start);
-        let frag_end = region.end.get().min(band_end);
-        reconcile_cluster_rcm_from_region(
-            collector,
-            reference_fasta,
-            bam_path,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            call_args,
-            stand_emit_confidence,
-            region,
-            contig,
-            frag_start,
-            frag_end,
-            evidence_mode,
-        )?;
-    }
-    Ok(())
-}
-
-fn reconcile_cluster_rcm_from_region(
-    collector: &mut GvcfIntervalCollector,
-    reference_fasta: &Path,
-    bam_path: &Path,
-    dictionary: &SequenceDictionary,
-    ref_cache: &mut ReferenceWindowCache,
-    read_filters: &ReadFilterParams,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    call_args: &CallRegionArgs,
-    stand_emit_confidence: f64,
-    region: &AssemblyRegion,
-    contig: &str,
-    band_start: u64,
-    band_end: u64,
-    evidence_mode: ClusterRcmEvidenceMode,
-) -> GatkResult<()> {
-    let header = bam::Reader::from_path(bam_path)
-        .map_err(|e| GatkError::generic(format!("open BAM for cluster reconcile: {e}")))?
-        .header()
-        .clone();
-    let loci = if let Some(outcome) =
-        HaplotypeCallerEngine::call_region(region, dictionary, reference_fasta, call_args)?
-    {
-        active_region_reference_confidence_loci(
-            region,
-            &outcome,
-            stand_emit_confidence,
-            &header,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            evidence_mode,
-        )?
-    } else {
-        reference_confidence_loci_for_active_call_none(
-            region,
-            &header,
-            ref_confidence_config,
-            read_filters,
-            ref_cache,
-            dictionary,
-        )?
-    };
-    collector.replace_loci_in_band(contig, band_start, band_end, &loci);
-    Ok(())
-}
-
-/// Apply fragmented-band RCM reconcile passes for mid-B and downstream dense clusters.
-pub fn reconcile_fragmented_dense_cluster_bands(
-    collector: &mut GvcfIntervalCollector,
-    reference_fasta: &Path,
-    bam_path: &Path,
-    dictionary: &SequenceDictionary,
-    ref_cache: &mut ReferenceWindowCache,
-    read_filters: &ReadFilterParams,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    call_args: &CallRegionArgs,
-    stand_emit_confidence: f64,
-    regions: &[AssemblyRegion],
-) -> GatkResult<()> {
-    if cluster_rcm_band_fragmented_in_span(
-        regions,
-        P12_CLUSTER_RCM_CONTIG,
-        P12_MID_B_JAVA_SPARSE_START,
-        P12_MID_B_JAVA_SPARSE_END,
-    ) {
-        reconcile_cluster_rcm_fragmented_span(
-            collector,
-            reference_fasta,
-            bam_path,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            call_args,
-            stand_emit_confidence,
-            regions,
-            P12_CLUSTER_RCM_CONTIG,
-            P12_MID_B_JAVA_SPARSE_START,
-            P12_MID_B_JAVA_SPARSE_END,
-            ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        )?;
-    }
-    if cluster_rcm_band_fragmented_in_span(
-        regions,
-        P12_CLUSTER_RCM_CONTIG,
-        P12_DOWNSTREAM_CLUSTER_START,
-        P12_DOWNSTREAM_CLUSTER_END,
-    ) {
-        reconcile_cluster_rcm_fragmented_span(
-            collector,
-            reference_fasta,
-            bam_path,
-            dictionary,
-            ref_cache,
-            read_filters,
-            ref_confidence_config,
-            call_args,
-            stand_emit_confidence,
-            regions,
-            P12_CLUSTER_RCM_CONTIG,
-            P12_DOWNSTREAM_CLUSTER_START,
-            P12_DOWNSTREAM_CLUSTER_END,
-            ClusterRcmEvidenceMode::ReconcileGenotypingFirst,
-        )?;
-    }
-    Ok(())
 }
 
 /// Collect non-variant reference-confidence loci from an active assembly region.

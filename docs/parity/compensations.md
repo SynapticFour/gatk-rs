@@ -55,30 +55,22 @@ which is now the only genotyping path. The strict emit filter, the haplotype-dif
 | C15 | PairHMM skipped haplotypes longer than REF+8 bp | GATK scores every haplotype |
 | C17 | Dropped haplotypes longer than REF+40 bp before PairHMM (`prune_spillover_supplement_haplotypes`) | GATK keeps every assembled haplotype |
 
-## Active in the default path, still to replace
+## Removed (2026-12-25)
 
-| # | Component | Where | What it does | GATK equivalent | Switch |
-|---|---|---|---|---|---|
-| C8 | Graph size caps (`assembly_graph_too_bushy`, Peak-RSS guards) | `read_threading_assembler.rs` | Skips large graphs (CI memory guard) | none | no (resource guard; counted as a non-null result) |
-| C10 | `reconcile_fragmented_dense_cluster_bands` | `run.rs`, `reference_vcf_emit.rs` | Post-walk gVCF reference-block reconcile | none | no (gVCF only; next) |
-| C12 | RT-graph assembly path with Rust scoring/early exits (`assemble_from_ref_and_reads_rt_graph`) | `read_threading_assembler.rs` | Only when `use_seq_graph=false` (not the default) | junction-tree mode, different algorithm | no |
-| C16 | Supplement haplotypes built from read evidence / P12 cluster pushes (score `SUPPLEMENT_HAPLOTYPE_SCORE`=1000), partly appended after PairHMM | `read_event_discovery/`, `engine.rs` | Adds haplotypes the assembler did not produce | GATK genotypes only assembled haplotypes | genotyping ignores unscored ones; generation still to delete (next) |
-
-
-
-## Off by default, still to delete
-
-| Component | Where | Gate |
+| # | Component | GATK equivalent |
 |---|---|---|
-| Read/pileup event supplements (`supplement_assembly_events_from_reads`, `supplement_assembly_snps_from_reads`, `supplement_pileup_events_into_assembly`), `read_event_discovery/*` | `engine.rs`, `read_event_discovery/`, `pileup_detection.rs` | `enable_read_event_supplement` (legacy mode / harness env) |
-| `repair_alt_haplotype_alignment_for_event_map` and other `!is_strict_java()` branches | `engine.rs` | non-strict modes |
-| `p12_java_format_fixup` (pins Java FORMAT values from a fixture) | `p12_java_format_fixup.rs` | `parity_harness` feature + `P12_L4_JAVA_FORMAT=1` |
+| C10 | `reconcile_fragmented_dense_cluster_bands` (P12-coordinate gVCF band reconcile after the walk) | none: `ReferenceConfidenceModel` emits the bands directly |
+| C12 | RT-graph assembly path with Rust scoring / early exits (`assemble_from_ref_and_reads_rt_graph`, `AssemblyScoringContext`) | `ReadThreadingAssembler` always builds the SeqGraph |
+| C16 | Supplement haplotypes from read evidence / P12 cluster pushes (`read_event_discovery/`, score 1000), the emit gates/policy (`emit_gates`, `hc_emit_policy`), `hc_allele_mapping` and the remaining legacy genotyping engine | GATK genotypes only assembled haplotypes; variation events come from `regenerateVariationEvents` (`assembly_events.rs`) |
+| – | Off-by-default bridges: read/pileup event supplements, `AlleleFilteringHC` path (off in GATK 4.4 HC defaults), `CallRegionMode::{ParityAligned, LegacyReadBridges}` and their switches, `p12_java_format_fixup` (FORMAT values pinned from a fixture) | – |
+| C8 | Assembly graph size caps (`assembly_graph_too_bushy`, `MAX_ASSEMBLY_GRAPH_*`) skipped k-best on large graphs | GATK has no caps. Measured without them (GIAB 51786629387 vs 51786535799, same base): SNP/INDEL TP/FN/FP unchanged, java-only records 513 → 167, rust-only 88 → 131, identical records 90.467% → 90.498%; Rust CPU +11%, no job failed |
+| – | Non-exact dangling-branch recovery (retry walks, ASM-1 suffix rescue at `matchingSuffix == 0`, spine-boost edge weight, `DanglingMergeHaplotype`) | `mergeDanglingTail` / `mergeDanglingHead`: one pass, `addEdge` weight 1, `matchingSuffix == 0` → no merge |
 
-## Not yet classified
+## Active, still to replace
 
-The remaining P12 references (`read_event_discovery/mod.rs`, `ref_confidence.rs`,
-`hc_genotyping_engine/*`, `event_map.rs`) need to be read one by one: comment, test, or behaviour.
-Each one found to change behaviour gets a row above.
+| # | Component | Where | What it does | GATK equivalent | Status |
+|---|---|---|---|---|---|
+| C19 | gVCF reference-confidence bands from the P12 interval (`compatibility/p12_constants.rs`, `compatibility/java_hc_site_semantics.rs`, the P12 branches in `ref_confidence.rs` / `reference_vcf_emit.rs`) | gVCF mode only | Java-oracle gradation bands instead of `ReferenceConfidenceModel` | `ReferenceConfidenceModel.calculateRefConfidence` | quarantined (`pub(crate)`, not used by the VCF path); needs a faithful RCM port + Java gVCF comparison |
 
 ## Log
 
@@ -92,3 +84,5 @@ Each one found to change behaviour gets a row above.
 | 2026-12-23 | C9 + C11 off (GIAB 51317181263) | SNP 0.979206 / INDEL 0.924719 | SNP 0.979194 / INDEL 0.924672 → deleted |
 | 2026-12-24 | GATK genotyping port + C15/C16/C17 on the clean line (GIAB 51617162729, ladder 51617158615) | SNP 0.980043 / INDEL 0.980308 (INDEL TP/FN/FP identical to Java); ladder: region-calls 2 | SNP 0.979194 / INDEL 0.924672 |
 | 2026-12-24 | Clean line becomes the default; C13, C14, C15, C17 and the dead code behind them deleted | – | see PR |
+| 2026-12-25 | Record-identity ratchet + Java number formatting (#200); C10, C12, C16 and all off-by-default bridges deleted; C19 quarantined | – | see PR |
+| 2026-12-25 | QD het/hom-var over all alleles (multi-allelic QD was 0), C8 deleted (GIAB 51813772500) | – | SNP TP/FN/FP 115082/527/4159, INDEL 16948/221/475 (Java 4155/475); identical records 97.03% (195047/201021); record-identity floor set |

@@ -36,7 +36,7 @@ are absent.
 |-------|-------|--------------------|
 | Production path is `CallRegionArgs::strict_java()` + `assembly-region-v1` | Default CLI HC | `gatk-haplotypecaller/src/run.rs` |
 | Canonical mid-B HC path (graph → EventMap → FORMAT → QUAL / MLEAC / QD) | One ActiveFull region, `2:92317000-92319000`, three oracle SNPs. **Not** genome-wide HC equivalence. | [`docs/PARITY.md`](PARITY.md), [`docs/PARITY_MILESTONE_6R.md`](PARITY_MILESTONE_6R.md); `cargo test -p gatk-haplotypecaller --lib six_r`; `p12_call_none_mid_b_test` |
-| P12 L3 variant emit parity | `chr2:92300000–92350000`, 66 Java sites, `rust_only=0` | `scripts/parity/run_p12_l3_signoff.sh` (+ P12 tests under `gatk-haplotypecaller/tests/`) |
+| ~~P12 L3 variant emit parity~~ (withdrawn 2026-12-25) | `chr2:92300000–92350000` | Was reached with P12-specific compensations, which were removed ([`docs/parity/compensations.md`](parity/compensations.md)). Genome-wide evidence instead: GIAB F1 + record-level identity (`scripts/parity/vcf_record_diff.py`). |
 | P12 L4 FORMAT parity (algorithmic) | Same interval, 66 sites | `scripts/parity/run_p12_l4_signoff.sh` |
 | P12 L5 gVCF block parity | Same interval | `scripts/parity/run_p12_l5_gvcf.sh` |
 | L2 synthetic gates | **223/223 strict** on `2026-07-24T07:00:10Z` | `parity/reports/hc-full-parity-l2/hc_full_parity_l2_canonical.log` (+ `last_run.log`); `scripts/parity/run_hc_full_parity_l2.sh`; permanent May gates: `cargo test -p gatk-haplotypecaller --features parity_harness --test l2_may_regression_gate_test` |

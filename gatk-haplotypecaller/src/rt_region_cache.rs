@@ -85,20 +85,6 @@ pub(crate) fn put_cached(key: RtExtractKey, haps: Vec<Haplotype>) -> Vec<Haploty
     haps
 }
 
-/// Mark a configured k-mer whose before_remove extract had no usable alts (RT-first miss).
-pub(crate) fn mark_configured_kmer_empty(kmer_size: usize) {
-    if !is_active() {
-        return;
-    }
-    EMPTY_CONFIGURED.with(|s| {
-        s.borrow_mut().insert(kmer_size);
-    });
-    crate::runtime_config::rss_trace_checkpoint(
-        "rt_configured_empty",
-        &format!("kmer={kmer_size}"),
-    );
-}
-
 /// True when RT-first (or equivalent) already proved this configured k-mer empty.
 pub(crate) fn configured_kmer_already_empty(kmer_size: usize) -> bool {
     if !is_active() {

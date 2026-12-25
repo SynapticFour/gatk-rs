@@ -1,30 +1,22 @@
 //! HaplotypeCaller engine: traversal scaffold + `callRegion` assembly + likelihoods.
 
 use crate::active_region::{tile_closed_interval, TraversalTile, DEFAULT_TRAVERSAL_TILE_BP};
-use crate::allele_filtering::{ensure_reference_haplotype, filter_assembly_and_likelihoods};
 use crate::assembly_based_caller::{call_region_assemble, AssembleReadsArgs};
+use crate::assembly_events::ensure_reference_haplotype;
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::assembly_region_trimmer::{
     AssemblyRegionTrimmer, AssemblyRegionTrimmerConfig, TrimVariant,
 };
 use crate::assembly_result_set::AssemblyResultSet;
-use crate::event_map::collect_variation_events;
-use crate::genome_loc::GenomePosition;
 use crate::genotyping::EmitMode;
 use crate::given_alleles::{
     given_alleles_to_trim_variants, merge_given_alleles_into_assembly, GatkGivenAllele,
 };
 use crate::haplotype::Haplotype;
-use crate::hc_genotyping_engine::{
-    read_overlaps_variant, GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult,
-};
+use crate::hc_genotyping_engine::{GenotypedSiteCall, HcGenotypingConfig, RegionGenotypeResult};
 use crate::likelihood_engine::HcLikelihoodEngineConfig;
 use crate::pileup_detection::PileupDetectionConfig;
 use crate::read_assembly_filter::{filter_non_passing_reads, AssemblyReadFilterConfig};
-use crate::read_event_discovery::{
-    active_region_has_read_variation, supplement_assembly_events_from_reads,
-    supplement_assembly_snps_from_reads, supplement_genotype_emit_events_from_reads,
-};
 use crate::read_model::ReadFilterParams;
 use crate::read_pre_len::unclipped_read_length;
 use crate::read_realignment::realign_reads_to_best_haplotype;
@@ -48,13 +40,14 @@ pub use call_region_audit::{
 
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
+#[cfg(test)]
+use engine_observe::forensic_6r306_note_pre_filter_reads;
 use engine_observe::{
     capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline,
-    forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
-    note_forensic_6r307_records, note_production_failed_mate_exclusion,
-    observe_poorly_modeled_haplotypes, production_failed_mate_key,
-    record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns,
-    start_poorly_modeled_filter_pass,
+    forensic_6r306_exclude_zero_row, note_forensic_6r307_records,
+    note_production_failed_mate_exclusion, observe_poorly_modeled_haplotypes,
+    production_failed_mate_key, record_poorly_modeled_filter_read,
+    record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
 };
 
 /// Engine state after resolving intervals into traversal tiles.
@@ -76,39 +69,10 @@ pub struct HaplotypeCallerEngine {
     pub tiles: Vec<TraversalTile>,
 }
 
-/// How closely `call_region` follows pinned GATK 4.4 `HaplotypeCallerEngine.callRegion`.
-/// # Invariants
-/// `StrictJava` is the default and only release-surface mode.
-/// Parity/legacy modes require `cfg(test)` or `parity_harness` feature.
-/// # Ownership
-/// [`Copy`] enum on [`CallRegionArgs::mode`].
-/// # Mutation
-/// Fixed for each `call_region` invocation via args snapshot.
-/// # Biological assumptions
-/// Strict mode uses EventMap + hap CIGAR genotyping without read-bridge supplements.
-/// # Java equivalence
-/// Rust-native pipeline mode; `StrictJava` targets GATK 4.4 `HaplotypeCallerEngine.callRegion`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CallRegionMode {
-    /// EventMap + hap CIGAR only; no read spine, harvest, P12 inject, or genotype/emit bridges.
-    #[default]
-    StrictJava,
-    /// Transitional parity (narrow spine/harvest/cluster hooks) — test/comparison only.
-    /// Sprint **L-4**: not on the release surface (needs `cfg(test)` or `--features parity_harness`).
-    #[cfg(any(test, feature = "parity_harness"))]
-    #[deprecated(
-        note = "Use CallRegionArgs::strict_java() for production; parity_aligned() is for tests only"
-    )]
-    ParityAligned,
-    /// N1 read-pileup supplements + legacy genotyping/emit bridges.
-    #[cfg(any(test, feature = "parity_harness"))]
-    LegacyReadBridges,
-}
-
 /// Arguments for [`HaplotypeCallerEngine::call_region`].
 /// # Invariants
-/// Sub-configs (`assemble`, `trimmer`, `likelihood`, `genotyping`) must be mutually consistent with [`Self::mode`].
-/// Production default from [`Self::strict_java`] enables allele filtering and disables parity bridges.
+/// Sub-configs (`assemble`, `trimmer`, `likelihood`, `genotyping`) must be mutually consistent.
+/// Production default is [`Self::strict_java`] (GATK 4.4 defaults).
 /// # Ownership
 /// Cloneable bundle of nested configs; borrows nothing across `call_region`.
 /// # Mutation
@@ -119,7 +83,6 @@ pub enum CallRegionMode {
 /// Rust-native args aggregate mirroring GATK `HaplotypeCallerEngine.callRegion` parameter surface.
 #[derive(Debug, Clone)]
 pub struct CallRegionArgs {
-    pub mode: CallRegionMode,
     pub assemble: AssembleReadsArgs,
     pub trimmer: AssemblyRegionTrimmerConfig,
     /// GATK `disableOptimizations` — when false, no-variation after trim skips genotyping.
@@ -132,14 +95,8 @@ pub struct CallRegionArgs {
     pub read_filter: AssemblyReadFilterConfig,
     /// GATK `-alleles` / `addGivenAlleles` (applied after trim, before PairHMM).
     pub given_alleles: Vec<GatkGivenAllele>,
-    /// A1 pileup-style read event supplement (strict gates).
+    /// GATK `PileupDetectionArgumentCollection` (default: off).
     pub pileup_detection: PileupDetectionConfig,
-    /// N1: `read_event_discovery` post-trim supplements (legacy / env only).
-    pub enable_read_event_supplement: bool,
-    /// GATK `AlleleFilteringHC.filterAlleles` before genotyping (parity default on).
-    pub enable_allele_filtering: bool,
-    /// P12 cluster `TTC/T` + `A/ATG` via ref-motif inject (`ensure_assembly_cluster_*`).
-    pub enable_assembly_cluster_indel_inject: bool,
 }
 
 impl Default for CallRegionArgs {
@@ -149,92 +106,23 @@ impl Default for CallRegionArgs {
 }
 
 impl CallRegionArgs {
-    pub fn is_strict_java(&self) -> bool {
-        self.mode == CallRegionMode::StrictJava
-    }
-
-    /// Prefer over raw mode checks when branching genotyping/emit behavior.
-    #[inline]
-    pub fn is_java_compatible(&self) -> bool {
-        self.genotyping.is_java_compatible()
-    }
-
     /// GATK 4.4 `callRegion` — single path, no parity bridges (see `PARITY_FREEZE.md`).
     pub fn strict_java() -> Self {
         let mut assemble = AssembleReadsArgs::default();
         assemble.pileup_detection = PileupDetectionConfig::gatk_haplotype_caller_defaults();
-        assemble.strict_java_assembly = true;
-        assemble.assembler.dangling_java_exact = true;
         Self {
-            mode: CallRegionMode::StrictJava,
             assemble,
             trimmer: AssemblyRegionTrimmerConfig::gatk_defaults(),
             disable_optimizations: false,
             likelihood: HcLikelihoodEngineConfig::gatk_haplotype_caller_production(),
             compute_read_likelihoods: true,
-            genotyping: HcGenotypingConfig::strict_java()
-                .with_call_region_mode(CallRegionMode::StrictJava),
+            genotyping: HcGenotypingConfig::strict_java(),
             run_genotyping: true,
             read_filter: AssemblyReadFilterConfig::gatk_defaults(),
             // H2-1: production ignores `GATK_RS_HC_GIVEN_VCF`; use CLI `-alleles` via `run.rs` only.
             given_alleles: Vec::new(),
             pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
-            enable_read_event_supplement: false,
-            enable_allele_filtering: true,
-            enable_assembly_cluster_indel_inject: false,
         }
-    }
-
-    /// Transitional parity: spine/harvest/cluster materialize (comparison only).
-    /// Sprint **L-4**: `cfg(test)` or `--features parity_harness` only.
-    #[cfg(any(test, feature = "parity_harness"))]
-    #[deprecated(
-        note = "Use CallRegionArgs::strict_java() for production; parity_aligned() is for tests only"
-    )]
-    #[allow(deprecated)]
-    pub fn parity_aligned() -> Self {
-        let given_alleles = crate::given_alleles::given_alleles_from_env();
-        let mut assemble = AssembleReadsArgs::default();
-        assemble.given_alleles = given_alleles.clone();
-        assemble.strict_java_assembly = false;
-        Self {
-            mode: CallRegionMode::ParityAligned,
-            assemble,
-            trimmer: AssemblyRegionTrimmerConfig::gatk_defaults(),
-            disable_optimizations: false,
-            likelihood: HcLikelihoodEngineConfig::gatk_haplotype_caller_production(),
-            compute_read_likelihoods: true,
-            genotyping: HcGenotypingConfig::parity_aligned()
-                .with_call_region_mode(CallRegionMode::ParityAligned),
-            run_genotyping: true,
-            read_filter: AssemblyReadFilterConfig::gatk_defaults(),
-            given_alleles,
-            pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
-            enable_read_event_supplement: Self::read_supplement_from_env(),
-            enable_allele_filtering: true,
-            enable_assembly_cluster_indel_inject:
-                crate::read_event_discovery::assembly_cluster_inject_enabled(),
-        }
-    }
-
-    /// Legacy N1 bridges until assembly/EventMap parity is complete.
-    /// Sprint **L-4**: `cfg(test)` or `--features parity_harness` only.
-    #[cfg(any(test, feature = "parity_harness"))]
-    #[allow(deprecated)]
-    pub fn legacy_read_bridges() -> Self {
-        let mut args = Self::parity_aligned();
-        args.mode = CallRegionMode::LegacyReadBridges;
-        args.enable_read_event_supplement = true;
-        args.enable_assembly_cluster_indel_inject = true;
-        args.genotyping = HcGenotypingConfig::legacy_read_bridges()
-            .with_call_region_mode(CallRegionMode::LegacyReadBridges);
-        args.pileup_detection.enable_event_supplement = true;
-        args
-    }
-
-    #[cfg(any(test, feature = "parity_harness"))]
-    fn read_supplement_from_env() -> bool {
-        crate::parity_harness::env_flag_true("GATK_RS_ENABLE_READ_SUPPLEMENT")
     }
 }
 
@@ -246,7 +134,7 @@ fn union_genotyped_calls_into_variation_events(
     for call in calls {
         if !events
             .iter()
-            .any(|e| crate::read_event_discovery::events_match(e, &call.event))
+            .any(|e| crate::assembly_events::events_match(e, &call.event))
         {
             // CLONE: needed because owned element into collection.
             events.push(call.event.clone());
@@ -407,7 +295,6 @@ impl HaplotypeCallerEngine {
         let mut assemble_args = args.assemble.clone();
         assemble_args.given_alleles = args.given_alleles.clone();
         assemble_args.pileup_detection = args.pileup_detection;
-        assemble_args.strict_java_assembly = args.is_java_compatible();
         let Some(assembled) =
             call_region_assemble(region, dictionary, &mut ref_cache, &assemble_args)?
         else {
@@ -423,15 +310,7 @@ impl HaplotypeCallerEngine {
             .unwrap_or_else(|| untrimmed.padded_reference_start_1based());
         let sw = &args.assemble.assembler.haplotype_to_reference_sw;
         if untrimmed.variation_events.is_empty() {
-            crate::read_event_discovery::sync_assembly_events_from_haplotype_cigars_with_harvest(
-                &mut untrimmed,
-                &region.contig,
-                sw,
-                crate::read_event_discovery::SyncAssemblyOptions {
-                    harvest_trim_snps: false,
-                    strict_event_map_only: true,
-                },
-            );
+            crate::assembly_events::regenerate_variation_events(&mut untrimmed, &region.contig, sw);
         }
         let ref_ctx = ReferenceContext::from_interval(
             dictionary,
@@ -477,7 +356,18 @@ impl HaplotypeCallerEngine {
         if !args.given_alleles.is_empty() {
             merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
         }
+        // `filterNonPassingReads`: the removed reads still feed INFO DP / MQ (annotations).
+        let pre_filter_reads = region_for_genotyping.reads.clone();
         filter_non_passing_reads(&mut region_for_genotyping, &args.read_filter);
+        let kept: std::collections::HashSet<*const _> = region_for_genotyping
+            .reads
+            .iter()
+            .map(std::sync::Arc::as_ptr)
+            .collect();
+        let filtered_reads: Vec<crate::shared_bam::SharedBamRecord> = pre_filter_reads
+            .into_iter()
+            .filter(|r| !kept.contains(&std::sync::Arc::as_ptr(r)))
+            .collect();
         if region_for_genotyping.reads.is_empty() && !args.disable_optimizations {
             return Ok(None);
         }
@@ -529,6 +419,7 @@ impl HaplotypeCallerEngine {
                         contig: &region.contig,
                         max_mnp_distance: assembly.max_mnp_distance(),
                         config: &args.genotyping,
+                        filtered_reads: &filtered_reads,
                     },
                 );
             crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
@@ -601,7 +492,7 @@ impl HaplotypeCallerEngine {
 }
 
 /// Java `normalizeLikelihoods` then `filterPoorlyModeledEvidence` on the current
-/// haplotype columns. Reused after allele filter and after the last P12 refresh.
+/// haplotype columns.
 fn apply_java_order_normalize_and_filter(
     read_likelihoods: &mut Vec<RegionReadLikelihood>,
     haplotypes: &[Haplotype],
@@ -735,8 +626,7 @@ fn filter_poorly_modeled_region_read_likelihoods<
         let qual_len = rec.qual().len().max(1);
         let threshold = log10_min_true_likelihood_for_read(qual_len);
         let java_equiv_keep = best_ll.is_finite() && best_ll >= threshold;
-        // Java keeps exactly the reads that pass the static threshold. (The marginal P12
-        // upstream / sparse soft-clip retains that used to sit here kept reads Java drops.)
+        // Java keeps exactly the reads that pass the static threshold.
         let retain = java_equiv_keep;
         record_poorly_modeled_filter_read(
             observe_pass,

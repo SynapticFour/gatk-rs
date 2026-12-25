@@ -89,7 +89,6 @@ row; the claim matrix marks L6–L14 as historical unless a row says otherwise.
 | `build_p11_equivalence_summary.py` | Builds `parity/reports/p11_equivalence_summary.{json,md}` with promotion criteria for strict output parity gates. |
 | `run_p12_realworld_na12878_20k.sh` | Phase 12 real-world harness: downloads NA12878_20k_b37 public dataset and runs Java/Rust HC differential when `P12_REFERENCE` is set. Optional: `P12_CARGO_RELEASE=1` for faster Rust binary; `RAYON_NUM_THREADS` / `CARGO_BUILD_JOBS` for parallelism. |
 | `run_p12_rust_only_na12878_20k.sh` | Re-run **only** Rust HC against the cached Java VCF (no Docker). Defaults to `P12_CARGO_RELEASE=1` and high `RAYON_NUM_THREADS`. Requires `P12_REFERENCE` and existing `P12_JAVA_VCF` (default: `parity/reports/p12_realworld_na12878_20k.java.vcf`). |
-| `run_p12_l3_signoff.sh` | **L3 sign-off battery:** unit probes + L3a/L3b/ASM-8 gates + site trace (66/66, `rust_only=0`). Log: `parity/reports/p12_l3_signoff_<timestamp>.log`. |
 | `run_p12_l4_signoff.sh` | **L4 sign-off battery:** fixture contracts + L3 regression + algorithmic + harness FORMAT (66/66). Log: `parity/reports/p12_l4_signoff_canonical.log`. |
 | `deferred_features_audit.py` | Verify scope ADR 0001 + `gatk-tools` removed (ADR 0002) + deferred registry |
 | `oracle_emit_audit.py` | Sprint L-3: `p12_java_only.tsv` / FORMAT TSV must not gate production emit |

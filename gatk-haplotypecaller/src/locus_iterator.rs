@@ -6,7 +6,6 @@ use crate::activity_scoring::{
     is_alt_after_assembly, is_alt_before_assembly, PileupObservation, REF_MODEL_DELETION_QUAL,
 };
 use crate::pileup_element::pileup_element_flags_at_ref;
-use crate::read_binding::closed_interval_1based_to_ref_span0;
 use crate::read_header_semantics::ReadHeaderSemantics;
 use crate::read_model::{passes_hc_read_filters_with_header, ReadFilterParams};
 use gatk_common::{GatkError, GatkResult};

@@ -4,46 +4,21 @@
 //! not a genome-wide claim. See `docs/CLAIM_MATRIX.md`.
 
 use crate::activity_scoring::{
-    calc_ref_vs_any_log10_genotype_likelihoods,
-    genotype_log10_likelihoods_after_java_genotype_pl_roundtrip, is_alt_after_assembly,
+    calc_ref_vs_any_log10_genotype_likelihoods, is_alt_after_assembly,
     HaplotypeCallerActivityScoringParams, PileupObservation,
 };
 use crate::assembly_region_iterator::AssemblyRegion;
+#[allow(unused_imports)]
+use crate::compatibility::p12_constants::*;
 use crate::genotyping::{
     summarize_no_variation_region, EmitMode, NoVariationRegionSummary, ReferenceConfidenceLocus,
 };
-use crate::java_hc_site_semantics::{
-    cluster_core_downstream_tail_gq_dp, cluster_core_post_ac_high_gq_dp,
-    cluster_core_post_ctc_gq_dp, cluster_core_pre_ttc_tail_gq_dp, cluster_core_preamble_gq_dp,
-    cluster_core_ttc_pre_anchor_gq_dp, cluster_core_ttc_upstream_shadow_gq_dp,
-    cluster_post_core_gradation_gq_dp, cluster_post_shadow_gq_dp,
-    downstream_cluster_gradation_gq_dp, inter_cluster_gap_gradation_gq_dp,
-    is_cluster_core_sparse_hom_ref_pos, is_cluster_core_ttc_upstream_shadow_pos,
-    is_cluster_interior_block_pos, is_cluster_post_shadow_hom_ref_pos,
-    is_cluster_post_upstream_tail_pos, is_cluster_pre_upstream_hom_ref_pos,
-    is_cluster_upstream_interstitial_pos, is_dense_cluster_rcm_band_pos,
-    is_downstream_dense_cluster_pos, is_java_activity_profile_zero_pos,
-    is_post_mega_zero_fringe_pos, mid_a_transition_gradation_gq_dp,
-    mid_b_dense_cluster_gradation_gq_dp, phase_a_upstream_gradation_gq_dp,
-    post_downstream_tail_gradation_gq_dp, post_mega_zero_gradation_gq_dp,
-    pre_mid_a_fringe_gradation_gq_dp, pre_wide_desert_gradation_gq_dp,
-    shape_java_sparse_hom_ref_gq_dp,
-};
+#[allow(unused_imports)]
+use crate::java_hc_site_semantics::*;
 use crate::locus_iterator::LocusPileupState;
 use crate::minimal_genotyping::{
     calculate_single_sample_ref_vs_any_active_state_profile_value,
     cap_genotype_likelihoods_by_hom_ref,
-};
-use crate::read_event_discovery::{
-    is_p12_cluster_core_hom_ref_excluded, P12_CLUSTER_INTERIOR_BLOCK_END,
-    P12_CLUSTER_INTERIOR_BLOCK_START, P12_CLUSTER_POST_UPSTREAM_TAIL_END,
-    P12_CLUSTER_POST_UPSTREAM_TAIL_GRADATION_END, P12_CLUSTER_POST_UPSTREAM_TAIL_START,
-    P12_CLUSTER_PRE_UPSTREAM_SHADOW_POS, P12_CLUSTER_TAIL_ANCHOR_POS,
-    P12_CLUSTER_TAIL_GRADATION_HIGH_END, P12_CLUSTER_TAIL_GRADATION_HIGH_START,
-    P12_CLUSTER_TAIL_GRADATION_MID_END, P12_CLUSTER_TAIL_GRADATION_MID_START,
-    P12_CLUSTER_UPSTREAM_END, P12_CLUSTER_UPSTREAM_START, P12_DOWNSTREAM_CLUSTER_END,
-    P12_DOWNSTREAM_CLUSTER_RCM_INTERVAL_START, P12_JAVA_SPARSE_HOM_REF_DESERT_END,
-    P12_JAVA_SPARSE_HOM_REF_DESERT_START, P12_MID_B_JAVA_SPARSE_END, P12_MID_B_JAVA_SPARSE_START,
 };
 use crate::read_model::ReadFilterParams;
 use crate::shared_bam::SharedBamRecord;
@@ -1704,13 +1679,6 @@ mod tests {
         ));
         assert_eq!(locus.gq, 0);
         assert_eq!(locus.dp, 4);
-    }
-
-    #[test]
-    fn l5_java_extra_variant_site_omits_hom_ref_gradation() {
-        use crate::read_event_discovery::is_p12_l5_java_extra_variant_no_hom_ref_pos;
-        assert!(is_p12_l5_java_extra_variant_no_hom_ref_pos(92318263));
-        assert!(mid_b_dense_cluster_gradation_gq_dp(92318263).is_none());
     }
 
     #[test]

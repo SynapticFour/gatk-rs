@@ -248,20 +248,6 @@ pub fn read_base_quality_at_ref_coord_1based(
     read_base_quality_at_ref_coord_on_cigar(rec.pos(), &rec.cigar(), rec.qual(), ref_coord_1based)
 }
 
-/// Softclip-aware base lookup on cached CIGAR/seq (same contract as
-/// [`read_base_at_ref_coord_1based`]).
-pub(crate) fn softclip_base_at_ref_1based_cached(
-    alignment_pos0: i64,
-    cigar: &CigarString,
-    seq: &[u8],
-    ref_coord_1based: i32,
-) -> Option<u8> {
-    match softclip_read_index_for_ref_1based(alignment_pos0, cigar, ref_coord_1based) {
-        RefCoordIndex::Index(i) => seq.get(i).copied(),
-        _ => None,
-    }
-}
-
 fn mate_start_1based(rec: &bam::Record) -> i32 {
     if rec.flags() & FLAG_MATE_UNMAPPED != 0 {
         0

@@ -17,7 +17,6 @@
 //! computation saw it; empty when the read index has no record.
 
 use crate::genotyping::ReadLikelihoodRow;
-use crate::shared_bam::SharedBamRecord;
 use std::cell::RefCell;
 use std::fs::File;
 use std::io::{BufWriter, Write};

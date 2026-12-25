@@ -260,19 +260,13 @@ fn joint_active_prob_via_af_em_and_qual(
         site_is_monomorphic,
         scoring.emit_all_confident_sites,
         scoring.active_region_standard_confidence_for_calling,
-    ) && supplemental_emit_filters();
+    );
 
     if !emits {
         return Some(0.0);
     }
 
     Some(qual_to_prob_from_nonnegative_qual(phred_scaled_qual))
-}
-
-/// Remaining unconditional `calculateGenotypes` veto paths are no-ops for HC IsActive probes (no spanning del, allele cap).
-#[inline]
-fn supplemental_emit_filters() -> bool {
-    true
 }
 
 /// `GenotypingEngine#calculateGenotypes` veto that requires `calculateGenotypes` continuation (false here).

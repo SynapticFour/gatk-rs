@@ -6,8 +6,7 @@ use gatk_haplotypecaller::walker_traversal::{
     flatten_assembly_regions, traverse_assembly_region_walker,
 };
 use gatk_haplotypecaller::{
-    call_disposition, region_vcf_emit::DEFAULT_STAND_EMIT_CONFIDENCE,
-    try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs,
+    call_disposition, try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs,
     HaplotypeCallerEngine, WalkerTraversalConfig,
 };
 use std::path::Path;
@@ -41,12 +40,11 @@ fn p11_java_positive_strict_call_region_emits_snp() {
     let outcome = HaplotypeCallerEngine::call_region(region, &dict, &ref_fa, &args)
         .expect("call_region")
         .expect("outcome");
-    let rec =
-        try_emit_call_region_variants(region, &outcome, "SAMPLE", DEFAULT_STAND_EMIT_CONFIDENCE)
-            .expect("emit")
-            .into_iter()
-            .next()
-            .expect("variant at chrLive:15");
+    let rec = try_emit_call_region_variants(region, &outcome, "SAMPLE")
+        .expect("emit")
+        .into_iter()
+        .next()
+        .expect("variant at chrLive:15");
     assert_eq!(rec.chromosome, "chrLive");
     assert_eq!(rec.position, 15);
     assert_eq!(rec.reference, "T");

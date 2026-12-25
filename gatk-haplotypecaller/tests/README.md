@@ -15,8 +15,6 @@ Three layers — keep new tests in the right bucket.
 
 | Path | Included from |
 |------|----------------|
-| `genotyping/engine_unit.rs` | `hc_genotyping_engine` (`#[path]`) |
-| `discovery/event_discovery_unit.rs` | `read_event_discovery` (`#[path]`) |
 
 Run: `cargo test -p gatk-haplotypecaller --lib`
 

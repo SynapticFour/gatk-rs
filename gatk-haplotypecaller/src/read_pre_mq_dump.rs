@@ -1,6 +1,6 @@
 //! PRE.3 gate dump: `read-pre-mq`.
 
-use crate::read_pre_mq::{passes_assembly_mq_filter, GATK_ASSEMBLY_MQ_FILTER_THRESHOLD};
+use crate::read_pre_mq::passes_assembly_mq_filter;
 use gatk_common::{GatkError, GatkResult};
 use rust_htslib::bam;
 use rust_htslib::bam::Read as _;

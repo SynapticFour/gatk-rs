@@ -47,12 +47,6 @@ pub fn record_make_mut(rec: &mut SharedBamRecord) -> &mut bam::Record {
     Arc::make_mut(rec)
 }
 
-/// Wrap an owned record list after load / transform / downsample.
-#[inline]
-pub fn share_records(records: Vec<bam::Record>) -> Vec<SharedBamRecord> {
-    records.into_iter().map(share_record).collect()
-}
-
 /// Take unique ownership of shared BAM records when possible (no CoW clone if strong_count==1).
 #[inline]
 pub fn into_unique_records(reads: Vec<SharedBamRecord>) -> Vec<bam::Record> {
@@ -178,4 +172,10 @@ mod tests {
         assert_eq!(owned[0].pos(), 22);
         assert_eq!(pin.pos(), 22);
     }
+}
+
+/// Wrap an owned record list (test helper).
+#[cfg(test)]
+pub(crate) fn share_records(records: Vec<bam::Record>) -> Vec<SharedBamRecord> {
+    records.into_iter().map(share_record).collect()
 }

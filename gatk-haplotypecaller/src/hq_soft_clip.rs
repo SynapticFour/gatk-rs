@@ -1,7 +1,5 @@
 //! HQ soft-clip statistics for HC activity (`AVERAGE_HQ_SOFTCLIPS_HQ_BASES_THRESHOLD` path).
 
-use crate::read_binding::record_overlaps_closed_interval_1based;
-use crate::read_model::{passes_hc_read_filters_with_header, ReadFilterParams};
 use crate::read_projection::cigar_soft_clip_ends;
 use rust_htslib::bam;
 use rust_htslib::bam::record::Cigar;

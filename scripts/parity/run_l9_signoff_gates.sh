@@ -11,7 +11,6 @@
 #   ./scripts/parity/run_l9_signoff_gates.sh
 #
 # Env:
-#   L9_RUN_P12=1           also run ./scripts/parity/run_p12_l3_signoff.sh
 #   L9_REGEN_RUST=1        re-run dense HC (rust) before FORMAT/F1 (java cached)
 #   L9_INCLUDE_PL_INFO=1   informational soft PL stats (does not fail L9)
 set -euo pipefail
@@ -103,12 +102,6 @@ run_slice_f1 "holdout" \
   "${repo_root}/parity/reports/hc-full-parity-j6-dense-holdout" \
   "${repo_root}/parity/fixtures/hc-full-parity/j6/thresholds_dense_holdout.json" \
   "20:15000000-15050000"
-
-if [[ "${L9_RUN_P12:-0}" == "1" ]]; then
-  echo ""
-  echo "=== P12 L3 ==="
-  ./scripts/parity/run_p12_l3_signoff.sh
-fi
 
 echo ""
 echo "=== L9 sign-off gates PASS ==="

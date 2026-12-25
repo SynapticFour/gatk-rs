@@ -107,19 +107,9 @@ pub struct CandidateHaplotype {
     pub support: u32,
 }
 
-/// Alt sequence + CIGAR from a successful ASM-1 dangling tail merge (Java merge junction).
-#[derive(Debug, Clone)]
-pub struct DanglingMergeHaplotype {
-    pub alt_bases: Vec<u8>,
-    pub cigar: crate::cigar::Cigar,
-    pub alignment_start_hap_wrt_ref: usize,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct AssemblyGraph {
     pub kmer_size: usize,
-    /// Successful dangling merges that carry variation off the ref-spine (ASM-1 → ASM-8).
-    pub(crate) dangling_merge_haps: Vec<DanglingMergeHaplotype>,
     nodes: Vec<KmerNode>,
     /// Lookup only — iteration order is not an observable (dumps sort by k-mer bytes).
     kmer_to_id: HashMap<std::sync::Arc<[u8]>, usize>,
@@ -172,7 +162,6 @@ impl AssemblyGraph {
     ) -> Self {
         Self {
             kmer_size,
-            dangling_merge_haps: Vec::new(),
             nodes,
             kmer_to_id,
             edges,
@@ -286,11 +275,6 @@ impl AssemblyGraph {
 
     pub fn edge_count(&self) -> usize {
         self.edges.len()
-    }
-
-    /// Max out-degree over vertices (Peak bushiness gate).
-    pub(crate) fn max_out_degree(&self) -> usize {
-        self.outgoing.values().map(|s| s.len()).max().unwrap_or(0)
     }
 
     pub fn nodes(&self) -> &[KmerNode] {

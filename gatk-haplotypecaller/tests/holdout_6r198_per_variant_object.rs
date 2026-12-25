@@ -16,7 +16,7 @@ use gatk_haplotypecaller::variant_site_hc_annotations::{
 use gatk_haplotypecaller::{
     call_disposition, flatten_assembly_regions, traverse_assembly_region_walker,
     try_emit_call_region_variants, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
-    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig, DEFAULT_STAND_EMIT_CONFIDENCE,
+    HaplotypeCallerEngine, ReadFilterParams, WalkerTraversalConfig,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -252,55 +252,20 @@ fn holdout_6r198_per_variant_object() {
     let rms = rms_mapping_quality_raw(&mqs).map(|t| t.2).expect("rms");
     assert!((rms - 40.58).abs() < 0.01);
 
-    let gap_emitted = try_emit_call_region_variants(
-        covering_ag,
-        &gap_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("gap emit");
-    let ac_emitted = try_emit_call_region_variants(
-        covering_ac,
-        &ac_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("ac emit");
-    let indel_emitted = try_emit_call_region_variants(
-        covering_indel,
-        &indel_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("indel emit");
-    let tg_snp_emitted = try_emit_call_region_variants(
-        covering_tg_snp,
-        &tg_snp_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("tg snp emit");
-    let qual_emitted = try_emit_call_region_variants(
-        covering_qual,
-        &qual_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("qual emit");
-    let tg_emitted = try_emit_call_region_variants(
-        covering_tg,
-        &tg_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("tg emit");
-    let mid_emitted = try_emit_call_region_variants(
-        covering_mid,
-        &mid_outcome,
-        "NA12878",
-        DEFAULT_STAND_EMIT_CONFIDENCE,
-    )
-    .expect("mid emit");
+    let gap_emitted =
+        try_emit_call_region_variants(covering_ag, &gap_outcome, "NA12878").expect("gap emit");
+    let ac_emitted =
+        try_emit_call_region_variants(covering_ac, &ac_outcome, "NA12878").expect("ac emit");
+    let indel_emitted = try_emit_call_region_variants(covering_indel, &indel_outcome, "NA12878")
+        .expect("indel emit");
+    let tg_snp_emitted = try_emit_call_region_variants(covering_tg_snp, &tg_snp_outcome, "NA12878")
+        .expect("tg snp emit");
+    let qual_emitted =
+        try_emit_call_region_variants(covering_qual, &qual_outcome, "NA12878").expect("qual emit");
+    let tg_emitted =
+        try_emit_call_region_variants(covering_tg, &tg_outcome, "NA12878").expect("tg emit");
+    let mid_emitted =
+        try_emit_call_region_variants(covering_mid, &mid_outcome, "NA12878").expect("mid emit");
     assert_eq!(
         info_i32(&rec_at(&gap_emitted, CLOSED_GT, "G").info, "DP"),
         Some(3)

@@ -1,6 +1,4 @@
 //! Test-only `call_region` snapshot used by 6R.20+ audits.
-use super::*;
-use crate::assembly_region_trimmer::{AssemblyRegionTrimResult, TrimVariant};
 use std::cell::RefCell;
 
 #[derive(Clone, Debug)]

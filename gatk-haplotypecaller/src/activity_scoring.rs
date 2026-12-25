@@ -10,7 +10,6 @@
 //! fallback `haplotype_caller_activity_profile_state_single_sample`-style pooling when only one nonzero pileup survives split.
 
 use crate::activity_profile::ActivityProfileState;
-use gatk_common::HaplotypeCallerConfig;
 use statrs::function::gamma::ln_gamma;
 use std::sync::OnceLock;
 
