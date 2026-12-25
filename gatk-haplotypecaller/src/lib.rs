@@ -608,3 +608,5 @@ mod tests {
         assert_eq!(sum, 2);
     }
 }
+
+pub mod java_number_format;

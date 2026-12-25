@@ -11,6 +11,17 @@ measured, the compensation is switched off behind a temporary env switch; it is 
 clean line is at least as close to Java on the ladder and on GIAB F1. (The `GATK_RS_PARITY_CLEAN`
 switch used for C13–C17 was removed together with them.)
 
+
+**CI rule "no compensations"** (`scripts/dev/check_no_compensations.py`, PR check): the number of
+rows still listed below and the number of compensation markers in `gatk-haplotypecaller/src`
+(P12 hacks, supplement haplotypes, Java-output shaping, forensic 6R tags, rescues, reconcilers)
+may only go down; `docs/parity/no_compensations_ratchet.json` holds the current maxima. Run
+`scripts/dev/check_no_compensations.py update` after a removal to lock the lower counts in.
+
+**Record-level equivalence** (`scripts/parity/vcf_record_diff.py`, GIAB finalize): every field of
+every record is compared; the number of identical records per mode/sample may not drop
+(`docs/parity/record_identity_ratchet.json`).
+
 ## Removed (2026-12-23)
 
 C1–C7 are deleted (#192); C9 and C11 follow (2026-12-23). The main path now matches the clean-line measurement: GATK-exact k-mer loop

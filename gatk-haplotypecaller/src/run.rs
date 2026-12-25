@@ -995,6 +995,7 @@ fn push_deduped_vcf_with_qd_jitter(
     if seen.insert(key) {
         let mut rec = rec;
         crate::annotator::plugins::qual_by_depth::apply_fix_too_high_qd_to_vcf_record(&mut rec);
+        crate::region_vcf_emit::format_info_like_gatk(&mut rec);
         records.push(rec);
     }
 }
@@ -1183,6 +1184,8 @@ mod tests {
                         InfoValue::Float(k, xs) if k == "QD" => {
                             Some(format!("{:.2}", xs.first().copied().unwrap_or(0.0)))
                         }
+                        // Written records carry GATK's "%.2f" string.
+                        InfoValue::String(k, xs) if k == "QD" => xs.first().cloned(),
                         _ => None,
                     })
                     .expect("QD")

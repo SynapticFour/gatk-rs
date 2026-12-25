@@ -598,9 +598,76 @@ fn try_emit_call_region_variants_inner(
             false,
         )?;
         rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
+        set_allele_count_info(&mut rec, &gt, &call.mle_ac);
         records.push(rec);
     }
     Ok(finish_emitted_qd(records, apply_qd_jitter))
+}
+
+/// AC/AF/AN (`VariantContextUtils.calculateChromosomeCounts`) and MLEAC/MLEAF
+/// (`GenotypingEngine.composeCallAttributes`) with one value per ALT.
+fn set_allele_count_info(rec: &mut VcfRecord, gt: &Genotype, mle_ac: &[i32]) {
+    let n_alt = rec.alternate.len();
+    let called: Vec<usize> = gt
+        .alleles
+        .iter()
+        .filter(|&&a| a >= 0)
+        .map(|&a| a as usize)
+        .collect();
+    let an = called.len() as i32;
+    let ac: Vec<i32> = (1..=n_alt)
+        .map(|i| called.iter().filter(|&&a| a == i).count() as i32)
+        .collect();
+    let af: Vec<f64> = ac
+        .iter()
+        .map(|&c| if an > 0 { c as f64 / an as f64 } else { 0.0 })
+        .collect();
+    let mle: Vec<i32> = if mle_ac.len() == n_alt {
+        mle_ac.to_vec()
+    } else {
+        ac.clone()
+    };
+    let mleaf: Vec<f64> = mle
+        .iter()
+        .map(|&c| {
+            if an > 0 {
+                (c as f64 / an as f64).min(1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    for v in &mut rec.info {
+        match v {
+            InfoValue::Integer(id, xs) if id == "AC" => *xs = ac.clone(),
+            InfoValue::Integer(id, xs) if id == "AN" => *xs = vec![an],
+            InfoValue::Integer(id, xs) if id == "MLEAC" => *xs = mle.clone(),
+            InfoValue::Float(id, xs) if id == "AF" => *xs = af.clone(),
+            InfoValue::Float(id, xs) if id == "MLEAF" => *xs = mleaf.clone(),
+            _ => {}
+        }
+    }
+}
+
+/// INFO doubles as GATK writes them: annotation-specific `String.format` patterns, and
+/// htsjdk `formatVCFDouble` for plain Double attributes (AF, MLEAF).
+///
+/// Runs when the record is written, after `fixTooHighQD` (which needs the raw double).
+pub fn format_info_like_gatk(rec: &mut VcfRecord) {
+    use crate::java_number_format::{format_vcf_double, java_fixed};
+    for v in &mut rec.info {
+        if let InfoValue::Float(id, xs) = v {
+            let f: Box<dyn Fn(f64) -> String> = match id.as_str() {
+                "QD" | "MQ" => Box::new(|x| java_fixed(x, 2)),
+                "FS" | "SOR" | "BaseQRankSum" | "MQRankSum" | "ReadPosRankSum"
+                | "ClippingRankSum" => Box::new(|x| java_fixed(x, 3)),
+                "ExcessHet" | "InbreedingCoeff" => Box::new(|x| java_fixed(x, 4)),
+                _ => Box::new(format_vcf_double),
+            };
+            let strs: Vec<String> = xs.iter().map(|&x| f(x)).collect();
+            *v = InfoValue::String(std::mem::take(id), strs);
+        }
+    }
 }
 
 /// Try to emit a variant from one active `call_region` outcome.

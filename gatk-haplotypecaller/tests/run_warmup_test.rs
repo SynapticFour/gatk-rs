@@ -109,14 +109,12 @@ fn haplotype_caller_chrlive_qd_follows_shared_reservoir_stream() {
     assert_eq!(cols[3], "T");
     assert_eq!(cols[4], "A");
     assert_eq!(cols[5], "2224.06");
-    let qd: f64 = cols[7]
+    // fixTooHighQD draws 26.670352933736748; QualByDepth writes it with "%.2f".
+    let qd = cols[7]
         .split(';')
         .find_map(|kv| kv.strip_prefix("QD="))
-        .expect("QD")
-        .parse()
-        .expect("qd f64");
-    assert_eq!(qd, 26.670352933736748);
-    assert_eq!(format!("{qd:.2}"), "26.67");
+        .expect("QD");
+    assert_eq!(qd, "26.67");
     let sample = cols[9];
     assert!(sample.contains("2238,151,0"), "{sample}");
     assert!(sample.contains("0,50"), "{sample}");
