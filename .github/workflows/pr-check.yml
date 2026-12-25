@@ -132,6 +132,9 @@ jobs:
           fi
           ./scripts/dev/count_unsafe_patterns.sh check
 
+      - name: No compensations (ratchet towards zero)
+        run: python3 scripts/dev/check_no_compensations.py check
+
       - name: Foundation target preflight
         # Catch missing cargo --test/--bench targets before the 45m test job.
         run: python3 ./scripts/parity/validate_foundation_targets.py

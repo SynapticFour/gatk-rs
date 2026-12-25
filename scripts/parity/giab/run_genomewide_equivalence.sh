@@ -409,6 +409,17 @@ for sample in "$@"; do
   giab_concat_vcfs "${rust_vcf}" "${rust_shard_vcfs[@]}"
   : > "${rust_time}"
 
+  # Record-level equivalence (every field of every record) + ratchet: identical records may not drop.
+  record_diff_rc=0
+  python3 "${repo_root}/scripts/parity/vcf_record_diff.py" "${java_vcf}" "${rust_vcf}" \
+    --json "${sdir}/record_diff.json" --examples 5 \
+    --ratchet "${repo_root}/docs/parity/record_identity_ratchet.json" \
+    --ratchet-key "${mode}-${sample}" || record_diff_rc=$?
+  if [[ "${record_diff_rc}" -ne 0 ]]; then
+    echo "[giab] record-level identity ratchet failed for ${sample} (${mode})" >&2
+    overall_gate=1
+  fi
+
   # Equiv may inspect the BAM; stage the full interval union.
   if [[ "${mode}" == "smoke" ]]; then
     bam="${sdir}/hc/${sample}.${mode}.p12_20k.bam"
