@@ -420,12 +420,172 @@ impl HaplotypeCallerEngine {
 
     /// Like [`Self::call_region`] but takes `&mut` so assemble can `into_unique` without a
     /// second deep BAM copy when previous-region pins were cleared.
+    /// GATK `HaplotypeCallerEngine.callRegion` without Rust-only hooks: assemble, trim on the
+    /// assembled events, `trimTo`, read filter, PairHMM, realign, normalize/filter,
+    /// `assignGenotypeLikelihoods`. Measurement path (`GATK_RS_LEAN=1`) until it replaces
+    /// `call_region_mut`.
+    fn call_region_gatk(
+        region: &mut AssemblyRegion,
+        dictionary: &SequenceDictionary,
+        reference_fasta: &Path,
+        args: &CallRegionArgs,
+    ) -> GatkResult<Option<CallRegionOutcome>> {
+        let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
+        let mut assemble_args = args.assemble.clone();
+        assemble_args.given_alleles = args.given_alleles.clone();
+        assemble_args.pileup_detection = args.pileup_detection;
+        assemble_args.strict_java_assembly = args.is_java_compatible();
+        let Some(assembled) =
+            call_region_assemble(region, dictionary, &mut ref_cache, &assemble_args)?
+        else {
+            return Ok(None);
+        };
+        let mut untrimmed = assembled.assembly;
+        let assemble_finalized = assembled.finalized_reads;
+        let apply_pad_u = untrimmed
+            .haplotypes
+            .iter()
+            .find(|h| h.is_reference)
+            .and_then(|h| h.genome_loc.map(|g| g.start_1based()))
+            .unwrap_or_else(|| untrimmed.padded_reference_start_1based());
+        let sw = &args.assemble.assembler.haplotype_to_reference_sw;
+        if untrimmed.variation_events.is_empty() {
+            crate::read_event_discovery::sync_assembly_events_from_haplotype_cigars_with_harvest(
+                &mut untrimmed,
+                &region.contig,
+                sw,
+                crate::read_event_discovery::SyncAssemblyOptions {
+                    harvest_trim_snps: false,
+                    strict_event_map_only: true,
+                },
+            );
+        }
+        let ref_ctx = ReferenceContext::from_interval(
+            dictionary,
+            &mut ref_cache,
+            &region.contig,
+            region.extended_start.get(),
+            region.extended_end.get(),
+        )?;
+        // AssemblyRegionTrimmer.trim(region, allVariationEvents): assembled events + given alleles.
+        let mut trim_variants: Vec<TrimVariant> = untrimmed
+            .variation_events()
+            .iter()
+            .map(|e| TrimVariant {
+                contig: e.contig.clone(),
+                start: e.start_1based.get(),
+                end: e.end_1based.get(),
+                is_indel: e.is_indel(),
+                ref_allele: e.ref_allele.clone(),
+                alt_allele: e.alt_allele.clone(),
+            })
+            .collect();
+        given_alleles_to_trim_variants(&args.given_alleles, &region.contig, &mut trim_variants);
+        let trimmer = AssemblyRegionTrimmer::new(args.trimmer.clone(), dictionary, &region.contig);
+        for h in &mut untrimmed.haplotypes {
+            if h.cigar.is_none() && !h.bases.is_empty() {
+                let mut c = crate::cigar::Cigar::new();
+                c.push(h.bases.len(), crate::cigar::CigarOperator::Match);
+                h.cigar = Some(c);
+            }
+        }
+        crate::haplotype::Haplotype::tag_padded_reference_span(
+            &mut untrimmed.haplotypes,
+            apply_pad_u,
+        );
+        let trim_result = trimmer.trim(region, &trim_variants, Some(&ref_ctx));
+        if !trim_result.variation_present && !args.disable_optimizations {
+            return Ok(None);
+        }
+        let mut region_for_genotyping = AssemblyRegionTrimmer::apply_trim(region, &trim_result);
+        remove_read_stubs_after_trim(&mut region_for_genotyping);
+        let mut assembly = untrimmed.trim_to(&region_for_genotyping)?;
+        ensure_reference_haplotype(&mut assembly.haplotypes);
+        if !args.given_alleles.is_empty() {
+            merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
+        }
+        filter_non_passing_reads(&mut region_for_genotyping, &args.read_filter);
+        if region_for_genotyping.reads.is_empty() && !args.disable_optimizations {
+            return Ok(None);
+        }
+        let mut read_likelihoods = Vec::new();
+        if args.compute_read_likelihoods {
+            crate::smith_waterman::release_sw_tls_scratch();
+            let (ll, scored) = compute_region_read_likelihoods(
+                &region_for_genotyping,
+                &assembly.haplotypes,
+                &args.likelihood,
+                false,
+                Some(assemble_finalized),
+            )?;
+            read_likelihoods = ll;
+            if !scored.is_empty() {
+                region_for_genotyping.reads = scored;
+            }
+            let (_realigned, best_hap_per_read) = realign_reads_to_best_haplotype(
+                region_for_genotyping.reads.as_mut_slice(),
+                &assembly.haplotypes,
+                &read_likelihoods,
+                assembly.padded_reference_start_1based(),
+                sw,
+            )?;
+            read_likelihoods = crate::read_realignment::change_evidence_to_best_haplotype(
+                read_likelihoods,
+                &best_hap_per_read,
+            );
+            if !read_likelihoods.is_empty() {
+                apply_java_order_normalize_and_filter(
+                    &mut read_likelihoods,
+                    &assembly.haplotypes,
+                    &region_for_genotyping.reads,
+                    (region.start.get(), region.end.get()),
+                );
+            }
+        }
+        let genotyped_calls = if args.run_genotyping && !read_likelihoods.is_empty() {
+            let calls =
+                crate::hc_genotyping_engine::gatk_genotyping::assign_genotype_likelihoods_gatk(
+                    &crate::hc_genotyping_engine::gatk_genotyping::GatkGenotypingInput {
+                        likelihoods: &read_likelihoods,
+                        reads: &region_for_genotyping.reads,
+                        haplotypes: &assembly.haplotypes,
+                        full_reference: assembly.reference_bases(),
+                        full_reference_pad_1based: assembly.padded_reference_start_1based(),
+                        active_start_1based: region_for_genotyping.start.get(),
+                        active_end_1based: region_for_genotyping.end.get(),
+                        contig: &region.contig,
+                        max_mnp_distance: assembly.max_mnp_distance(),
+                        config: &args.genotyping,
+                    },
+                );
+            crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
+                &region.contig,
+                calls,
+            )
+        } else {
+            Vec::new()
+        };
+        if !genotyped_calls.is_empty() {
+            union_genotyped_calls_into_variation_events(&mut assembly, &genotyped_calls);
+        }
+        Ok(Some(CallRegionOutcome {
+            assembly,
+            read_likelihoods,
+            genotyping_reads: region_for_genotyping.reads.clone(),
+            genotype: None,
+            genotyped_calls,
+        }))
+    }
+
     pub fn call_region_mut(
         region: &mut AssemblyRegion,
         dictionary: &SequenceDictionary,
         reference_fasta: &Path,
         args: &CallRegionArgs,
     ) -> GatkResult<Option<CallRegionOutcome>> {
+        if args.is_strict_java() && crate::parity_harness::env_flag_true("GATK_RS_LEAN") {
+            return Self::call_region_gatk(region, dictionary, reference_fasta, args);
+        }
         #[cfg(test)]
         call_region_audit::reset(region.start.get(), region.end.get());
         let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);

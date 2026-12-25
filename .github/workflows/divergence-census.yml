@@ -13,6 +13,10 @@ name: Divergence census
 on:
   workflow_dispatch:
     inputs:
+      lean:
+        description: "Measurement: run gatk-rs with GATK_RS_LEAN=1 (GATK-only callRegion, no Rust-only hooks)"
+        type: boolean
+        default: false
       run_id:
         description: "Run id of a giab-genomewide run (its artifacts must still exist, 14 days)"
         required: true
@@ -46,6 +50,7 @@ permissions:
   actions: read
 
 env:
+  GATK_RS_LEAN: ${{ github.event.inputs.lean == 'true' && '1' || '0' }}
   GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
   GIAB_FTP: https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data
 
