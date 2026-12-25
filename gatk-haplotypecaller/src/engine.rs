@@ -49,9 +49,12 @@ pub use call_region_audit::{
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
 use engine_observe::{
-    capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline, forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
+    capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline,
+    forensic_6r306_exclude_zero_row, forensic_6r306_note_pre_filter_reads,
     note_forensic_6r307_records, note_production_failed_mate_exclusion,
-    observe_poorly_modeled_haplotypes, production_failed_mate_key, record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
+    observe_poorly_modeled_haplotypes, production_failed_mate_key,
+    record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns,
+    start_poorly_modeled_filter_pass,
 };
 
 /// Engine state after resolving intervals into traversal tiles.

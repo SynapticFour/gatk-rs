@@ -601,11 +601,7 @@ fn try_emit_call_region_variants_inner(
         set_allele_count_info(&mut rec, &gt, &call.mle_ac);
         records.push(rec);
     }
-    let mut records = finish_emitted_qd(records, apply_qd_jitter);
-    for rec in &mut records {
-        format_info_like_gatk(rec);
-    }
-    Ok(records)
+    Ok(finish_emitted_qd(records, apply_qd_jitter))
 }
 
 /// AC/AF/AN (`VariantContextUtils.calculateChromosomeCounts`) and MLEAC/MLEAF
@@ -655,7 +651,9 @@ fn set_allele_count_info(rec: &mut VcfRecord, gt: &Genotype, mle_ac: &[i32]) {
 
 /// INFO doubles as GATK writes them: annotation-specific `String.format` patterns, and
 /// htsjdk `formatVCFDouble` for plain Double attributes (AF, MLEAF).
-fn format_info_like_gatk(rec: &mut VcfRecord) {
+///
+/// Runs when the record is written, after `fixTooHighQD` (which needs the raw double).
+pub fn format_info_like_gatk(rec: &mut VcfRecord) {
     use crate::java_number_format::{format_vcf_double, java_fixed};
     for v in &mut rec.info {
         if let InfoValue::Float(id, xs) = v {
