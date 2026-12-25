@@ -45,85 +45,8 @@ fn assembly_graph_too_bushy(nodes: usize, edges: usize, max_out: usize) -> bool 
         || max_out > MAX_ASSEMBLY_OUT_DEGREE
 }
 
-/// Optional active-region coordinates for choosing among k-mer assembly attempts (P12 cluster).
-/// # Invariants
-/// `active_start_1based` ≤ `active_end_1based` when used for overlap checks.
-/// [`Self::overlaps_p12_cluster`] uses fixed P12 cluster TTC anchor constants.
-/// # Ownership
-/// Owns `contig` string; coordinates are copied into assembler args.
-/// # Mutation
-/// Immutable scoring context attached to [`ReadThreadingAssemblerArgs::scoring`].
-/// # Biological assumptions
-/// Active window overlap steers k-mer attempt selection toward cluster-coupled EventMap sites.
-/// # Java equivalence
-/// Rust-native P12 cluster scoring hook; no direct Java type.
-#[derive(Debug, Clone)]
-pub struct AssemblyScoringContext {
-    pub padded_reference_start_1based: u64,
-    pub active_start_1based: u64,
-    pub active_end_1based: u64,
-    pub contig: String,
-}
-
-fn active_window_indel_event_count(
-    haplotypes: &[Haplotype],
-    ref_bytes: &[u8],
-    pad: u64,
-    contig: &str,
-    active_start: u64,
-    active_end: u64,
-) -> usize {
-    let ref_hap = haplotypes
-        .iter()
-        .find(|h| h.is_reference)
-        .cloned()
-        .unwrap_or_else(|| Haplotype::new(ref_bytes, true));
-    let mut n = 0usize;
-    for h in haplotypes.iter().filter(|h| !h.is_reference) {
-        for e in variation_events_for_haplotype(h, &ref_hap, ref_bytes, pad, 1, contig) {
-            if e.start_1based >= GenomePosition::new_1based(active_start)
-                && e.start_1based <= GenomePosition::new_1based(active_end)
-                && e.ref_allele.len() != e.alt_allele.len()
-            {
-                n += 1;
-            }
-        }
-    }
-    n
-}
-
-fn assembly_result_score(
-    result: &AssemblyResult,
-    reference: &AssemblyRead,
-    scoring: Option<&AssemblyScoringContext>,
-) -> u64 {
-    let ref_bytes = reference.bases.as_slice();
-    let mut score = 0u64;
-    if haplotypes_have_indel_cigar(&result.haplotypes) {
-        score += 10;
-    }
-    if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
-        score += 1;
-    }
-    if let Some(ctx) = scoring {
-        let indels = active_window_indel_event_count(
-            &result.haplotypes,
-            ref_bytes,
-            ctx.padded_reference_start_1based,
-            &ctx.contig,
-            ctx.active_start_1based,
-            ctx.active_end_1based,
-        );
-        score += (indels as u64).saturating_mul(100);
-    }
-    score
-}
-
 fn cigar_refresh_pad(args: &ReadThreadingAssemblerArgs) -> u64 {
-    args.scoring
-        .as_ref()
-        .map(|c| c.padded_reference_start_1based)
-        .unwrap_or(1)
+    args.padded_reference_start_1based.unwrap_or(1)
 }
 
 /// GATK `createGraph` for each entry in `kmerSizes`: `allowLowComplexityGraphs` = `dontIncreaseKmerSizesForCycles`.
@@ -194,7 +117,8 @@ pub struct ReadThreadingAssemblerArgs {
     pub haplotype_to_reference_sw: SwParameters,
     pub dangling_end_sw: DanglingRecoverySwParams,
     /// When set, prefer k-mer graphs that yield P12 cluster coupled EventMap sites.
-    pub scoring: Option<AssemblyScoringContext>,
+    /// 1-based start of the padded graph reference (CIGAR refresh coordinates).
+    pub padded_reference_start_1based: Option<u64>,
     /// GATK-exact dangling: single pass, no ASM-1 tail suffix rescue (`strict_java_assembly`).
     pub dangling_java_exact: bool,
 }
@@ -224,7 +148,7 @@ impl Default for ReadThreadingAssemblerArgs {
             num_best_haplotypes_per_graph: DEFAULT_NUM_BEST_HAPLOTYPES_PER_GRAPH,
             haplotype_to_reference_sw: SwParameters::gatk_haplotype_to_reference(),
             dangling_end_sw: DanglingRecoverySwParams::gatk_defaults(),
-            scoring: None,
+            padded_reference_start_1based: None,
             dangling_java_exact: false,
         }
     }
@@ -346,114 +270,11 @@ fn assemble_from_ref_and_reads_inner(
     reads: &[AssemblyRead],
     args: &ReadThreadingAssemblerArgs,
 ) -> GatkResult<AssemblyResult> {
-    if args.use_seq_graph {
-        // Java 4.4 default HC: `generateSeqGraph = true` -> `assembleKmerGraphsAndHaplotypeCall`
-        // -> SeqGraph -> `findBestPaths`; the result is returned as is.
-        return assemble_from_ref_and_reads_seq_graph(reference, reads, args);
-    }
-    let out = assemble_from_ref_and_reads_rt_graph(reference, reads, args)?;
-    Ok(out)
+    // Java 4.4 default HC: `generateSeqGraph = true` -> `assembleKmerGraphsAndHaplotypeCall`
+    // -> SeqGraph -> `findBestPaths`; the result is returned as is.
+    assemble_from_ref_and_reads_seq_graph(reference, reads, args)
 }
 
-fn assemble_from_ref_and_reads_rt_graph(
-    reference: &AssemblyRead,
-    reads: &[AssemblyRead],
-    args: &ReadThreadingAssemblerArgs,
-) -> GatkResult<AssemblyResult> {
-    let mut kmer_sizes = args.kmer_sizes.clone();
-    kmer_sizes.sort_unstable();
-    kmer_sizes.dedup();
-
-    let prefer_best_variation = args.scoring.is_some();
-    let mut best_variation: Option<AssemblyResult> = None;
-    let mut best_variation_score = 0u64;
-    let mut last_fail = None;
-    let mut last_attempted_kmer = kmer_sizes.first().copied().unwrap_or(10);
-    for &kmer_size in &kmer_sizes {
-        last_attempted_kmer = kmer_size;
-        if let Some(result) = try_assemble_kmer(
-            reference,
-            reads,
-            kmer_size,
-            args,
-            allow_low_complexity_configured_kmer(args),
-            allow_non_unique_configured_kmer(args),
-        )? {
-            if result.status == AssemblyStatus::AssembledSomeVariation {
-                if prefer_best_variation {
-                    let score = assembly_result_score(&result, reference, args.scoring.as_ref());
-                    if args.scoring.is_some() {
-                        let ref_bytes = reference.bases.as_slice();
-                        if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
-                            let early = result;
-                            return Ok(early);
-                        }
-                    }
-                    if score > best_variation_score {
-                        best_variation_score = score;
-                        best_variation = Some(result);
-                    }
-                } else {
-                    let early = result;
-                    return Ok(early);
-                }
-            } else if result.status != AssemblyStatus::Failed {
-                last_fail = Some(result);
-            }
-        }
-    }
-
-    if !args.dont_increase_kmer_sizes_for_cycles {
-        let mut kmer_size = *kmer_sizes.last().unwrap_or(&25) + 10;
-        for iter in 1..=6 {
-            last_attempted_kmer = kmer_size;
-            let last = iter == 6;
-            if let Some(result) = try_assemble_kmer(
-                reference,
-                reads,
-                kmer_size,
-                args,
-                allow_low_complexity_expanded_kmer(args, last),
-                allow_non_unique_expanded_kmer(args, last),
-            )? {
-                if result.status == AssemblyStatus::AssembledSomeVariation {
-                    if prefer_best_variation {
-                        let score =
-                            assembly_result_score(&result, reference, args.scoring.as_ref());
-                        if args.scoring.is_some() {
-                            let ref_bytes = reference.bases.as_slice();
-                            if haplotypes_have_alt_bases(&result.haplotypes, ref_bytes) {
-                                let early = result;
-                                return Ok(early);
-                            }
-                        }
-                        if score > best_variation_score {
-                            best_variation_score = score;
-                            best_variation = Some(result);
-                        }
-                    } else {
-                        let early = result;
-                        return Ok(early);
-                    }
-                } else if result.status != AssemblyStatus::Failed {
-                    last_fail = Some(result);
-                }
-            }
-            kmer_size += 10;
-        }
-    }
-    if let Some(best) = best_variation {
-        return Ok(best);
-    }
-
-    let fail = last_fail.unwrap_or(AssemblyResult {
-        status: AssemblyStatus::Failed,
-        kmer_size: last_attempted_kmer,
-        haplotypes: Vec::new(),
-        event_maps: Vec::new(),
-    });
-    Ok(fail)
-}
 
 /// GATK `assembleKmerGraphsAndHaplotypeCall`: all kmer SeqGraphs with variation → `findBestPaths`.
 fn assemble_from_ref_and_reads_seq_graph(
@@ -1039,15 +860,6 @@ fn extract_rt_haplotypes_from_built_graph(
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
     // dangling `path_bases` as an independent Haplotype.
-    if !args.dangling_java_exact {
-        crate::assembly_dangling_recovery::apply_dangling_merge_haplotypes(
-            &mut haps,
-            &ref_hap,
-            &dangling,
-            reference.bases.as_slice(),
-            &args.haplotype_to_reference_sw,
-        );
-    }
     // Keep SW TLS warm for further k-mer extracts in this region; PairHMM path
     // releases SW once before likelihoods (`engine` before_pairhmm).
     // CIGAR indel refresh is deferred to one end-of-assemble pass
@@ -1256,15 +1068,6 @@ fn try_assemble_kmer(
     let _rt_freed = std::mem::take(&mut graph);
     // 6R.164: Java-exact path keeps the graph splice but does not materialize
     // dangling `path_bases` as an independent Haplotype.
-    if !args.dangling_java_exact {
-        crate::assembly_dangling_recovery::apply_dangling_merge_haplotypes(
-            &mut haplotypes,
-            &ref_hap,
-            &dangling,
-            reference.bases.as_slice(),
-            &args.haplotype_to_reference_sw,
-        );
-    }
     if args.ensure_reference_in_result {
         ensure_reference_haplotype(&mut haplotypes, &ref_hap);
     }
