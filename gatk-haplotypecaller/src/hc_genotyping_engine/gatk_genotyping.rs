@@ -45,6 +45,62 @@ const MAX_ALLELES_DIPLOID_1024: usize = 44;
 const MAX_ALTERNATE_ALLELES: usize = 6;
 
 pub const SPAN_DEL: &str = "*";
+/// `Allele.NON_REF_ALLELE` (symbolic: `length() == 0`).
+pub const NON_REF: &str = "<NON_REF>";
+
+/// htsjdk `Allele.length()`: 0 for symbolic alleles.
+fn allele_length(a: &str) -> usize {
+    if a == NON_REF {
+        0
+    } else {
+        a.len()
+    }
+}
+
+/// Apache Commons Math `Median` (`Percentile(50)`, legacy estimation) over `v`; NaN when empty.
+fn commons_median(v: &mut [f64]) -> f64 {
+    let n = v.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+    if n == 1 {
+        return v[0];
+    }
+    let pos = 0.5 * (n as f64 + 1.0);
+    let fpos = pos.floor();
+    let d = pos - fpos;
+    let ipos = fpos as usize;
+    if pos < 1.0 {
+        return v[0];
+    }
+    if pos >= n as f64 {
+        return v[n - 1];
+    }
+    let lower = v[ipos - 1];
+    let upper = v[ipos];
+    lower + d * (upper - lower)
+}
+
+/// `AlleleLikelihoods.updateNonRefAlleleLikelihoods` for one read: the median of the concrete
+/// allele likelihoods below the best; NaN when there is none and at most one concrete allele,
+/// otherwise the best.
+fn non_ref_likelihood(row: &[f64]) -> f64 {
+    let best = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut below: Vec<f64> = row
+        .iter()
+        .copied()
+        .filter(|&v| v < best && !v.is_nan())
+        .collect();
+    let m = commons_median(&mut below);
+    if !m.is_nan() {
+        m
+    } else if row.len() <= 1 {
+        f64::NAN
+    } else {
+        best
+    }
+}
 
 thread_local! {
     /// `GenotypingEngine.upstreamDeletionsLoc`: engine-lifetime state (contig, start, end).
@@ -131,7 +187,7 @@ fn diploid_index(a: usize, b: usize) -> usize {
 }
 
 /// htsjdk `GenotypeLikelihoods.GLsToPLs`.
-fn gls_to_pls(gls: &[f64]) -> Vec<i32> {
+pub(crate) fn gls_to_pls(gls: &[f64]) -> Vec<i32> {
     let adjust = gls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     gls.iter()
         .map(|&g| {
@@ -142,7 +198,7 @@ fn gls_to_pls(gls: &[f64]) -> Vec<i32> {
 }
 
 /// htsjdk `GenotypeLikelihoods.getGQLog10FromLikelihoods`.
-fn gq_log10_from_likelihoods(chosen: usize, gls: &[f64]) -> f64 {
+pub(crate) fn gq_log10_from_likelihoods(chosen: usize, gls: &[f64]) -> f64 {
     let mut qual = f64::NEG_INFINITY;
     for (i, &g) in gls.iter().enumerate() {
         if i != chosen && g >= qual {
@@ -349,14 +405,14 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
     let ref_pseudo = SNP_HETEROZYGOSITY / HETEROZYGOSITY_STANDARD_DEVIATION.powi(2);
     let snp_pseudo = SNP_HETEROZYGOSITY * ref_pseudo;
     let indel_pseudo = INDEL_HETEROZYGOSITY * ref_pseudo;
-    let ref_len = alleles[0].len();
+    let ref_len = allele_length(&alleles[0]);
     let prior: Vec<f64> = alleles
         .iter()
         .enumerate()
         .map(|(i, a)| {
             if i == 0 {
                 ref_pseudo
-            } else if a.len() == ref_len {
+            } else if allele_length(a) == ref_len {
                 snp_pseudo
             } else {
                 indel_pseudo
@@ -436,7 +492,7 @@ fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
     }
     let seqs: Vec<&[u8]> = alleles
         .iter()
-        .filter(|a| a.as_str() != SPAN_DEL)
+        .filter(|a| a.as_str() != SPAN_DEL && a.as_str() != NON_REF)
         .map(|a| a.as_bytes())
         .collect();
     let mut end_trim = 0usize;
@@ -456,7 +512,7 @@ fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
     alleles
         .iter()
         .map(|a| {
-            if a == SPAN_DEL {
+            if a == SPAN_DEL || a == NON_REF {
                 a.clone()
             } else {
                 a[..a.len() - clip].to_string()
@@ -485,6 +541,27 @@ pub struct GatkCallAnnotationEvidence {
     pub decisions: Vec<GatkAnnotationDecision>,
     pub info_dp: i32,
     pub mq: Option<f64>,
+    /// `RMSMappingQuality.annotateRawData` (`RAW_MQandDP`): sum of squared MQs and read count.
+    pub mq_raw: (u64, u64),
+    /// `StrandBiasBySample` (SB): ref fwd/rev, alt fwd/rev over informative reads.
+    pub sb: [i32; 4],
+    /// `Genotype.isCalled()`.
+    pub is_called: bool,
+    /// Physical phasing (`AssemblyBasedCallerUtils.phaseCalls`, reference-confidence mode).
+    pub phase: Option<GatkPhase>,
+}
+
+/// `phaseVC` attributes of one call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GatkPhase {
+    /// PID: `start_REF_ALT` of the group's first call.
+    pub id: String,
+    /// PGT: `"0|1"` or `"1|0"`.
+    pub gt: &'static str,
+    /// `PhaseGroup.getAltAlleleIndex()`.
+    pub alt_allele_index: usize,
+    /// PS: start of the group's first call.
+    pub set: u64,
 }
 
 /// One emitted call before conversion to [`GenotypedSiteCall`].
@@ -508,6 +585,11 @@ pub struct GatkCall {
     pub info_dp: i32,
     /// `RMSMappingQuality` over the same evidence (MQ 255 excluded); `None` without reads.
     pub mq: Option<f64>,
+    pub mq_raw: (u64, u64),
+    pub sb: [i32; 4],
+    /// `Genotype.isCalled()` (informative likelihoods: GT assigned from the PLs).
+    pub is_called: bool,
+    pub phase: Option<GatkPhase>,
     /// Read × haplotype likelihoods of the reads kept by `retainEvidence` (the emit path
     /// marginalizes these itself for annotations).
     pub retained_likelihoods: Vec<RegionReadLikelihood>,
@@ -527,6 +609,9 @@ pub struct GatkGenotypingInput<'a> {
     pub contig: &'a str,
     pub max_mnp_distance: usize,
     pub config: &'a HcGenotypingConfig,
+    /// `emitReferenceConfidence` (GVCF): `<NON_REF>` joins every call, all alleles are kept
+    /// (`forceKeepAllele`), and `standardConfidenceForCalling` is -0.0.
+    pub emit_reference_confidence: bool,
 }
 
 pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<GatkCall> {
@@ -584,6 +669,9 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
     // `GenotypeCalculationArgumentCollection.DEFAULT_STANDARD_CONFIDENCE_FOR_CALLING`.
     let stand_call_conf = crate::genotype_gvcfs::DEFAULT_STAND_CALL_CONF;
     let mut calls = Vec::new();
+    let erc = input.emit_reference_confidence;
+    // `calledHaplotypes` (indices into `hap_events`).
+    let mut called_haplotypes = std::collections::BTreeSet::new();
     for &loc in &start_positions {
         if loc < input.active_start_1based || loc > input.active_end_1based {
             continue;
@@ -601,7 +689,6 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             // default settings in practice; skip rather than guess.
             continue;
         }
-        let n_alleles = merged.alleles.len();
         let vc_end = loc + merged.ref_allele().len() as u64 - 1;
         let ov_start = loc.saturating_sub(margin).max(1);
         let ov_end = vc_end + margin;
@@ -631,6 +718,17 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             rows.push((r, row));
         }
 
+        let mut merged_alleles = merged.alleles.clone();
+        if erc {
+            // `addNonRefSymbolicAllele` + `readAlleleLikelihoods.addNonReferenceAllele`.
+            for (_, row) in rows.iter_mut() {
+                let v = non_ref_likelihood(row);
+                row.push(v);
+            }
+            merged_alleles.push(NON_REF.to_string());
+        }
+        let n_alleles = merged_alleles.len();
+
         // calculateGLsForThisEvent
         let gts = diploid_genotypes(n_alleles);
         let log10_2 = 2f64.log10();
@@ -657,20 +755,23 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             // `calculateMostLikelyAlleles` path; HC caps alleles upstream, so not reached.
             continue;
         }
-        let af = af_calculate(&pl_gls, &merged.alleles);
+        let af = af_calculate(&pl_gls, &merged_alleles);
         let covered_by_del = UPSTREAM_DELETIONS.with(|u| {
             u.borrow()
                 .iter()
                 .any(|(c, s, e)| c == input.contig && *s < loc && loc <= *e)
         });
+        // GVCF: `standardConfidenceForCalling = -0.0`.
+        let stand_call_conf = if erc { -0.0 } else { stand_call_conf };
         let threshold = -stand_call_conf / 10.0; // QualityUtils.qualToErrorProbLog10
         let mut out_alts: Vec<usize> = Vec::new();
         let mut monomorphic = true;
         for a in 1..n_alleles {
             let plausible = af.log10_p_absent[a] + AF_EPSILON < threshold;
-            let spurious = merged.alleles[a] == SPAN_DEL && !covered_by_del;
+            let spurious = merged_alleles[a] == SPAN_DEL && !covered_by_del;
             monomorphic &= !(plausible && !spurious);
-            if plausible && !spurious {
+            // `forceKeepAllele` is true for every allele in reference-confidence mode.
+            if (plausible || erc) && !spurious {
                 out_alts.push(a);
             }
         }
@@ -680,27 +781,33 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             log10_one_minus_pow10(af.log10_p_no_variant) + 0.0
         };
         let phred = -10.0 * log10_conf + 0.0;
-        if monomorphic || phred < stand_call_conf {
+        // `!passesEmitThreshold && noAllelesOrFirstAlleleIsNotNonRef`.
+        let passes_emit = !monomorphic && phred >= stand_call_conf;
+        let first_alt_is_non_ref = out_alts
+            .first()
+            .is_some_and(|&a| merged_alleles[a] == NON_REF);
+        if !passes_emit && !first_alt_is_non_ref {
             continue;
         }
-        if out_alts.len() == 1 && merged.alleles[out_alts[0]] == SPAN_DEL {
+        if out_alts.len() == 1 && merged_alleles[out_alts[0]] == SPAN_DEL {
             continue;
         }
         let mut out_idx = vec![0usize];
         out_idx.extend(&out_alts);
-        let out_alleles: Vec<String> = out_idx.iter().map(|&i| merged.alleles[i].clone()).collect();
+        let out_alleles: Vec<String> = out_idx.iter().map(|&i| merged_alleles[i].clone()).collect();
 
         // recordDeletions
         UPSTREAM_DELETIONS.with(|u| {
             let mut u = u.borrow_mut();
             u.retain(|(c, _, e)| c == input.contig && *e >= loc);
             let ref_len = merged.ref_allele().len();
+            // Symbolic `<NON_REF>` has length 0, so Java records it as a deletion too.
             for a in &out_alleles {
-                if ref_len > a.len() {
+                if ref_len > allele_length(a) {
                     u.push((
                         input.contig.to_string(),
                         loc,
-                        loc + (ref_len - a.len()) as u64,
+                        loc + (ref_len - allele_length(a)) as u64,
                     ));
                 }
             }
@@ -760,6 +867,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         let mut decisions = Vec::with_capacity(rows.len());
         let mut mq_sum: u64 = 0;
         let mut mq_n: u64 = 0;
+        let mut sb = [0i32; 4];
         for (r, row) in &rows {
             let best = max_element_index(row);
             let second = row
@@ -768,12 +876,18 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 .filter(|(i, _)| *i != best)
                 .map(|(_, &v)| v)
                 .fold(f64::NEG_INFINITY, f64::max);
-            decisions.push(GatkAnnotationDecision {
+            let decision = GatkAnnotationDecision {
                 read_index: *r,
                 is_ref: best == 0,
                 is_alt: best != 0 && out_alts.contains(&best),
                 informative: row[best] - second > LOG10_INFORMATIVE_THRESHOLD,
-            });
+            };
+            if decision.informative && (decision.is_ref || decision.is_alt) {
+                let offset = if decision.is_ref { 0 } else { 2 };
+                let reverse = usize::from(input.reads[*r].is_reverse());
+                sb[offset + reverse] += 1;
+            }
+            decisions.push(decision);
             let mq = input.reads[*r].mapq();
             if mq != 255 {
                 mq_sum += u64::from(mq) * u64::from(mq);
@@ -804,10 +918,159 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             decisions,
             info_dp,
             mq,
+            mq_raw: (mq_sum, mq_n),
+            sb,
+            is_called: informative,
+            phase: None,
             retained_likelihoods,
         });
+        if erc {
+            // `call.getAlleles().stream().map(alleleMapper::get)`: the untrimmed call (trimming
+            // happens in `makeAnnotatedCall`) looked up among the merged alleles; `<NON_REF>` has
+            // no haplotypes.
+            let call = calls.last().expect("call just pushed");
+            for (i, a) in call.untrimmed_alleles.iter().enumerate() {
+                let idx = if i == 0 {
+                    (merged.alleles[0] == *a).then_some(0)
+                } else {
+                    merged.alleles[1..]
+                        .iter()
+                        .position(|x| x == a)
+                        .map(|j| j + 1)
+                };
+                if let Some(idx) = idx {
+                    called_haplotypes.extend(mapper[idx].iter().copied());
+                }
+            }
+        }
+    }
+    if input.emit_reference_confidence {
+        phase_calls(&mut calls, &called_haplotypes, &hap_events);
     }
     calls
+}
+
+fn is_site_specific_alt(a: &str) -> bool {
+    a != NON_REF && a != SPAN_DEL
+}
+
+/// `AssemblyBasedCallerUtils.phaseCalls`: `constructHaplotypeMapping`,
+/// `constructPhaseSetMapping`, `constructPhaseGroups`.
+fn phase_calls(
+    calls: &mut [GatkCall],
+    called_haplotypes: &std::collections::BTreeSet<usize>,
+    hap_events: &[&[VariationEvent]],
+) {
+    // constructHaplotypeMapping
+    let haps_with: Vec<std::collections::BTreeSet<usize>> = calls
+        .iter()
+        .map(|c| {
+            let alts: Vec<&String> = c.alleles[1..]
+                .iter()
+                .filter(|a| is_site_specific_alt(a))
+                .collect();
+            if alts.len() != 1 {
+                return std::collections::BTreeSet::new();
+            }
+            let alt = alts[0];
+            called_haplotypes
+                .iter()
+                .copied()
+                .filter(|&h| {
+                    hap_events[h]
+                        .iter()
+                        .any(|e| e.start_1based.get() == c.start_1based && e.alt_allele == *alt)
+                })
+                .collect()
+        })
+        .collect();
+    // constructPhaseSetMapping
+    let total: usize = haps_with
+        .iter()
+        .flatten()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Pg {
+        P01,
+        P10,
+    }
+    let n = calls.len();
+    let mut mapping: Vec<Option<(usize, Pg)>> = vec![None; n];
+    let mut unique = 0usize;
+    'outer: for i in 0..n.saturating_sub(1) {
+        let with_call = &haps_with[i];
+        if with_call.is_empty() {
+            continue;
+        }
+        let call_on_all = with_call.len() == total;
+        let mut available = with_call.clone();
+        for j in i + 1..n {
+            let with_comp = &haps_with[j];
+            if with_comp.is_empty() {
+                continue;
+            }
+            let comp_on_all = with_comp.len() == total;
+            if (with_call.len() == with_comp.len() && with_comp.is_subset(with_call))
+                || (call_on_all && with_comp.is_subset(&available))
+                || comp_on_all
+            {
+                if mapping[i].is_none() {
+                    if mapping[j].is_some() {
+                        mapping.iter_mut().for_each(|m| *m = None);
+                        break 'outer;
+                    }
+                    mapping[i] = Some((unique, Pg::P01));
+                    mapping[j] = Some((unique, Pg::P01));
+                    available.retain(|h| with_comp.contains(h));
+                    unique += 1;
+                } else if mapping[j].is_none() {
+                    mapping[j] = mapping[i];
+                }
+            } else if with_call.len() + with_comp.len() == total && with_call.is_disjoint(with_comp)
+            {
+                if mapping[i].is_none() {
+                    if mapping[j].is_some() {
+                        mapping.iter_mut().for_each(|m| *m = None);
+                        break 'outer;
+                    }
+                    mapping[i] = Some((unique, Pg::P01));
+                    mapping[j] = Some((unique, Pg::P10));
+                    unique += 1;
+                } else if mapping[j].is_none() {
+                    let (id, pg) = mapping[i].expect("mapped");
+                    mapping[j] = Some((id, if pg == Pg::P01 { Pg::P10 } else { Pg::P01 }));
+                }
+            }
+        }
+    }
+    // constructPhaseGroups (`uniqueCounterEndValue` = number of distinct group ids)
+    let mut ids: Vec<usize> = mapping.iter().flatten().map(|&(id, _)| id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for count in 0..ids.len() {
+        let members: Vec<usize> = (0..n)
+            .filter(|&k| mapping[k].is_some_and(|(id, _)| id == count))
+            .collect();
+        let Some(&first) = members.first() else {
+            continue;
+        };
+        let lead = &calls[first];
+        let id = format!(
+            "{}_{}_{}",
+            lead.start_1based, lead.alleles[0], lead.alleles[1]
+        );
+        let set = lead.start_1based;
+        for k in members {
+            let (_, pg) = mapping[k].expect("member");
+            calls[k].phase = Some(GatkPhase {
+                id: id.clone(),
+                gt: if pg == Pg::P01 { "0|1" } else { "1|0" },
+                alt_allele_index: if pg == Pg::P01 { 1 } else { 0 },
+                set,
+            });
+        }
+    }
 }
 
 /// Convert to the call type the emit path consumes (REF + first ALT on `event`, rest in
@@ -828,7 +1091,7 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
             };
             let dp: i32 = c.ad.iter().sum();
             let format =
-                GenotypeFormatFields::from_wire(c.pl.clone(), c.gq.clamp(0, 99), c.ad.clone(), dp);
+                GenotypeFormatFields::from_wire(c.pl.clone(), c.gq.max(0), c.ad.clone(), dp);
             let genotype = RegionGenotypeResult {
                 aggregation: HaplotypeLikelihoodAggregation {
                     haplotype_log10_sums: Vec::new(),
@@ -848,6 +1111,10 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
                 decisions: c.decisions,
                 info_dp: c.info_dp,
                 mq: c.mq,
+                mq_raw: c.mq_raw,
+                sb: c.sb,
+                is_called: c.is_called,
+                phase: c.phase,
             });
             call.annotation_likelihoods = c.retained_likelihoods;
             if c.alleles != c.untrimmed_alleles {
@@ -948,4 +1215,75 @@ fn dump_ad_reads(
         &all,
         0.0,
     );
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+
+    fn call(start: u64, alt: &str) -> GatkCall {
+        GatkCall {
+            start_1based: start,
+            alleles: vec!["A".into(), alt.into(), NON_REF.into()],
+            untrimmed_alleles: vec!["A".into(), alt.into(), NON_REF.into()],
+            pl: vec![],
+            gq: 0,
+            gt: (0, 1),
+            log10_p_error: 0.0,
+            ad: vec![],
+            mle_ac: vec![],
+            decisions: vec![],
+            info_dp: 0,
+            mq: None,
+            mq_raw: (0, 0),
+            sb: [0; 4],
+            is_called: true,
+            phase: None,
+            retained_likelihoods: vec![],
+        }
+    }
+
+    fn ev(start: u64, alt: &str) -> VariationEvent {
+        VariationEvent {
+            contig: "c".into(),
+            start_1based: GenomePosition::new_1based(start),
+            end_1based: GenomePosition::new_1based(start),
+            ref_allele: "A".into(),
+            alt_allele: alt.into(),
+        }
+    }
+
+    #[test]
+    fn cis_and_trans_pairs_get_one_phase_group() {
+        // hap 0: ref; hap 1: SNPs at 10 and 20 (cis); hap 2: SNP at 30 (trans to both).
+        let h0: Vec<VariationEvent> = vec![];
+        let h1 = vec![ev(10, "G"), ev(20, "T")];
+        let h2 = vec![ev(30, "C")];
+        let hap_events: Vec<&[VariationEvent]> = vec![&h0, &h1, &h2];
+        let mut calls = vec![call(10, "G"), call(20, "T"), call(30, "C")];
+        let called: std::collections::BTreeSet<usize> = [0, 1, 2].into_iter().collect();
+        phase_calls(&mut calls, &called, &hap_events);
+        let p: Vec<_> = calls.iter().map(|c| c.phase.clone().unwrap()).collect();
+        assert_eq!(p[0].id, "10_A_G");
+        assert_eq!((p[0].gt, p[1].gt, p[2].gt), ("0|1", "0|1", "1|0"));
+        assert!(p.iter().all(|x| x.set == 10));
+    }
+
+    #[test]
+    fn call_on_all_alt_haplotypes_narrows_then_trans_partner_joins() {
+        // 10 on both alt haplotypes, 20 on the first, 30 on the second. (10, 20) start
+        // group 0 as 0|1 and narrow 10's set to the first haplotype; (20, 30) are apart on
+        // all alt haplotypes, so 30 joins group 0 as 1|0.
+        let h1 = vec![ev(10, "G"), ev(20, "T")];
+        let h2 = vec![ev(10, "G"), ev(30, "C")];
+        let hap_events: Vec<&[VariationEvent]> = vec![&h1, &h2];
+        let mut calls = vec![call(10, "G"), call(20, "T"), call(30, "C")];
+        let called: std::collections::BTreeSet<usize> = [0, 1].into_iter().collect();
+        phase_calls(&mut calls, &called, &hap_events);
+        let gts: Vec<_> = calls
+            .iter()
+            .map(|c| c.phase.as_ref().map(|p| p.gt))
+            .collect();
+        assert_eq!(gts, vec![Some("0|1"), Some("0|1"), Some("1|0")]);
+    }
 }

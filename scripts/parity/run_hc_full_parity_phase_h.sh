@@ -23,8 +23,8 @@ echo "[hc-full-parity-phase-h] run_hc_full_parity_h2_gvcf.sh"
 echo "[hc-full-parity-phase-h] run_p8_gvcf_contracts.sh"
 "${repo_root}/scripts/parity/run_p8_gvcf_contracts.sh"
 
-echo "[hc-full-parity-phase-h] p8_gvcf_block_diff_test (H.2.2 / L5 block semantics)"
-cargo test -p gatk-haplotypecaller --test p8_gvcf_block_diff_test --locked
+echo "[hc-full-parity-phase-h] gVCF coverage test (C19)"
+cargo test -p gatk-cli --test haplotype_caller_cli_integration haplotype_caller_gvcf_covers_every_position_once --locked
 
 if [[ "${PARITY_SKIP_HC_FULL_DEFERRED_H:-0}" != "1" ]]; then
   echo "[hc-full-parity-phase-h] deferred H L5 scaffold"

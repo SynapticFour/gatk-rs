@@ -162,7 +162,7 @@ fn qual_to_error_prob_log10_double(qual: f64) -> f64 {
     qual * -0.1
 }
 
-fn qual_to_prob_log10_byte(qual: u8) -> f64 {
+pub(crate) fn qual_to_prob_log10_byte(qual: u8) -> f64 {
     static CACHE: OnceLock<[f64; 256]> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
         let mut a = [0.0_f64; 256];
@@ -176,7 +176,7 @@ fn qual_to_prob_log10_byte(qual: u8) -> f64 {
 }
 
 #[inline]
-fn qual_to_error_prob_log10_byte(qual: u8) -> f64 {
+pub(crate) fn qual_to_error_prob_log10_byte(qual: u8) -> f64 {
     qual_to_error_prob_log10_double(qual as f64)
 }
 

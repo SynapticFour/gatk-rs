@@ -70,8 +70,7 @@ IO_MODULES = (
     "run.rs",
     "engine.rs",
     "region_vcf_emit.rs",
-    "reference_vcf_emit.rs",
-    "gvcf_writer.rs",
+    "gvcf_pipeline.rs",
 )
 
 
@@ -274,7 +273,9 @@ def gate_n7() -> list[str]:
     if not BAND_FREEZE.is_file():
         return ["N-7: missing scripts/parity/p12_band_freeze.json"]
     if not SITE_SEMANTICS.is_file():
-        return ["N-7: missing java_hc_site_semantics.rs"]
+        # C19: the P12 band tables were removed with the faithful ReferenceConfidenceModel
+        # port; no band can widen any more.
+        return []
     freeze = json.loads(BAND_FREEZE.read_text(encoding="utf-8"))
     consts = {
         m.group(1): int(m.group(2))

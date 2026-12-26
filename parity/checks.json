@@ -428,8 +428,8 @@
       "id": "phase8-gvcf-block-diff",
       "acceptance_class": "phase8-gvcf",
       "timeout_s": 1200,
-      "command": "cargo test -p gatk-haplotypecaller --test p8_gvcf_block_diff_test --locked",
-      "description": "Phase 8 Step-104: frozen Java smoke differential for gVCF block output (POS/END + block metrics)",
+      "command": "cargo test -p gatk-cli --test haplotype_caller_cli_integration haplotype_caller_gvcf_covers_every_position_once --locked",
+      "description": "Phase 8 Step-104: gVCF output covers every position once (C19 ReferenceConfidenceModel + GVCFBlockCombiner)",
       "owner": "haplotypecaller"
     },
     {

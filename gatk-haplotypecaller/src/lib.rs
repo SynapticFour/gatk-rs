@@ -20,6 +20,7 @@ pub mod alignment;
 pub mod assembly;
 pub mod assembly_based_caller;
 pub mod assembly_dangling_recovery;
+pub mod assembly_events;
 pub mod assembly_pruning;
 pub(crate) mod assembly_region_evaluator;
 pub mod assembly_region_finalize;
@@ -31,8 +32,6 @@ pub mod cigar;
 pub(crate) mod cigar_builder;
 /// Multi-sample gVCF merge (GATK CombineGVCFs algorithm slice).
 pub mod combine_gvcfs;
-#[allow(dead_code)]
-pub(crate) mod compatibility;
 pub mod engine;
 pub mod event_map;
 pub mod feature_context;
@@ -42,7 +41,7 @@ pub mod genotype_gvcfs;
 pub(crate) mod genotype_site;
 pub mod genotyping;
 pub mod given_alleles;
-pub(crate) mod gvcf_writer;
+pub(crate) mod gvcf_pipeline;
 pub mod haplotype;
 pub mod haplotype_cigar;
 pub mod hc_genotyping_engine;
@@ -74,16 +73,13 @@ pub mod read_threading_assembler;
 pub mod read_threading_graph;
 pub mod read_transformer;
 pub mod read_validation;
-pub mod ref_confidence;
 pub(crate) mod ref_confidence_merger;
+pub(crate) mod reference_confidence_model;
 pub mod reference_context;
-pub mod reference_vcf_emit;
 /// Leaf likelihood-row type (breaks engine ↔ genotyping module cycle).
 pub mod region_read_likelihood;
 pub mod region_vcf_emit;
 pub(crate) mod rng_interleave;
-pub(crate) use compatibility::java_hc_site_semantics;
-pub mod assembly_events;
 pub(crate) mod rt_region_cache;
 pub mod run;
 /// Process env → typed config (Sprint I-4). Prefer over scattered `std::env::var`.
@@ -184,10 +180,6 @@ pub mod genotyping_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod genotyping_dump;
 #[cfg(feature = "dev-dumps")]
-pub mod gvcf_writer_dump;
-#[cfg(all(test, not(feature = "dev-dumps")))]
-pub(crate) mod gvcf_writer_dump;
-#[cfg(feature = "dev-dumps")]
 pub mod hq_soft_clip_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod hq_soft_clip_dump;
@@ -257,10 +249,6 @@ pub(crate) mod read_transformer_dump;
 pub mod read_unclip_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
 pub(crate) mod read_unclip_dump;
-#[cfg(feature = "dev-dumps")]
-pub mod ref_confidence_dump;
-#[cfg(all(test, not(feature = "dev-dumps")))]
-pub(crate) mod ref_confidence_dump;
 #[cfg(feature = "dev-dumps")]
 pub mod ref_confidence_merger_dump;
 #[cfg(all(test, not(feature = "dev-dumps")))]
@@ -404,10 +392,6 @@ pub use read_threading_graph::{
     threading_non_unique_summary, ThreadingNonUniqueSummary,
 };
 pub use read_validation::validate_mapped_read_sanity;
-pub use ref_confidence::{
-    reference_gq_from_log10_gl, reference_model_for_no_variation_region,
-    InactiveReferenceModelOutcome, ReferenceConfidenceConfig, ReferenceConfidenceLocusDetail,
-};
 pub use reference_context::ReferenceContext;
 pub use region_pileup::RegionPileupLocus;
 pub use region_read_likelihood::RegionReadLikelihood;
@@ -499,10 +483,6 @@ pub use genotyping_dump::{
     dump_subset_alleles_vc_tsv,
 };
 #[cfg(feature = "dev-dumps")]
-pub use gvcf_writer_dump::{
-    dump_gvcf_header_tsv, dump_gvcf_l5_merged_tsv, dump_gvcf_writer_from_loci_fixture_tsv,
-};
-#[cfg(feature = "dev-dumps")]
 pub use hq_soft_clip_dump::dump_hq_soft_clip_mean_tsv;
 #[cfg(feature = "dev-dumps")]
 pub use j_modes_dump::{dump_dragen_mode_branch_tsv, dump_emit_mode_decision_tsv};
@@ -544,11 +524,6 @@ pub use read_pre_overlap_dump::dump_read_pre_overlap_tsv;
 pub use read_transformer_dump::dump_read_shard_pipeline_tsv;
 #[cfg(feature = "dev-dumps")]
 pub use read_unclip_dump::dump_read_pre_softclip_tsv;
-#[cfg(feature = "dev-dumps")]
-pub use ref_confidence_dump::{
-    dump_call_region_active_rcm_loci_tsv, dump_inactive_reference_model_tsv,
-    dump_reference_confidence_locus_tsv,
-};
 #[cfg(feature = "dev-dumps")]
 pub use ref_confidence_merger_dump::dump_ref_confidence_merge_case;
 #[cfg(feature = "dev-dumps")]

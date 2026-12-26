@@ -353,3 +353,75 @@ fn haplotype_caller_rejects_non_default_max_alternate_alleles_without_creating_v
     );
     assert!(!out.exists());
 }
+
+/// `--output-mode GVCF` / `BP_RESOLUTION` (C19): every position of the interval is covered
+/// exactly once, by a hom-ref block (`END`) or a variant record carrying `<NON_REF>`.
+#[test]
+fn haplotype_caller_gvcf_covers_every_position_once() {
+    let root = repo_root();
+    let bam = root.join("parity/build/sam-indexed-bam/p11_java_positive.bam");
+    if !bam.is_file() {
+        eprintln!(
+            "skip: {} not staged (scripts/ci/stage_indexed_fixture_bams.sh)",
+            bam.display()
+        );
+        return;
+    }
+    for mode in ["GVCF", "BP_RESOLUTION"] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.g.vcf");
+        Command::cargo_bin("gatk-rs")
+            .unwrap()
+            .current_dir(&root)
+            .args([
+                "HaplotypeCaller",
+                "-R",
+                "parity/fixtures/p5_live_reference.fa",
+                "-I",
+                bam.to_str().unwrap(),
+                "-O",
+                out.to_str().unwrap(),
+                "-L",
+                "chrLive:1-63",
+                "--output-mode",
+                mode,
+            ])
+            .assert()
+            .success();
+        let body = fs::read_to_string(&out).unwrap();
+        assert!(body.contains("##ALT=<ID=NON_REF"));
+        let mut next = 1u64;
+        let mut variants = 0;
+        for line in body.lines().filter(|l| !l.starts_with('#')) {
+            let f: Vec<&str> = line.split('\t').collect();
+            let pos: u64 = f[1].parse().unwrap();
+            assert_eq!(pos, next, "{mode}: gap or overlap at {line}");
+            assert!(
+                f[4].ends_with("<NON_REF>"),
+                "{mode}: ALT without <NON_REF>: {line}"
+            );
+            let end = f[7]
+                .split(';')
+                .find_map(|kv| kv.strip_prefix("END="))
+                .map(|e| e.parse::<u64>().unwrap())
+                .unwrap_or(pos + f[3].len() as u64 - 1);
+            if f[4] == "<NON_REF>" {
+                if mode == "GVCF" {
+                    assert_eq!(f[8], "GT:DP:GQ:MIN_DP:PL", "{line}");
+                } else {
+                    assert_eq!(f[8], "GT:AD:DP:GQ:PL", "{line}");
+                    assert_eq!(end, pos);
+                }
+            } else {
+                variants += 1;
+                assert!(f[8].starts_with("GT:AD:DP:GQ:"), "{line}");
+                assert!(f[7].contains("RAW_MQandDP="), "{line}");
+                // a deletion's span is still covered by reference-model sites in GATK
+                // (skipped by the block combiner only); SNP here
+            }
+            next = end + 1;
+        }
+        assert_eq!(next, 64, "{mode}: interval not fully covered");
+        assert_eq!(variants, 1, "{mode}: the chrLive:15 SNP");
+    }
+}

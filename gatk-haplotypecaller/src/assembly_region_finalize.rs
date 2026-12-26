@@ -140,14 +140,12 @@ pub(crate) fn finalize_owned_bam_records(
         normalize_record_cigar(&mut read);
         out.push(read);
     }
-    out.sort_by(|a, b| {
-        a.tid()
-            .cmp(&b.tid())
-            .then_with(|| a.pos().cmp(&b.pos()))
-            .then_with(|| a.qname().cmp(b.qname()))
-    });
+    // `readsToUse.sort(new ReadCoordinateComparator(readsHeader))`: the assembler threads reads
+    // in this order, so it decides vertex creation order (and with it the order dangling
+    // branches are recovered in).
+    out.sort_by(|a, b| java_read_coordinate_compare(a, b).cmp(&0));
     if correct_overlapping_base_qualities {
-        // INVARIANT: `out` was sorted by (tid, pos, qname) immediately above.
+        // INVARIANT: `out` was sorted by alignment start immediately above.
         #[allow(clippy::expect_used)]
         clean_overlapping_read_pairs(&mut out, true)
             .expect("reads sorted by alignment start before overlap correction");

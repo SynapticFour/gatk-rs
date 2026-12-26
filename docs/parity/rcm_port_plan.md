@@ -31,3 +31,35 @@ Order of work:
 5. Block combiner; writer.
 6. Delete `compatibility/`, the P12 shaping in `ref_confidence.rs` / `reference_vcf_emit.rs`; C19 row → removed.
 7. gVCF on the shared-RNG traversal.
+
+## Status (2026-12-26)
+
+All seven steps are done on `parity/c19-rcm`:
+
+- `reference_confidence_model.rs`: ref-vs-any, capping, indel informativeness, final PLs, GQ,
+  pileups over reference (Java `ReadCoordinateComparator` order), `calculateRefConfidence`,
+  `GVCFBlockCombiner` / `HomRefBlock`.
+- `gatk_genotyping.rs` (`emit_reference_confidence`): `<NON_REF>` column by the median rule,
+  `forceKeepAllele`, threshold `-0.0`, `calledHaplotypes` from the untrimmed call, physical
+  phasing (`phaseCalls`: PGT/PID/PS, GT reversed per `phaseVC`).
+- `region_vcf_emit.rs`: GVCF annotation set (`filterReferenceConfidenceAnnotations`, raw
+  `RAW_MQandDP`, SB), no-call genotypes `./.` without GQ.
+- `gvcf_pipeline.rs`: the `callRegion` branches (`referenceModelForNoVariation` with and without
+  finalize; flanks + core + flanks when calls exist), streamed through the combiner (GVCF) or
+  written per site (BP_RESOLUTION), on the shared-RNG interleaved traversal (no QD draws in
+  GVCF mode).
+- The writer caps GQ at 99 like htsjdk's `GQAccessor`.
+- Old path deleted (C19 removed; compensation inventory 0 rows).
+
+Measurements (`giab-genomewide.yml emit=gvcf`, HG001 ci-subset):
+
+| Run | State | Identical records |
+|---|---|---|
+| 51922818980 | old P12 path | 0 / 23,071,413 |
+| 51931287480 | RCM port, before phasing and the GQ write cap | 15,823,107 / 16,493,760 (95.93 %); 621,771 GQ (cap), 44,600 PGT/PID/PS (phasing) |
+| 51943505788 | + GQ write cap, phasing | 16,487,647 / 16,493,760 (**99.963 %**); java-only 1,200, rust-only 1,711, field diffs 3,202 |
+
+VCF on the same branch (51944790773, + finalizeRegion `ReadCoordinateComparator` order):
+197,751 / 200,971 (98.398 %, was 98.35 %); java-only 114 (was 144), rust-only 81 (was 86);
+Rust SNP FP 4,155 = Java.
+

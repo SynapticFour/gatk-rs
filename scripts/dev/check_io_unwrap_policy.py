@@ -18,7 +18,7 @@ GUARDED = [
     "gatk-haplotypecaller/src/read_model.rs",
     "gatk-haplotypecaller/src/read_unclip.rs",
     "gatk-haplotypecaller/src/region_vcf_emit.rs",
-    "gatk-haplotypecaller/src/reference_vcf_emit.rs",
+    "gatk-haplotypecaller/src/gvcf_pipeline.rs",
     "gatk-haplotypecaller/src/read_validation.rs",
     "gatk-haplotypecaller/src/read_header_semantics.rs",
     "gatk-haplotypecaller/src/fragment_overlap.rs",

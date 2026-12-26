@@ -26,24 +26,23 @@ use gatk_haplotypecaller::{
     dump_assembly_region_kmer_probe_tsv, dump_assembly_region_pairhmm_likelihoods_tsv,
     dump_assembly_region_pileup_track_tsv, dump_assembly_region_reads_tsv,
     dump_assembly_region_reference_tsv, dump_assembly_region_trim_tsv,
-    dump_assembly_seqgraph_summary_tsv, dump_bamout_stub_tsv, dump_call_region_active_rcm_loci_tsv,
-    dump_call_region_format_tsv, dump_call_region_vcf_tsv, dump_depth_per_sample_hc_tsv,
-    dump_dragen_mode_branch_tsv, dump_dragstr_calibration_tsv, dump_emit_mode_decision_tsv,
-    dump_excess_het_tsv, dump_force_calling_genotype_tsv, dump_genotype_format_tsv,
+    dump_assembly_seqgraph_summary_tsv, dump_bamout_stub_tsv, dump_call_region_format_tsv,
+    dump_call_region_vcf_tsv, dump_depth_per_sample_hc_tsv, dump_dragen_mode_branch_tsv,
+    dump_dragstr_calibration_tsv, dump_emit_mode_decision_tsv, dump_excess_het_tsv,
+    dump_force_calling_genotype_tsv, dump_genotype_format_tsv,
     dump_genotype_likelihood_activity_tsv, dump_genotype_limits_tsv, dump_genotype_phasing_tsv,
-    dump_genotyping_aggregate_tsv, dump_gvcf_header_tsv, dump_gvcf_l5_merged_tsv,
-    dump_gvcf_writer_from_loci_fixture_tsv, dump_hc_read_filter_tsv, dump_hq_soft_clip_mean_tsv,
-    dump_inactive_reference_model_tsv, dump_likelihood_engine_config_tsv,
-    dump_likelihood_pcr_read_tsv, dump_locus_pileup_detail_tsv, dump_locus_pileup_tsv,
-    dump_pairhmm_bq_cap_tsv, dump_pairhmm_haplotype_filter_tsv, dump_pairhmm_likelihoods_tsv,
-    dump_pairhmm_native_likelihoods_tsv, dump_pcr_error_model_tsv, dump_ploidy_resolution_tsv,
-    dump_positional_downsample_summary_tsv, dump_raw_activity_profile_tsv_with_contamination,
+    dump_genotyping_aggregate_tsv, dump_hc_read_filter_tsv, dump_hq_soft_clip_mean_tsv,
+    dump_likelihood_engine_config_tsv, dump_likelihood_pcr_read_tsv, dump_locus_pileup_detail_tsv,
+    dump_locus_pileup_tsv, dump_pairhmm_bq_cap_tsv, dump_pairhmm_haplotype_filter_tsv,
+    dump_pairhmm_likelihoods_tsv, dump_pairhmm_native_likelihoods_tsv, dump_pcr_error_model_tsv,
+    dump_ploidy_resolution_tsv, dump_positional_downsample_summary_tsv,
+    dump_raw_activity_profile_tsv_with_contamination,
     dump_raw_activity_profile_tsv_with_force_calling, dump_read_error_correction_tsv,
     dump_read_pre_len_tsv, dump_read_pre_mq_tsv, dump_read_pre_overlap_tsv,
     dump_read_pre_softclip_tsv, dump_read_shard_pipeline_tsv, dump_ref_confidence_merge_case,
-    dump_reference_confidence_locus_tsv, dump_smoothed_activity_profile_tsv,
-    dump_standard_annotations_tsv, dump_subset_alleles_integration_tsv, dump_subset_alleles_pl_tsv,
-    dump_subset_alleles_vc_tsv, dump_target_allele_counts_tsv, dump_variant_format_from_gl_ad_tsv,
+    dump_smoothed_activity_profile_tsv, dump_standard_annotations_tsv,
+    dump_subset_alleles_integration_tsv, dump_subset_alleles_pl_tsv, dump_subset_alleles_vc_tsv,
+    dump_target_allele_counts_tsv, dump_variant_format_from_gl_ad_tsv,
     dump_variant_vcf_from_gl_ad_tsv, flatten_assembly_regions, load_trim_variants_tsv,
     traverse_assembly_region_walker, AssemblyGraphPruningParams, AssemblyRegion,
     AssemblyRegionHaplotypeTarget, AssemblyRegionTrimmer, AssemblyRegionTrimmerConfig,
@@ -1345,84 +1344,6 @@ fn run() -> Result<(), String> {
             dump_ref_confidence_merge_case(case_id.as_str(), &mut stdout)
                 .map_err(|e| format!("gvcf-merge-ref-confidence: {e}"))?;
         }
-        "reference-confidence-locus" => {
-            let ref_path = next_arg(&mut it, "ref.fa");
-            let bam_path = next_arg(&mut it, "bam");
-            let interval_cli = next_arg(&mut it, "interval_cli");
-            let padding: u64 = it
-                .next()
-                .map(|s| s.parse().map_err(|_| "padding: invalid u64".to_string()))
-                .transpose()?
-                .unwrap_or(0);
-            let bam = resolve_alignment_for_parity(Path::new(&bam_path))?;
-            let filters = ReadFilterParams::gatk_standard_hc();
-            let mut stdout = io::stdout().lock();
-            dump_reference_confidence_locus_tsv(
-                Path::new(&ref_path),
-                &bam,
-                interval_cli.as_str(),
-                padding,
-                &mut stdout,
-                &filters,
-            )
-            .map_err(|e| format!("reference-confidence-locus: {e}"))?;
-        }
-        "call-region-active-rcm-loci" => {
-            let ref_path = next_arg(&mut it, "ref.fa");
-            let bam_path = next_arg(&mut it, "bam");
-            let interval_cli = next_arg(&mut it, "interval_cli");
-            let padding: u64 = it
-                .next()
-                .map(|s| s.parse().map_err(|_| "padding: invalid u64".to_string()))
-                .transpose()?
-                .unwrap_or(0);
-            let bam = resolve_alignment_for_parity(Path::new(&bam_path))?;
-            let mut stdout = io::stdout().lock();
-            dump_call_region_active_rcm_loci_tsv(
-                Path::new(&ref_path),
-                &bam,
-                interval_cli.as_str(),
-                padding,
-                &mut stdout,
-            )
-            .map_err(|e| format!("call-region-active-rcm-loci: {e}"))?;
-        }
-        "inactive-reference-model" => {
-            let ref_path = next_arg(&mut it, "ref.fa");
-            let bam_path = next_arg(&mut it, "bam");
-            let interval_cli = next_arg(&mut it, "interval_cli");
-            let padding: u64 = it
-                .next()
-                .map(|s| s.parse().map_err(|_| "padding: invalid u64".to_string()))
-                .transpose()?
-                .unwrap_or(0);
-            let bam = resolve_alignment_for_parity(Path::new(&bam_path))?;
-            let mut stdout = io::stdout().lock();
-            dump_inactive_reference_model_tsv(
-                Path::new(&ref_path),
-                &bam,
-                interval_cli.as_str(),
-                padding,
-                gatk_haplotypecaller::genotyping::EmitMode::Gvcf,
-                &mut stdout,
-            )
-            .map_err(|e| format!("inactive-reference-model: {e}"))?;
-        }
-        "gvcf-header" => {
-            let contig = next_arg(&mut it, "contig");
-            let length: u64 = next_arg(&mut it, "contig_length")
-                .parse()
-                .map_err(|_| "contig_length: invalid u64".to_string())?;
-            let mut stdout = io::stdout().lock();
-            dump_gvcf_header_tsv(contig.as_str(), length, &mut stdout)
-                .map_err(|e| format!("gvcf-header: {e}"))?;
-        }
-        "gvcf-writer-blocks" => {
-            let fixture = next_arg(&mut it, "loci_fixture.tsv");
-            let mut stdout = io::stdout().lock();
-            dump_gvcf_writer_from_loci_fixture_tsv(Path::new(&fixture), &mut stdout)
-                .map_err(|e| format!("gvcf-writer-blocks: {e}"))?;
-        }
         "ploidy-resolution" => {
             let sample_ploidy: u32 = next_arg(&mut it, "sample_ploidy")
                 .parse()
@@ -1768,12 +1689,6 @@ fn run() -> Result<(), String> {
             let mut stdout = io::stdout().lock();
             dump_dragen_mode_branch_tsv(&mut stdout)
                 .map_err(|e| format!("dragen-mode-branch: {e}"))?;
-        }
-        "gvcf-l5-merged" => {
-            let fixture = next_arg(&mut it, "fixture.tsv");
-            let mut stdout = io::stdout().lock();
-            dump_gvcf_l5_merged_tsv(Path::new(&fixture), &mut stdout)
-                .map_err(|e| format!("gvcf-l5-merged: {e}"))?;
         }
         "dragstr-calibration" => {
             let loaded = next_arg(&mut it, "params_loaded") == "1";
