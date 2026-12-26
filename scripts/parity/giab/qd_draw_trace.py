@@ -46,6 +46,18 @@ def draws(path):
     return out
 
 
+def record_at(path, chrom, pos):
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            f = line.split("\t", 10)
+            if f[0] == chrom and int(f[1]) == pos:
+                info = dict(kv.split("=", 1) for kv in f[7].split(";") if "=" in kv)
+                return f"{f[3]}>{f[4]} QUAL={f[5]} QD={info.get('QD', '.')} {f[8]}={f[9].strip()}"
+    return "absent"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--shards", required=True)
@@ -76,6 +88,15 @@ def main():
     for s, nj, nr, (i, jj, rr) in desynced[: a.top]:
         fmt = lambda x: "-" if x is None else f"{x[0]}:{x[1]} {x[2]}>{x[3]}"
         print(f"| {s} | {nj} | {nr} | #{i} | {fmt(jj)} | {fmt(rr)} |")
+    print("\n## Records at the first differing draw\n")
+    for s, nj, nr, (i, jj, rr) in desynced[: a.top]:
+        jp, rp = d / f"java.{s}.vcf", d / f"rust.{s}.vcf"
+        for x in (jj, rr):
+            if x is None:
+                continue
+            print(f"- {s} {x[0]}:{x[1]}")
+            print(f"  - java: {record_at(jp, x[0], x[1])}")
+            print(f"  - rust: {record_at(rp, x[0], x[1])}")
     return 0
 
 
