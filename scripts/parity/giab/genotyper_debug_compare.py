@@ -13,8 +13,13 @@ import argparse
 import re
 import sys
 
-READ_RE = re.compile(r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\]")
-EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+) .*with (\d+) reads and (\d+) disqualified")
+# Java prints "read N:" twice per region: once in PairHMM (quality-modified copies, no
+# "length:") and once for the realigned likelihood evidence (with "length:"). Only the
+# latter is the genotyping input.
+READ_RE = re.compile(
+    r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
+)
+EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+) .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
 ROW_RE = re.compile(r"^(\S+)((?: (?:-?[0-9.]+(?:E-?\d+)?|NaN|-Infinity|-inf|inf))+)$")
 
 
@@ -54,8 +59,14 @@ def parse(path):
                 continue
             m = EVENT_RE.match(line)
             if m:
-                pos = int(m.group(2))
-                ev = cur["events"].setdefault(pos, {})
+                # Several events can share a start (e.g. a SNP and a deletion): key by alleles.
+                alleles = m.group(3).replace("*", "")
+                key = f"{m.group(2)} [{alleles}]"
+                k = 1
+                while key in cur["events"]:
+                    k += 1
+                    key = f"{m.group(2)} [{alleles}]#{k}"
+                ev = cur["events"].setdefault(key, {})
                 in_matrix = False
                 continue
             if line.startswith("Read-allele matrix:"):
