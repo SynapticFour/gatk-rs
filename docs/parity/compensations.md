@@ -86,3 +86,4 @@ which is now the only genotyping path. The strict emit filter, the haplotype-dif
 | 2026-12-24 | Clean line becomes the default; C13, C14, C15, C17 and the dead code behind them deleted | – | see PR |
 | 2026-12-25 | Record-identity ratchet + Java number formatting (#200); C10, C12, C16 and all off-by-default bridges deleted; C19 quarantined | – | see PR |
 | 2026-12-25 | QD het/hom-var over all alleles (multi-allelic QD was 0), C8 deleted (GIAB 51813772500) | – | SNP TP/FN/FP 115082/527/4159, INDEL 16948/221/475 (Java 4155/475); identical records 97.03% (195047/201021); record-identity floor set |
+| 2026-12-26 | Shared Utils.getRandomGenerator order for downsampling + fixTooHighQD (VCF mode); faithful ReadPosRankSum (GIAB 51913575470) | – | identical records 98.35% (197650/200976); Rust CPU 441 min (baseline 424) |
