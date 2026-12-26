@@ -22,7 +22,7 @@ run_step() {
 
 run_step "phase8-gvcf-contracts" ./scripts/parity/run_p8_gvcf_contracts.sh
 run_step "phase8-gvcf-block-diff" \
-  cargo test -p gatk-haplotypecaller --test p8_gvcf_block_diff_test --locked
+  cargo test -p gatk-cli --test haplotype_caller_cli_integration haplotype_caller_gvcf_covers_every_position_once --locked
 run_step "phase8-mismatch-triage-check" ./scripts/parity/run_p8_mismatch_triage_check.sh
 run_step "phase8-equivalence-summary" ./scripts/parity/build_p8_equivalence_summary.py
 
