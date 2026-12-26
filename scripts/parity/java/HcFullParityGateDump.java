@@ -1620,6 +1620,9 @@ public final class HcFullParityGateDump {
                 Paths.get(ctx.refPathForFeatures));
     }
 
+    /** Set by rng-checkpoints before building its context. */
+    static boolean withQdAnnotations = false;
+
     private static final class HcContext implements AutoCloseable {
         final String refPathForFeatures;
         final SAMFileHeader header;
@@ -1675,9 +1678,16 @@ public final class HcFullParityGateDump {
                 useDbl.setAccessible(true);
                 useDbl.setBoolean(hcArgs.likelihoodArgs.pairHMMNativeArgs, true);
             }
+            // rng-checkpoints: QualByDepth (with the AD it reads) draws from the shared RNG.
+            final List<org.broadinstitute.hellbender.tools.walkers.annotator.Annotation> annotations =
+                    withQdAnnotations
+                            ? Arrays.asList(
+                                    new org.broadinstitute.hellbender.tools.walkers.annotator.DepthPerAlleleBySample(),
+                                    new org.broadinstitute.hellbender.tools.walkers.annotator.QualByDepth())
+                            : Collections.emptyList();
             final VariantAnnotatorEngine annotationEngine =
                     new VariantAnnotatorEngine(
-                            Collections.emptyList(),
+                            annotations,
                             null,
                             Collections.emptyList(),
                             false,
@@ -2310,8 +2320,9 @@ public final class HcFullParityGateDump {
         seedField.setAccessible(true);
         final Field haveField = java.util.Random.class.getDeclaredField("haveNextNextGaussian");
         haveField.setAccessible(true);
-        org.broadinstitute.hellbender.utils.Utils.resetRandomGenerator();
+        withQdAnnotations = true;
         try (HcContext ctx = new HcContext(refPath, bamPath, padding)) {
+            org.broadinstitute.hellbender.utils.Utils.resetRandomGenerator();
             final List<SimpleInterval> intervals =
                     parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
             for (final List<Locatable> contigIntervals : groupByContig(intervals)) {

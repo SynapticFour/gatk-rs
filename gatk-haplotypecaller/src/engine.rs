@@ -452,10 +452,11 @@ impl HaplotypeCallerEngine {
                 .iter()
                 .filter_map(|&i| region_for_genotyping.reads.get(i).map(|r| &**r))
                 .collect();
+            // Java prints the original region (`new SimpleInterval(region)`).
             crate::genotyper_debug::begin_region(
                 &region.contig,
-                region_for_genotyping.start.get(),
-                region_for_genotyping.end.get(),
+                region.start.get(),
+                region.end.get(),
                 &reads,
             );
         }

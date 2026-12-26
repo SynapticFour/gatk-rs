@@ -20,6 +20,7 @@ ROW_RE = re.compile(r"^(\S+)((?: (?:-?[0-9.]+(?:E-?\d+)?|NaN|-Infinity|-inf|inf)
 
 def parse(path):
     regions = {}  # span -> {"reads": {name: (cigar, start, end)}, "events": {pos: {name: [vals]}}}
+    raw_reads = {}  # span -> raw "read" lines (first 400)
     order = []
     cur = None
     ev = None
@@ -30,6 +31,8 @@ def parse(path):
             line = raw.rstrip("\n")
             if line.startswith("assemblyRegion: "):
                 span = line.split(": ", 1)[1].strip()
+                if span in regions:
+                    print(f"note: region {span} appears more than once in {path}")
                 cur = regions.setdefault(span, {"reads": {}, "events": {}})
                 order.append(span)
                 ev = None
