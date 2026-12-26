@@ -12,7 +12,7 @@ use crate::annotator::plugins::{
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::event_map::VariationEvent;
 use crate::fragment_overlap::{
-    pre_realign_alignment, read_base_at_ref_coord_1based, read_base_quality_at_ref_coord_1based,
+    read_base_at_ref_coord_1based, read_base_quality_at_ref_coord_1based,
 };
 use crate::genotyping::GenotypeFormatFields;
 use crate::haplotype::Haplotype;
@@ -190,49 +190,6 @@ fn java_ranksum_mq_usable(rec: &Record) -> bool {
     mq != 0 && mq != MAPPING_QUALITY_UNAVAILABLE
 }
 
-/// GATK `ReadPosRankSumTest.getReadPosition`: `min(left, right)` including hard clips.
-fn java_read_pos_rank_element_on_cigar(
-    alignment_pos0: i64,
-    cig: &CigarString,
-    seq_len: i64,
-    vc_start_1based: i32,
-) -> Option<f64> {
-    let mut leading_hard = 0i64;
-    let mut trailing_hard = 0i64;
-    if let Some(Cigar::HardClip(n)) = cig.iter().next() {
-        leading_hard = i64::from(*n);
-    }
-    if let Some(Cigar::HardClip(n)) = cig.iter().last() {
-        trailing_hard = i64::from(*n);
-    }
-    let vc = i64::from(vc_start_1based);
-    let mut ref_pos = alignment_pos0 + 1;
-    let mut q = 0usize;
-    for c in cig.iter() {
-        match c {
-            Cigar::Match(n) | Cigar::Equal(n) | Cigar::Diff(n) => {
-                let n = i64::from(*n);
-                if vc >= ref_pos && vc < ref_pos + n {
-                    let idx = q + (vc - ref_pos) as usize;
-                    let left = leading_hard + idx as i64;
-                    let right = seq_len - 1 - idx as i64 + trailing_hard;
-                    return Some(left.min(right) as f64);
-                }
-                ref_pos += n;
-                q += n as usize;
-            }
-            Cigar::Del(n) | Cigar::RefSkip(n) => {
-                ref_pos += i64::from(*n);
-            }
-            Cigar::Ins(n) | Cigar::SoftClip(n) => {
-                q += *n as usize;
-            }
-            Cigar::HardClip(_) | Cigar::Pad(_) => {}
-        }
-    }
-    None
-}
-
 /// Inclusive end of the emitted reference allele.
 ///
 /// GATK `VariantContext.getEnd()` is `start + reference.length() - 1`.
@@ -256,33 +213,41 @@ fn first_non_clipping_cigar_operator_is_insertion(cigar: &CigarString) -> bool {
         .is_some_and(|op| matches!(op, Cigar::Ins(_)))
 }
 
-/// GATK `ReadPosRankSumTest.getReadPosition`.
-///
-/// A leading insertion whose read start is the reference base immediately
-/// after `vc.getEnd()` returns 0 before the coordinate walk. Otherwise
-/// `min(left, right)` on the attached CIGAR, then the pre-realign POS/CIGAR
-/// when the attached CIGAR does not cover `vc.getStart()` (6R.203).
+/// GATK `ReadPosRankSumTest.isUsableRead` (soft span against the variant; the MQ part is
+/// [`java_ranksum_mq_usable`]) and `getReadPosition` on the annotation read.
 fn java_read_pos_rank_element(
     rec: &Record,
     vc_start_1based: i32,
     vc_end_1based: i32,
 ) -> Option<f64> {
-    let attached = CigarString::from(rec.cigar().iter().copied().collect::<Vec<_>>());
+    let cigar = CigarString::from(rec.cigar().iter().copied().collect::<Vec<_>>());
+    let (soft_start, soft_end) = crate::fragment_overlap::java_soft_span_1based(rec.pos(), &cigar);
+    if !(soft_start <= i64::from(vc_end_1based) + 1 && soft_end >= i64::from(vc_start_1based)) {
+        return None;
+    }
+    // A read starting with an insertion right after the variant's last reference base.
     if read_starts_on_base_after_variant_end(rec, vc_end_1based)
-        && first_non_clipping_cigar_operator_is_insertion(&attached)
+        && first_non_clipping_cigar_operator_is_insertion(&cigar)
     {
         return Some(0.0);
     }
-    if let Some(v) = java_read_pos_rank_element_on_cigar(
+    let idx = crate::fragment_overlap::java_read_index_for_reference_coordinate(
         rec.pos(),
-        &attached,
-        rec.seq_len() as i64,
+        &cigar,
         vc_start_1based,
-    ) {
-        return Some(v);
-    }
-    let (pos0, cig) = pre_realign_alignment(rec)?;
-    java_read_pos_rank_element_on_cigar(pos0, &cig, rec.seq_len() as i64, vc_start_1based)
+    )? as i64;
+    // Hard clips here are good bases clipped to fit the assembly region.
+    let leading_hard = match cigar.iter().next() {
+        Some(Cigar::HardClip(n)) => i64::from(*n),
+        _ => 0,
+    };
+    let trailing_hard = match cigar.iter().last() {
+        Some(Cigar::HardClip(n)) => i64::from(*n),
+        _ => 0,
+    };
+    let left = leading_hard + idx;
+    let right = rec.seq_len() as i64 - 1 - idx + trailing_hard;
+    Some(left.min(right) as f64)
 }
 
 /// GATK `RankSumTest.fillQualsFromLikelihood` REF/ALT lists.
