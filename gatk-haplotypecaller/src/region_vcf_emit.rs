@@ -85,6 +85,24 @@ pub fn populate_hc_gvcf_header_schema(header: &mut VcfHeader) {
         "Integer",
         "Per-sample component statistics which comprise the Fisher's Exact Test to detect strand bias.",
     ));
+    header.format_fields.push(fmt(
+        "PGT",
+        "1",
+        "String",
+        "Physical phasing haplotype information, describing how the alternate alleles are phased in relation to one another; will always be heterozygous and is not intended to describe called alleles",
+    ));
+    header.format_fields.push(fmt(
+        "PID",
+        "1",
+        "String",
+        "Physical phasing ID information, where each unique ID within a given sample (but not across samples) connects records within a phasing group",
+    ));
+    header.format_fields.push(fmt(
+        "PS",
+        "1",
+        "Integer",
+        "Phasing set (typically the position of the first variant in the set)",
+    ));
     header.other_headers.push((
         "ALT".to_string(),
         "<ID=NON_REF,Description=\"Represents any possible alternative allele not already represented at this location by REF and ALT\">".to_string(),
@@ -587,10 +605,23 @@ fn shape_gvcf_call_record(rec: &mut VcfRecord, gt: &Genotype, call: &GenotypedSi
     rec.info.sort_by(|a, b| info_key(a).cmp(info_key(b)));
     rec.filter = vec![".".to_string()];
     let called = gt.alleles.iter().all(|&a| a >= 0);
-    rec.format = ["GT", "AD", "DP", "GQ", "PL"]
+    // htsjdk writes GT first, then the remaining keys sorted.
+    rec.format = ["GT", "AD", "DP", "GQ"]
         .iter()
         .map(|s| (*s).to_string())
         .collect();
+    if let Some(ph) = ev.and_then(|e| e.phase.as_ref()) {
+        rec.format.extend(["PGT".to_string(), "PID".to_string()]);
+        rec.format.push("PL".to_string());
+        rec.format.push("PS".to_string());
+        for sample in &mut rec.samples {
+            sample.other.push(("PGT".to_string(), ph.gt.to_string()));
+            sample.other.push(("PID".to_string(), ph.id.clone()));
+            sample.other.push(("PS".to_string(), ph.set.to_string()));
+        }
+    } else {
+        rec.format.push("PL".to_string());
+    }
     if called {
         if let Some(ev) = ev {
             rec.format.push("SB".to_string());
@@ -630,6 +661,35 @@ fn build_call_record(
             phased: false,
         }
     };
+    let mut gt = gt;
+    if let Some(ph) = call.gatk_annotation.as_ref().and_then(|a| a.phase.as_ref()) {
+        // `phaseVC`: phased; a het genotype is reversed when the allele at the group's alt
+        // index is not the site-specific alternate.
+        let allele_str = |i: i32| -> &str {
+            match i {
+                0 => call.event.ref_allele.as_str(),
+                1 => call.event.alt_allele.as_str(),
+                k if k > 1 => call
+                    .extra_alt_alleles
+                    .get(k as usize - 2)
+                    .map_or("", String::as_str),
+                _ => "",
+            }
+        };
+        let is_het = gt.alleles.len() == 2
+            && gt.alleles.iter().all(|&a| a >= 0)
+            && gt.alleles[0] != gt.alleles[1];
+        if is_het {
+            let a = allele_str(gt.alleles[ph.alt_allele_index]);
+            let site_specific = gt.alleles[ph.alt_allele_index] != 0
+                && a != crate::hc_genotyping_engine::gatk_genotyping::NON_REF
+                && a != crate::hc_genotyping_engine::gatk_genotyping::SPAN_DEL;
+            if !site_specific {
+                gt.alleles.reverse();
+            }
+        }
+        gt.phased = true;
+    }
     let ann = annotate_hc_variant_site(
         Some(region),
         call.event.start_1based.get(),
