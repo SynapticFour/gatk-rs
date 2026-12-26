@@ -17,6 +17,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 
+OUT_OF_ORDER = {}
 NUM = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
 
 
@@ -85,8 +86,13 @@ def iter_sites(path, order):
                 if cur is not None:
                     yield cur, group
                 if last is not None and site < last:
-                    sys.exit(f"{path}: records out of order at {chrom}:{pos}")
-                cur, group, last = site, {}, site
+                    # Out-of-order output is itself a divergence; the merge-join then pairs
+                    # those records as one-sided. Counted and reported, not fatal.
+                    OUT_OF_ORDER[path] = OUT_OF_ORDER.get(path, 0) + 1
+                    if OUT_OF_ORDER[path] <= 5:
+                        print(f"[record-diff] {path}: record out of order at {chrom}:{pos}", file=sys.stderr)
+                cur, group = site, {}
+                last = max(last, site) if last is not None else site
             group[key] = rec
     if cur is not None:
         yield cur, group
@@ -174,6 +180,7 @@ def compare(java_path, rust_path, n_examples):
         "examples": dict(examples),
         "java_only_examples": java_only_ex,
         "rust_only_examples": rust_only_ex,
+        "out_of_order_records": dict(OUT_OF_ORDER),
     }
 
 
@@ -193,6 +200,8 @@ def main():
         f"({100 * res['identity']:.4f}%); java-only {res['java_only']}, rust-only {res['rust_only']}, "
         f"same key but different fields {res['same_key_records'] - res['identical_records']}"
     )
+    if res["out_of_order_records"]:
+        print(f"[record-diff] out-of-order records: {res['out_of_order_records']}")
     for name, n in list(res["field_mismatch"].items())[:20]:
         print(f"[record-diff]   {name:<22} {n:>7}")
         for ex in res["examples"][name]:
