@@ -18,7 +18,7 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-12-26T08:34:41.221811776+00:00",
+          "created_utc": "2026-12-26T13:43:17.248551165+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
@@ -65,12 +65,12 @@
             "query_label": "rust",
             "stratum": "*",
             "snp": {
-              "precision": 0.965129,
+              "precision": 0.965161,
               "recall": 0.995442,
-              "f1": 0.980051,
+              "f1": 0.980067,
               "truth_tp": 115082,
               "truth_fn": 527,
-              "query_fp": 4159
+              "query_fp": 4155
             },
             "indel": {
               "precision": 0.973582,
@@ -88,9 +88,9 @@
             "stratum": "*",
             "class": "SNP",
             "java_f1": 0.980067,
-            "rust_f1": 0.980051,
-            "delta": -1.6000000000016e-05,
-            "abs_delta": 1.6000000000016e-05,
+            "rust_f1": 0.980067,
+            "delta": 0.0,
+            "abs_delta": 0.0,
             "within_threshold": true
           },
           {
@@ -105,15 +105,15 @@
         ],
         "direct_compare": {
           "java_sites": 203108,
-          "rust_sites": 203041,
+          "rust_sites": 203068,
           "identical_sites": 0,
-          "allele_match_gt_mismatch": 9,
-          "format_mismatch_same_gt": 202949,
-          "java_only": 150,
-          "rust_only": 83
+          "allele_match_gt_mismatch": 7,
+          "format_mismatch_same_gt": 202981,
+          "java_only": 120,
+          "rust_only": 80
         },
         "gate_passed": true,
-        "max_abs_delta": 1.6000000000016e-05,
+        "max_abs_delta": 0.0,
         "notes": [
           "Primary equivalence metric is Rust\u2212Java F1 delta (not absolute F1).",
           "Evaluation uses community engines (hap.py or RTG vcfeval), not in-house VCF heuristics."
