@@ -925,10 +925,11 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             retained_likelihoods,
         });
         if erc {
-            // `call.getAlleles().stream().map(alleleMapper::get)`: the call's (trimmed) alleles
-            // looked up among the merged alleles; `<NON_REF>` has no haplotypes.
+            // `call.getAlleles().stream().map(alleleMapper::get)`: the untrimmed call (trimming
+            // happens in `makeAnnotatedCall`) looked up among the merged alleles; `<NON_REF>` has
+            // no haplotypes.
             let call = calls.last().expect("call just pushed");
-            for (i, a) in call.alleles.iter().enumerate() {
+            for (i, a) in call.untrimmed_alleles.iter().enumerate() {
                 let idx = if i == 0 {
                     (merged.alleles[0] == *a).then_some(0)
                 } else {
@@ -1090,7 +1091,7 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
             };
             let dp: i32 = c.ad.iter().sum();
             let format =
-                GenotypeFormatFields::from_wire(c.pl.clone(), c.gq.clamp(0, 99), c.ad.clone(), dp);
+                GenotypeFormatFields::from_wire(c.pl.clone(), c.gq.max(0), c.ad.clone(), dp);
             let genotype = RegionGenotypeResult {
                 aggregation: HaplotypeLikelihoodAggregation {
                     haplotype_log10_sums: Vec::new(),

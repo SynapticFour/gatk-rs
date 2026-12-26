@@ -563,9 +563,11 @@ impl VcfWriter {
                         ".".to_string()
                     }
                 }
+                // htsjdk `IntGenotypeFieldAccessors.GQAccessor`: GQ is written capped at
+                // `VCFConstants.MAX_GENOTYPE_QUAL` (99).
                 "GQ" => sample
                     .gq
-                    .map_or_else(|| ".".to_string(), |gq| format!("{:.0}", gq)),
+                    .map_or_else(|| ".".to_string(), |gq| format!("{:.0}", gq.min(99.0))),
                 "DP" => sample
                     .dp
                     .map_or_else(|| ".".to_string(), |dp| dp.to_string()),
