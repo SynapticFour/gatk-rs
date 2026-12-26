@@ -42,6 +42,7 @@ pub mod genotype_gvcfs;
 pub(crate) mod genotype_site;
 pub mod genotyping;
 pub mod given_alleles;
+pub(crate) mod gvcf_pipeline;
 pub(crate) mod gvcf_writer;
 pub mod haplotype;
 pub mod haplotype_cigar;

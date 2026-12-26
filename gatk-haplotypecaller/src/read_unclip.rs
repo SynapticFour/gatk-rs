@@ -202,6 +202,8 @@ fn replace_record_body(
     out.set_pos(template.pos());
     out.set_mapq(template.mapq());
     out.set_flags(template.flags());
+    // `GATKRead.copy()` keeps the mate reference (needed by `MATE_ON_SAME_CONTIG_OR_NO_MAPPED_MATE`).
+    out.set_mtid(template.mtid());
     out.set_mpos(template.mpos());
     out.set_insert_size(template.insert_size());
     // `Record::new` has empty aux. Java `GATKRead.copy()` keeps BI/BD; PairHMM

@@ -37,6 +37,69 @@ use gatk_core::io::vcf::{
 pub const HC_PIPELINE_ASSEMBLY_REGION_V1: &str = "assembly-region-v1";
 pub const HC_PIPELINE_SCAFFOLD: &str = "scaffold-v1";
 
+/// Header of `-ERC GVCF` output: the HC schema plus the reference-confidence lines
+/// (`ReferenceConfidenceModel.getVCFHeaderLines`, `GVCFWriter` band lines, raw MQ, SB).
+pub fn populate_hc_gvcf_header_schema(header: &mut VcfHeader) {
+    populate_hc_vcf_header_schema(header);
+    let int_info = |id: &str, number: &str, ty: &str, desc: &str| InfoField {
+        id: id.to_string(),
+        number: number.to_string(),
+        type_field: ty.to_string(),
+        description: desc.to_string(),
+        source: None,
+        version: None,
+    };
+    header.info_fields.retain(|f| {
+        !matches!(
+            f.id.as_str(),
+            "AC" | "AF" | "AN" | "FS" | "MQ" | "QD" | "SOR"
+        )
+    });
+    header.info_fields.push(int_info(
+        "END",
+        "1",
+        "Integer",
+        "Stop position of the interval",
+    ));
+    header.info_fields.push(int_info(
+        "RAW_MQandDP",
+        "2",
+        "Integer",
+        "Raw data (sum of squared MQ and total depth) for improved RMS Mapping Quality calculation. Incompatible with deprecated RAW_MQ formulation.",
+    ));
+    let fmt = |id: &str, number: &str, ty: &str, desc: &str| FormatField {
+        id: id.to_string(),
+        number: number.to_string(),
+        type_field: ty.to_string(),
+        description: desc.to_string(),
+    };
+    header.format_fields.push(fmt(
+        "MIN_DP",
+        "1",
+        "Integer",
+        "Minimum DP observed within the GVCF block",
+    ));
+    header.format_fields.push(fmt(
+        "SB",
+        "4",
+        "Integer",
+        "Per-sample component statistics which comprise the Fisher's Exact Test to detect strand bias.",
+    ));
+    header.other_headers.push((
+        "ALT".to_string(),
+        "<ID=NON_REF,Description=\"Represents any possible alternative allele not already represented at this location by REF and ALT\">".to_string(),
+    ));
+    let bands = crate::reference_confidence_model::default_gvcf_gq_bands();
+    let mut last = 0;
+    for &b in bands.iter().chain(std::iter::once(&100)) {
+        header.other_headers.push((
+            format!("GVCFBlock{last}-{b}"),
+            format!("minGQ={last}(inclusive),maxGQ={b}(exclusive)"),
+        ));
+        last = b;
+    }
+}
+
 /// Populate `##INFO` / `##FORMAT` for non-gVCF HC emission.
 ///
 /// Observable contract: body records from [`hc_info_values`] + `GT:GQ:DP:AD:PL` must have
@@ -477,6 +540,129 @@ fn finish_emitted_qd(mut records: Vec<VcfRecord>, apply_qd_jitter: bool) -> Vec<
     records
 }
 
+/// GVCF variant records (`-ERC GVCF`): one per call of `outcome.genotyped_calls`, in order.
+///
+/// `filterReferenceConfidenceAnnotations` drops ChromosomeCounts, FisherStrand,
+/// StrandOddsRatio and QualByDepth and adds StrandBiasBySample; the reducible
+/// RMSMappingQuality is written raw (`RAW_MQandDP`).
+pub(crate) fn emit_gvcf_call_records(
+    region: &AssemblyRegion,
+    outcome: &CallRegionOutcome,
+) -> GatkResult<Vec<VcfRecord>> {
+    let genotyping_config = HcGenotypingConfig::default();
+    let strand_likelihoods = hc_strand_bias_likelihoods(region, outcome, &genotyping_config);
+    let mut out = Vec::with_capacity(outcome.genotyped_calls.len());
+    for call in &outcome.genotyped_calls {
+        let (mut rec, gt) =
+            build_call_record(region, call, &strand_likelihoods, &genotyping_config)?;
+        shape_gvcf_call_record(&mut rec, &gt, call);
+        out.push(rec);
+    }
+    Ok(out)
+}
+
+const GVCF_VARIANT_INFO_KEYS: [&str; 7] = [
+    "BaseQRankSum",
+    "DP",
+    "ExcessHet",
+    "MLEAC",
+    "MLEAF",
+    "MQRankSum",
+    "ReadPosRankSum",
+];
+
+fn shape_gvcf_call_record(rec: &mut VcfRecord, gt: &Genotype, call: &GenotypedSiteCall) {
+    rec.info
+        .retain(|v| GVCF_VARIANT_INFO_KEYS.contains(&info_key(v)));
+    let ev = call.gatk_annotation.as_ref();
+    if let Some(ev) = ev {
+        // `annotateRawData` returns nothing without evidence.
+        if ev.info_dp > 0 {
+            rec.info.push(InfoValue::String(
+                "RAW_MQandDP".to_string(),
+                vec![format!("{},{}", ev.mq_raw.0, ev.mq_raw.1)],
+            ));
+        }
+    }
+    rec.info.sort_by(|a, b| info_key(a).cmp(info_key(b)));
+    rec.filter = vec![".".to_string()];
+    let called = gt.alleles.iter().all(|&a| a >= 0);
+    rec.format = ["GT", "AD", "DP", "GQ", "PL"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    if called {
+        if let Some(ev) = ev {
+            rec.format.push("SB".to_string());
+            let sb = ev
+                .sb
+                .iter()
+                .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            for sample in &mut rec.samples {
+                sample.other.push(("SB".to_string(), sb.clone()));
+            }
+        }
+    }
+}
+
+/// One call's record with the VCF-mode annotation set and its genotype.
+fn build_call_record(
+    region: &AssemblyRegion,
+    call: &GenotypedSiteCall,
+    strand_likelihoods: &HcStrandBiasLikelihoods<'_>,
+    genotyping_config: &HcGenotypingConfig,
+) -> GatkResult<(VcfRecord, Genotype)> {
+    let site_ann = annotation_likelihoods_for_call(call, strand_likelihoods);
+    let n_alleles = 2 + call.extra_alt_alleles.len();
+    let called = call.gatk_annotation.as_ref().map_or(true, |a| a.is_called);
+    let gt = if called {
+        let best = best_pl_index(&call.genotype.format.pl);
+        Genotype {
+            alleles: diploid_genotype_alleles_from_pl_index(n_alleles, best),
+            phased: false,
+        }
+    } else {
+        // `makeGenotypeCall`: uninformative likelihoods → no-call, no GQ.
+        Genotype {
+            alleles: vec![-1, -1],
+            phased: false,
+        }
+    };
+    let ann = annotate_hc_variant_site(
+        Some(region),
+        call.event.start_1based.get(),
+        &call.event.ref_allele,
+        &call.event.alt_allele,
+        &call.genotype,
+        genotyping_config,
+        call.qual_log10_p_error,
+        Some(&site_ann),
+        retained_annotation_alleles(call),
+    )?;
+    let mut rec = build_record_inner(
+        &region.contig,
+        call.event.start_1based.get(),
+        &call.event.ref_allele,
+        &call.event.alt_allele,
+        &gt,
+        &call.genotype.format,
+        "",
+        &ann,
+        false,
+    )?;
+    if !called {
+        for sample in &mut rec.samples {
+            sample.gq = None;
+        }
+    }
+    rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
+    set_allele_count_info(&mut rec, &gt, &call.mle_ac);
+    set_depth_info(&mut rec, &gt, call, ann.qual);
+    Ok((rec, gt))
+}
+
 fn try_emit_call_region_variants_inner(
     region: &AssemblyRegion,
     outcome: &CallRegionOutcome,
@@ -495,7 +681,6 @@ fn try_emit_call_region_variants_inner(
     let mut records = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for call in &outcome.genotyped_calls {
-        let site_ann = annotation_likelihoods_for_call(call, &strand_likelihoods);
         let key = vcf_emit_key(
             &region.contig,
             call.event.start_1based.get(),
@@ -505,37 +690,8 @@ fn try_emit_call_region_variants_inner(
         if !seen.insert(key) {
             continue;
         }
-        let n_alleles = 2 + call.extra_alt_alleles.len();
-        let best = best_pl_index(&call.genotype.format.pl);
-        let gt = Genotype {
-            alleles: diploid_genotype_alleles_from_pl_index(n_alleles, best),
-            phased: false,
-        };
-        let ann = annotate_hc_variant_site(
-            Some(region),
-            call.event.start_1based.get(),
-            &call.event.ref_allele,
-            &call.event.alt_allele,
-            &call.genotype,
-            genotyping_config,
-            call.qual_log10_p_error,
-            Some(&site_ann),
-            retained_annotation_alleles(call),
-        )?;
-        let mut rec = build_record_inner(
-            &region.contig,
-            call.event.start_1based.get(),
-            &call.event.ref_allele,
-            &call.event.alt_allele,
-            &gt,
-            &call.genotype.format,
-            sample_name,
-            &ann,
-            false,
-        )?;
-        rec.alternate.extend(call.extra_alt_alleles.iter().cloned());
-        set_allele_count_info(&mut rec, &gt, &call.mle_ac);
-        set_depth_info(&mut rec, &gt, call, ann.qual);
+        let _ = sample_name;
+        let (rec, _gt) = build_call_record(region, call, &strand_likelihoods, genotyping_config)?;
         records.push(rec);
     }
     Ok(finish_emitted_qd(records, apply_qd_jitter))

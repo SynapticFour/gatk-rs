@@ -173,6 +173,47 @@ pub fn remove_read_stubs_after_trim(region: &mut AssemblyRegion) {
 /// Full local-assembly + likelihood + genotype product for one assembly region.
 /// # Java equivalence
 /// GATK `HaplotypeCallerEngine.callRegion` outcomes (assembly + ReadLikelihoods + genotypes).
+/// What `callRegion` produced for one active region.
+#[derive(Debug)]
+pub enum RegionCall {
+    /// One of the `referenceModelForNoVariation(region, false)` exits. In reference-confidence
+    /// mode `finalized_reads` holds the region's reads as `assembleReads` finalized them.
+    NoVariation {
+        finalized_reads: Vec<rust_htslib::bam::Record>,
+    },
+    /// Genotyping ran.
+    Called {
+        outcome: CallRegionOutcome,
+        gvcf: Option<GvcfCallContext>,
+    },
+}
+
+/// Reference-confidence inputs of a genotyped region (`emitReferenceConfidence()` only).
+#[derive(Debug)]
+pub struct GvcfCallContext {
+    /// The original region's reads after `assembleReads` finalized them (flanks, no-call case).
+    pub region_finalized_reads: Vec<rust_htslib::bam::Record>,
+    /// `regionForGenotyping.getSpan()` (= the trimmer's variant span).
+    pub genotyping_span: (u64, u64),
+    /// `regionForGenotyping.getPaddedSpan()`.
+    pub genotyping_padded_span: (u64, u64),
+}
+
+impl CallRegionOutcome {
+    /// Indices into `genotyping_reads` of the evidence of `subsettedReadLikelihoodsFinal`:
+    /// reads with a likelihood row other than the `addEvidence(filtered, 0)` zero rows.
+    pub fn likelihood_evidence_read_indices(&self) -> Vec<usize> {
+        let mut has_row = vec![false; self.genotyping_reads.len()];
+        for l in &self.read_likelihoods {
+            let r = l.read_index.get();
+            if r < has_row.len() && l.log10_likelihood != 0.0 {
+                has_row[r] = true;
+            }
+        }
+        (0..has_row.len()).filter(|&r| has_row[r]).collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CallRegionOutcome {
     pub assembly: AssemblyResultSet,
@@ -290,7 +331,7 @@ impl HaplotypeCallerEngine {
         dictionary: &SequenceDictionary,
         reference_fasta: &Path,
         args: &CallRegionArgs,
-    ) -> GatkResult<Option<CallRegionOutcome>> {
+    ) -> GatkResult<RegionCall> {
         let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
         let mut assemble_args = args.assemble.clone();
         assemble_args.given_alleles = args.given_alleles.clone();
@@ -298,10 +339,18 @@ impl HaplotypeCallerEngine {
         let Some(assembled) =
             call_region_assemble(region, dictionary, &mut ref_cache, &assemble_args)?
         else {
-            return Ok(None);
+            return Ok(RegionCall::NoVariation {
+                finalized_reads: Vec::new(),
+            });
         };
         let mut untrimmed = assembled.assembly;
         let assemble_finalized = assembled.finalized_reads;
+        // `assembleReads` finalizes `region` in place; the reference-confidence model reads it.
+        let region_finalized = if args.emit_reference_confidence {
+            assemble_finalized.clone()
+        } else {
+            Vec::new()
+        };
         let apply_pad_u = untrimmed
             .haplotypes
             .iter()
@@ -347,7 +396,9 @@ impl HaplotypeCallerEngine {
         );
         let trim_result = trimmer.trim(region, &trim_variants, Some(&ref_ctx));
         if !trim_result.variation_present && !args.disable_optimizations {
-            return Ok(None);
+            return Ok(RegionCall::NoVariation {
+                finalized_reads: region_finalized,
+            });
         }
         let mut region_for_genotyping = AssemblyRegionTrimmer::apply_trim(region, &trim_result);
         remove_read_stubs_after_trim(&mut region_for_genotyping);
@@ -358,7 +409,9 @@ impl HaplotypeCallerEngine {
         }
         filter_non_passing_reads(&mut region_for_genotyping, &args.read_filter);
         if region_for_genotyping.reads.is_empty() && !args.disable_optimizations {
-            return Ok(None);
+            return Ok(RegionCall::NoVariation {
+                finalized_reads: region_finalized,
+            });
         }
         let mut read_likelihoods = Vec::new();
         if args.compute_read_likelihoods {
@@ -421,13 +474,27 @@ impl HaplotypeCallerEngine {
         if !genotyped_calls.is_empty() {
             union_genotyped_calls_into_variation_events(&mut assembly, &genotyped_calls);
         }
-        Ok(Some(CallRegionOutcome {
-            assembly,
-            read_likelihoods,
-            genotyping_reads: region_for_genotyping.reads.clone(),
-            genotype: None,
-            genotyped_calls,
-        }))
+        let gvcf = args.emit_reference_confidence.then(|| GvcfCallContext {
+            region_finalized_reads: region_finalized,
+            genotyping_span: (
+                region_for_genotyping.start.get(),
+                region_for_genotyping.end.get(),
+            ),
+            genotyping_padded_span: (
+                region_for_genotyping.extended_start.get(),
+                region_for_genotyping.extended_end.get(),
+            ),
+        });
+        Ok(RegionCall::Called {
+            outcome: CallRegionOutcome {
+                assembly,
+                read_likelihoods,
+                genotyping_reads: region_for_genotyping.reads.clone(),
+                genotype: None,
+                genotyped_calls,
+            },
+            gvcf,
+        })
     }
 
     pub fn call_region_mut(
@@ -436,6 +503,21 @@ impl HaplotypeCallerEngine {
         reference_fasta: &Path,
         args: &CallRegionArgs,
     ) -> GatkResult<Option<CallRegionOutcome>> {
+        Ok(
+            match Self::call_region_gatk(region, dictionary, reference_fasta, args)? {
+                RegionCall::NoVariation { .. } => None,
+                RegionCall::Called { outcome, .. } => Some(outcome),
+            },
+        )
+    }
+
+    /// `callRegion` with the outcome kind the reference-confidence model needs.
+    pub fn call_region_with_kind(
+        region: &mut AssemblyRegion,
+        dictionary: &SequenceDictionary,
+        reference_fasta: &Path,
+        args: &CallRegionArgs,
+    ) -> GatkResult<RegionCall> {
         Self::call_region_gatk(region, dictionary, reference_fasta, args)
     }
 

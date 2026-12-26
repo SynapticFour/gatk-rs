@@ -2,28 +2,20 @@
 
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::engine::{CallRegionArgs, HaplotypeCallerEngine};
-use crate::feature_context::FeatureContext;
 use crate::genotyping::EmitMode;
-use crate::gvcf_writer::gatk_hc_gvcf_header_lines;
 use crate::read_binding::total_read_tile_overlaps;
 use crate::read_header_semantics::ReadHeaderSemantics;
 use crate::read_model::ReadFilterParams;
-use crate::ref_confidence::{
-    reference_confidence_loci_for_active_call_none, ReferenceConfidenceConfig,
-};
-use crate::reference_context::ReferenceContext;
-use crate::reference_vcf_emit::{
-    active_region_reference_confidence_loci, emit_mode_from_output_mode,
-    inactive_reference_model_to_vcf_records, GvcfIntervalCollector,
-};
+use crate::ref_confidence::ReferenceConfidenceConfig;
+use crate::reference_vcf_emit::emit_mode_from_output_mode;
 use crate::region_vcf_emit::{
-    populate_hc_vcf_header_schema, try_emit_call_region_variants,
-    try_emit_call_region_variants_raw_qd, HC_PIPELINE_ASSEMBLY_REGION_V1, HC_PIPELINE_SCAFFOLD,
+    populate_hc_vcf_header_schema, try_emit_call_region_variants_raw_qd,
+    HC_PIPELINE_ASSEMBLY_REGION_V1, HC_PIPELINE_SCAFFOLD,
 };
 use crate::runtime_config::RuntimeConfig;
 use crate::walker::GATK_DEFAULT_ASSEMBLY_REGION_PADDING;
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
-use crate::walker_traversal::{for_each_assembly_region, WalkerTraversalConfig};
+use crate::walker_traversal::WalkerTraversalConfig;
 use gatk_common::{GatkConfig, GatkError, GatkResult, HaplotypeCallerConfig};
 use gatk_core::io::vcf::{Contig, InfoValue, VcfHeader, VcfRecord, VcfWriter};
 use gatk_core::reference::{
@@ -68,32 +60,11 @@ pub(crate) fn release_region_tls_scratch_all_threads() {
     release_region_tls_scratch();
 }
 
-#[inline]
-fn owned_bam_header(reader: &bam::Reader) -> bam::HeaderView {
-    reader.header().clone()
-}
-
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
     static TLS_BAM_HEADER: RefCell<Option<(PathBuf, bam::HeaderView)>> = RefCell::new(None);
     #[allow(clippy::missing_const_for_thread_local)]
     static TLS_REF_CACHE: RefCell<Option<(PathBuf, ReferenceWindowCache)>> = RefCell::new(None);
-}
-
-fn tls_bam_header(bam_path: &Path) -> GatkResult<bam::HeaderView> {
-    TLS_BAM_HEADER.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if let Some((p, h)) = slot.as_ref() {
-            if p.as_path() == bam_path {
-                return Ok(h.clone());
-            }
-        }
-        let reader = bam::Reader::from_path(bam_path)
-            .map_err(|e| GatkError::generic(format!("open BAM for region parallel worker: {e}")))?;
-        let header = owned_bam_header(&reader);
-        *slot = Some((bam_path.to_path_buf(), header.clone()));
-        Ok(header)
-    })
 }
 
 fn with_tls_ref_cache<T>(
@@ -296,22 +267,7 @@ pub fn run_haplotype_caller(config: &GatkConfig) -> GatkResult<()> {
         // CLONE: needed because owned element into collection.
         header.samples.push(sample_name.clone());
         if emit_mode == EmitMode::Gvcf {
-            let primary = dict
-                .contig_records()
-                .first()
-                .map(|c| (c.name.as_str(), c.length))
-                .unwrap_or(("chr1", 1_000_000));
-            for line in gatk_hc_gvcf_header_lines(primary.0, primary.1) {
-                if line.starts_with("##reference=") {
-                    continue;
-                }
-                if let Some((k, v)) = line.strip_prefix("##").and_then(|s| s.split_once('=')) {
-                    header.other_headers.push((k.to_string(), v.to_string()));
-                }
-            }
-            header
-                .other_headers
-                .push(("GATK_RS_HC_GVCF".to_string(), "1".to_string()));
+            crate::region_vcf_emit::populate_hc_gvcf_header_schema(&mut header);
         } else {
             // VCF mode: declare INFO/FORMAT used by region emit (hap.py vcfcheck).
             populate_hc_vcf_header_schema(&mut header);
@@ -323,7 +279,7 @@ pub fn run_haplotype_caller(config: &GatkConfig) -> GatkResult<()> {
     let mut variant_records = 0usize;
     if variant_output_enabled {
         let pair_hmm_impl = pair_hmm_impl_from_config(&hc, config)?;
-        let records = assembly_region_variant_records(
+        assembly_region_variant_records(
             reference,
             &config.tool_config.inputs.input_files,
             &engine.interval_specs,
@@ -337,11 +293,11 @@ pub fn run_haplotype_caller(config: &GatkConfig) -> GatkResult<()> {
                 .or_else(|| config.get_parameter("given_alleles"))
                 .cloned(),
             pair_hmm_impl,
+            &mut |rec| {
+                variant_records += 1;
+                writer.write_record(&rec)
+            },
         )?;
-        for rec in records {
-            writer.write_record(&rec)?;
-            variant_records += 1;
-        }
     }
     HaplotypeCallerEngine::shutdown();
     info!(
@@ -494,7 +450,8 @@ fn assembly_region_variant_records(
     sample_name: &str,
     given_alleles_vcf: Option<String>,
     pair_hmm_impl: crate::pairhmm_simd::PairHmmImpl,
-) -> GatkResult<Vec<VcfRecord>> {
+    emit: &mut dyn FnMut(VcfRecord) -> GatkResult<()>,
+) -> GatkResult<()> {
     // Touch abort config early so CI logs `HC_RSS_ABORT_CONFIG` and the watchdog
     // sampler starts before the first dense region (not only mid k-best).
     let _ = crate::runtime_config::hc_rss_abort_mib();
@@ -513,8 +470,7 @@ fn assembly_region_variant_records(
     );
     let mut args = CallRegionArgs::default();
     args.likelihood.pair_hmm_impl = pair_hmm_impl;
-    // BP_RESOLUTION still runs the VCF path; it moves with the C19 writer.
-    args.emit_reference_confidence = emit_mode == EmitMode::Gvcf;
+    args.emit_reference_confidence = matches!(emit_mode, EmitMode::Gvcf | EmitMode::BpResolution);
     if let Some(path) = given_alleles_vcf.as_deref() {
         args.given_alleles =
             crate::given_alleles::load_given_alleles_from_vcf_path(Path::new(path))?;
@@ -523,62 +479,89 @@ fn assembly_region_variant_records(
     let mut records = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
-    let gvcf_global = emit_mode == EmitMode::Gvcf;
+    let gvcf_global = args.emit_reference_confidence;
 
-    // GVCF path: sequential streaming (interval-wide collector).
-    // Non-GVCF: stream regions in bounded rayon batches — never retain all region.reads at once.
+    // GVCF path (C19): Java `callRegion` in reference-confidence mode, region by region, through
+    // `GVCFWriter`'s block combiner, streamed to the output. Without QualByDepth (disabled by
+    // `filterReferenceConfidenceAnnotations`) the shared RNG serves only downsampling, so the
+    // first shard walk already uses the final selection.
     if gvcf_global {
-        let mut gvcf_collector = GvcfIntervalCollector::new();
+        let batch_limit = if crate::runtime_config::hc_force_sequential_regions() {
+            1
+        } else {
+            rayon::current_num_threads().max(1)
+        };
+        let large_region_reads = crate::runtime_config::large_region_reads_sequential(
+            LARGE_REGION_READS_SEQUENTIAL_DEFAULT,
+        );
+        let mut stream =
+            crate::gvcf_pipeline::GvcfRecordStream::new(emit_mode == EmitMode::BpResolution);
         for bam in input_bams {
             let bam_path = Path::new(bam);
-            let header = bam::Reader::from_path(bam_path)
-                .map_err(|e| GatkError::generic(format!("open BAM for inactive ref model: {e}")))?
-                .header()
-                .clone();
-            for_each_assembly_region(
+            let ref_path = reference_fasta.to_path_buf();
+            let dict_ref = &dict;
+            let args_ref = &args;
+            let process =
+                |chunk: Vec<(usize, AssemblyRegion)>| -> GatkResult<Vec<GvcfRegionBatch>> {
+                    let mut out = chunk
+                        .into_par_iter()
+                        .map(|(region_index, mut region)| {
+                            with_tls_ref_cache(&ref_path, |local_cache| {
+                                let items = crate::gvcf_pipeline::gvcf_region_items(
+                                    &mut region,
+                                    dict_ref,
+                                    &ref_path,
+                                    local_cache,
+                                    args_ref,
+                                )?;
+                                release_region_tls_scratch();
+                                Ok(GvcfRegionBatch {
+                                    region_index,
+                                    contig: region.contig.clone(),
+                                    items,
+                                })
+                            })
+                        })
+                        .collect::<GatkResult<Vec<_>>>()?;
+                    release_region_tls_scratch_all_threads();
+                    out.sort_by_key(|b| b.region_index);
+                    Ok(out)
+                };
+            let mut sink = GvcfShardSink {
+                process,
+                pending: Vec::with_capacity(batch_limit),
+                batch_limit,
+                large_region_reads,
+                stream: &mut stream,
+                emit: &mut *emit,
+                rewalked: false,
+            };
+            crate::walker_traversal::for_each_assembly_region_interleaved(
                 &dict,
                 interval_specs,
                 reference_fasta,
                 bam_path,
                 read_filters,
                 &cfg,
-                |_idx, region| {
-                    process_one_region_gvcf(
-                        region,
-                        &header,
-                        &dict,
-                        reference_fasta,
-                        &args,
-                        read_filters,
-                        stand_emit_confidence,
-                        emit_mode,
-                        ref_confidence_config,
-                        &mut ref_cache,
-                        &mut gvcf_collector,
-                        &mut records,
-                        &mut seen,
-                        sample_name,
-                    )?;
-                    release_region_tls_scratch();
-                    strip_region_payloads(region);
-                    Ok(())
-                },
+                &mut sink,
             )?;
+            if sink.rewalked {
+                return Err(GatkError::generic(
+                    "GVCF: a shard was walked twice; its records were already written",
+                ));
+            }
         }
-        if let Some(bam) = input_bams.last() {
-            let bam_path = Path::new(bam);
-            gvcf_collector.fill_interval_gaps_from_pileup(
-                interval_specs,
-                &dict,
-                bam_path,
-                read_filters,
-                ref_confidence_config,
-                &mut ref_cache,
-            )?;
-        }
-        for rec in gvcf_collector.into_block_records(&dict, &mut ref_cache, sample_name)? {
-            push_deduped_vcf(&mut records, &mut seen, rec);
-        }
+        let _ = (
+            stand_emit_confidence,
+            ref_confidence_config,
+            sample_name,
+            &mut ref_cache,
+        );
+        stream.finish(&mut |mut rec| {
+            crate::region_vcf_emit::format_info_like_gatk(&mut rec);
+            emit(rec)
+        })?;
+        return Ok(());
     } else {
         // H2-5: each `-I` BAM is traversed independently; variant rows are merged.
         // Bound in-flight regions to the Rayon pool size so Peak-RSS cannot grow with
@@ -593,35 +576,20 @@ fn assembly_region_variant_records(
         };
         for bam in input_bams {
             let bam_path = Path::new(bam);
-            let bam_reader = bam::Reader::from_path(bam_path)
-                .map_err(|e| GatkError::generic(format!("open BAM for inactive ref model: {e}")))?;
             let ref_path = reference_fasta.to_path_buf();
-            let bam_path_owned = bam_path.to_path_buf();
             let sample = sample_name.to_string();
             let sequential = batch_limit == 1;
-            // Phase C: share HeaderView across sequential regions (no per-region BAM reopen).
-            let header_seq = sequential.then(|| owned_bam_header(&bam_reader));
-            let ref_cache_cell = &mut ref_cache;
             let process =
                 |chunk: Vec<(usize, AssemblyRegion)>| -> GatkResult<Vec<RegionEmitBatch>> {
                     if sequential {
-                        let header = header_seq.as_ref().ok_or_else(|| {
-                            GatkError::generic("sequential HC missing shared BAM header")
-                        })?;
                         let mut out = Vec::with_capacity(chunk.len());
                         for (region_index, mut region) in chunk {
                             let batch = process_one_region_vcf(
                                 region_index,
                                 &mut region,
-                                header,
                                 &dict,
                                 &ref_path,
                                 &args,
-                                *read_filters,
-                                stand_emit_confidence,
-                                emit_mode,
-                                ref_confidence_config,
-                                ref_cache_cell,
                                 &sample,
                             )?;
                             release_region_tls_scratch();
@@ -632,25 +600,16 @@ fn assembly_region_variant_records(
                     let out = chunk
                         .into_par_iter()
                         .map(|(region_index, mut region)| {
-                            let header = tls_bam_header(&bam_path_owned)?;
-                            with_tls_ref_cache(&ref_path, |local_cache| {
-                                let batch = process_one_region_vcf(
-                                    region_index,
-                                    &mut region,
-                                    &header,
-                                    &dict,
-                                    &ref_path,
-                                    &args,
-                                    *read_filters,
-                                    stand_emit_confidence,
-                                    emit_mode,
-                                    ref_confidence_config,
-                                    local_cache,
-                                    &sample,
-                                )?;
-                                release_region_tls_scratch();
-                                Ok(batch)
-                            })
+                            let batch = process_one_region_vcf(
+                                region_index,
+                                &mut region,
+                                &dict,
+                                &ref_path,
+                                &args,
+                                &sample,
+                            )?;
+                            release_region_tls_scratch();
+                            Ok(batch)
                         })
                         .collect::<GatkResult<Vec<_>>>()?;
                     // Post-wave barrier / TLS release (observe-only sync cost).
@@ -686,27 +645,113 @@ fn assembly_region_variant_records(
         }
     }
 
+    // Output in sequence-dictionary order.
+    let contig_rank: std::collections::HashMap<&str, usize> = dict
+        .contig_records()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.name.as_str(), i))
+        .collect();
     records.sort_by(|a, b| {
-        a.chromosome
-            .cmp(&b.chromosome)
+        let ra = contig_rank
+            .get(a.chromosome.as_str())
+            .copied()
+            .unwrap_or(usize::MAX);
+        let rb = contig_rank
+            .get(b.chromosome.as_str())
+            .copied()
+            .unwrap_or(usize::MAX);
+        ra.cmp(&rb)
+            .then_with(|| a.chromosome.cmp(&b.chromosome))
             .then(a.position.cmp(&b.position))
     });
-    Ok(records)
+    for rec in records {
+        emit(rec)?;
+    }
+    Ok(())
+}
+
+/// One region's GVCF items.
+struct GvcfRegionBatch {
+    region_index: usize,
+    contig: String,
+    items: Vec<crate::gvcf_pipeline::GvcfItem>,
+}
+
+/// Streams regions of a shard walk through the GVCF block combiner.
+struct GvcfShardSink<'a, P>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<GvcfRegionBatch>>,
+{
+    process: P,
+    pending: Vec<(usize, AssemblyRegion)>,
+    batch_limit: usize,
+    large_region_reads: usize,
+    stream: &'a mut crate::gvcf_pipeline::GvcfRecordStream,
+    emit: &'a mut dyn FnMut(VcfRecord) -> GatkResult<()>,
+    rewalked: bool,
+}
+
+impl<P> GvcfShardSink<'_, P>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<GvcfRegionBatch>>,
+{
+    fn flush(&mut self) -> GatkResult<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let chunk = std::mem::take(&mut self.pending);
+        let emit = &mut *self.emit;
+        for batch in (self.process)(chunk)? {
+            self.stream
+                .submit(&batch.contig, batch.items, &mut |mut rec| {
+                    crate::region_vcf_emit::format_info_like_gatk(&mut rec);
+                    emit(rec)
+                })?;
+        }
+        Ok(())
+    }
+}
+
+impl<P> crate::walker_traversal::InterleavedRegionSink for GvcfShardSink<'_, P>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<GvcfRegionBatch>>,
+{
+    fn region(&mut self, region_index: usize, region: &mut AssemblyRegion) -> GatkResult<()> {
+        if region.reads.len() >= self.large_region_reads {
+            self.flush()?;
+            self.pending.push((region_index, region.clone()));
+            return self.flush();
+        }
+        self.pending.push((region_index, region.clone()));
+        if self.pending.len() >= self.batch_limit {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn shard_qd_draws(&mut self) -> GatkResult<Vec<(usize, Vec<f64>)>> {
+        self.flush()?;
+        Ok(Vec::new())
+    }
+
+    fn commit_shard(&mut self, _jittered: Vec<Vec<f64>>) -> GatkResult<()> {
+        Ok(())
+    }
+
+    fn discard_shard(&mut self) {
+        self.pending.clear();
+        self.rewalked = true;
+    }
 }
 
 /// Process one AssemblyRegion for standard VCF emit (no shared GVCF collector).
 fn process_one_region_vcf(
     region_index: usize,
     region: &mut AssemblyRegion,
-    header: &bam::HeaderView,
     dict: &SequenceDictionary,
     reference_fasta: &Path,
     args: &CallRegionArgs,
-    read_filters: ReadFilterParams,
-    stand_emit_confidence: f64,
-    emit_mode: EmitMode,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    ref_cache: &mut ReferenceWindowCache,
     sample_name: &str,
 ) -> GatkResult<RegionEmitBatch> {
     let contig = region.contig.clone();
@@ -721,65 +766,21 @@ fn process_one_region_vcf(
     let mut local_records = Vec::new();
     let mut local_seen = std::collections::BTreeSet::new();
 
-    match call_disposition(region) {
-        AssemblyRegionCallDisposition::InactiveReferenceFastPath => {
-            let outcome = HaplotypeCallerEngine::call_region_inactive_reference(
-                region,
-                header,
-                dict,
-                reference_fasta,
-                emit_mode,
-                &read_filters,
-                ref_confidence_config,
-            )?;
-            crate::semantic_trace::emit_inactive_rcm(region, outcome.loci.len());
-            let mut batch = crate::semantic_trace::is_enabled().then(Vec::new);
-            for rec in inactive_reference_model_to_vcf_records(
-                &outcome,
-                emit_mode,
-                dict,
-                ref_cache,
-                sample_name,
-            )? {
-                if let Some(b) = batch.as_mut() {
+    // VCF mode: inactive regions emit nothing (`referenceModelForNoVariation` → NO_CALLS).
+    if let AssemblyRegionCallDisposition::ActiveFull = call_disposition(region) {
+        if let Some(outcome) =
+            HaplotypeCallerEngine::call_region_mut(region, dict, reference_fasta, args)?
+        {
+            let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
+            for rec in try_emit_call_region_variants_raw_qd(region, &outcome, sample_name)? {
+                if let Some(e) = emitted.as_mut() {
                     // CLONE: needed because owned element into collection.
-                    b.push(rec.clone());
+                    e.push(rec.clone());
                 }
                 push_deduped_vcf(&mut local_records, &mut local_seen, rec);
             }
-            if let Some(b) = batch.as_ref() {
-                crate::semantic_trace::emit_vcf_emission(Some(region), b);
-            }
-        }
-        AssemblyRegionCallDisposition::ActiveFull => {
-            if let Some(outcome) =
-                HaplotypeCallerEngine::call_region_mut(region, dict, reference_fasta, args)?
-            {
-                let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
-                for rec in try_emit_call_region_variants_raw_qd(region, &outcome, sample_name)? {
-                    if let Some(e) = emitted.as_mut() {
-                        // CLONE: needed because owned element into collection.
-                        e.push(rec.clone());
-                    }
-                    push_deduped_vcf(&mut local_records, &mut local_seen, rec);
-                }
-                if let Some(e) = emitted.as_ref() {
-                    crate::semantic_trace::emit_vcf_emission(Some(region), e);
-                }
-                for rec in crate::reference_vcf_emit::active_region_gvcf_reference_records(
-                    region,
-                    &outcome,
-                    emit_mode,
-                    stand_emit_confidence,
-                    header,
-                    dict,
-                    ref_cache,
-                    &read_filters,
-                    ref_confidence_config,
-                    sample_name,
-                )? {
-                    push_deduped_vcf(&mut local_records, &mut local_seen, rec);
-                }
+            if let Some(e) = emitted.as_ref() {
+                crate::semantic_trace::emit_vcf_emission(Some(region), e);
             }
         }
     }
@@ -807,90 +808,6 @@ fn process_one_region_vcf(
         start,
         records: local_records,
     })
-}
-
-/// Sequential GVCF region processing (shared collector; not parallelized in v1).
-fn process_one_region_gvcf(
-    region: &mut AssemblyRegion,
-    header: &bam::HeaderView,
-    dict: &SequenceDictionary,
-    reference_fasta: &Path,
-    args: &CallRegionArgs,
-    read_filters: &ReadFilterParams,
-    stand_emit_confidence: f64,
-    emit_mode: EmitMode,
-    ref_confidence_config: &ReferenceConfidenceConfig,
-    ref_cache: &mut ReferenceWindowCache,
-    gvcf_collector: &mut GvcfIntervalCollector,
-    records: &mut Vec<VcfRecord>,
-    seen: &mut std::collections::BTreeSet<(String, u64, String, String)>,
-    sample_name: &str,
-) -> GatkResult<()> {
-    match call_disposition(region) {
-        AssemblyRegionCallDisposition::InactiveReferenceFastPath => {
-            let outcome = HaplotypeCallerEngine::call_region_inactive_reference(
-                region,
-                header,
-                dict,
-                reference_fasta,
-                emit_mode,
-                read_filters,
-                ref_confidence_config,
-            )?;
-            crate::semantic_trace::emit_inactive_rcm(region, outcome.loci.len());
-            gvcf_collector.ingest_loci(&outcome.region_contig, &outcome.loci);
-        }
-        AssemblyRegionCallDisposition::ActiveFull => {
-            let Some(outcome) =
-                HaplotypeCallerEngine::call_region_mut(region, dict, reference_fasta, args)?
-            else {
-                let loci = reference_confidence_loci_for_active_call_none(
-                    region,
-                    header,
-                    ref_confidence_config,
-                    read_filters,
-                    ref_cache,
-                    dict,
-                )?;
-                gvcf_collector.ingest_loci(&region.contig, &loci);
-                return Ok(());
-            };
-            let mut emitted = crate::semantic_trace::is_enabled().then(Vec::new);
-            for rec in try_emit_call_region_variants(region, &outcome, sample_name)? {
-                gvcf_collector.add_variant_position(&rec.chromosome, rec.position);
-                if let Some(e) = emitted.as_mut() {
-                    // CLONE: needed because owned element into collection.
-                    e.push(rec.clone());
-                }
-                push_deduped_vcf(records, seen, rec);
-            }
-            if let Some(e) = emitted.as_ref() {
-                crate::semantic_trace::emit_vcf_emission(Some(region), e);
-            }
-            let loci = active_region_reference_confidence_loci(
-                region,
-                &outcome,
-                stand_emit_confidence,
-                header,
-                dict,
-                ref_cache,
-                read_filters,
-                ref_confidence_config,
-                crate::ref_confidence::ClusterRcmEvidenceMode::Production,
-            )?;
-            gvcf_collector.ingest_loci(&region.contig, &loci);
-        }
-    }
-    Ok(())
-}
-
-/// Drop heavy per-region payloads after apply; keep span/active flags.
-fn strip_region_payloads(region: &mut AssemblyRegion) {
-    region.reads.clear();
-    region.read_qnames.clear();
-    region.pileup_loci.clear();
-    region.reference = ReferenceContext::empty();
-    region.features = FeatureContext::empty();
 }
 
 /// Deterministic merge: sort batches by genomic position / region_index, then global dedup.
@@ -1084,45 +1001,6 @@ where
     }
 }
 
-fn merge_region_emit_batches(
-    batches: &mut [RegionEmitBatch],
-    records: &mut Vec<VcfRecord>,
-    seen: &mut std::collections::BTreeSet<(String, u64, String, String)>,
-) {
-    batches.sort_by(|a, b| {
-        a.contig
-            .cmp(&b.contig)
-            .then(a.start.cmp(&b.start))
-            .then(a.region_index.cmp(&b.region_index))
-    });
-    for batch in batches.iter_mut() {
-        // Stable within-batch order; global first-wins via BTreeSet key.
-        for rec in std::mem::take(&mut batch.records) {
-            push_deduped_vcf_with_qd_jitter(records, seen, rec);
-        }
-    }
-}
-
-fn push_deduped_vcf_with_qd_jitter(
-    records: &mut Vec<VcfRecord>,
-    seen: &mut std::collections::BTreeSet<(String, u64, String, String)>,
-    rec: VcfRecord,
-) {
-    let alt = rec.alternate.first().cloned().unwrap_or_default();
-    let key = (
-        rec.chromosome.clone(),
-        rec.position,
-        rec.reference.clone(),
-        alt,
-    );
-    if seen.insert(key) {
-        let mut rec = rec;
-        crate::annotator::plugins::qual_by_depth::apply_fix_too_high_qd_to_vcf_record(&mut rec);
-        crate::region_vcf_emit::format_info_like_gatk(&mut rec);
-        records.push(rec);
-    }
-}
-
 fn push_deduped_vcf(
     records: &mut Vec<VcfRecord>,
     seen: &mut std::collections::BTreeSet<(String, u64, String, String)>,
@@ -1213,110 +1091,5 @@ mod tests {
         let err = reject_unsupported_haplotype_caller_cli(&hc, &config).unwrap_err();
         assert!(err.to_string().contains("--dont-use-soft-clipped-bases"));
         assert!(err.to_string().contains("not implemented"));
-    }
-
-    #[test]
-    fn merge_region_emit_batches_is_position_ordered_and_deduped() {
-        fn mk(pos: u64, alt: &str) -> VcfRecord {
-            VcfRecord {
-                chromosome: "chr1".into(),
-                position: pos,
-                id: ".".into(),
-                reference: "A".into(),
-                alternate: vec![alt.into()],
-                quality: None,
-                filter: vec!["PASS".into()],
-                info: vec![],
-                format: vec![],
-                samples: vec![],
-            }
-        }
-        let mut batches = vec![
-            RegionEmitBatch {
-                region_index: 1,
-                contig: "chr1".into(),
-                start: 20,
-                records: vec![mk(20, "T")],
-            },
-            RegionEmitBatch {
-                region_index: 0,
-                contig: "chr1".into(),
-                start: 10,
-                records: vec![mk(10, "G"), mk(10, "G")],
-            },
-        ];
-        let mut records = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        merge_region_emit_batches(&mut batches, &mut records, &mut seen);
-        records.sort_by(|a, b| {
-            a.chromosome
-                .cmp(&b.chromosome)
-                .then(a.position.cmp(&b.position))
-        });
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0].position, 10);
-        assert_eq!(records[1].position, 20);
-    }
-
-    #[test]
-    fn six_r48_merge_applies_qd_jitter_in_genomic_order_not_arrival_order() {
-        use gatk_core::io::vcf::InfoValue;
-
-        fn mk_high_qd(pos: u64) -> VcfRecord {
-            VcfRecord {
-                chromosome: "2".into(),
-                position: pos,
-                id: ".".into(),
-                reference: "A".into(),
-                alternate: vec!["C".into()],
-                quality: Some(78.32),
-                filter: vec!["PASS".into()],
-                info: vec![InfoValue::Float("QD".into(), vec![78.32 / 2.0])],
-                format: vec![],
-                samples: vec![],
-            }
-        }
-
-        let _qd = crate::annotator::plugins::qual_by_depth::hold_process_qd_rng_for_test();
-        crate::annotator::plugins::qual_by_depth::reset_gatk_qual_by_depth_rng();
-        // Later cluster arrives first (rayon completion order). Positions are
-        // arbitrary genomic order, not P12 locus pins.
-        let mut batches = vec![
-            RegionEmitBatch {
-                region_index: 1,
-                contig: "2".into(),
-                start: 200,
-                records: (0..5).map(|i| mk_high_qd(200 + i)).collect(),
-            },
-            RegionEmitBatch {
-                region_index: 0,
-                contig: "2".into(),
-                start: 100,
-                records: (0..4).map(|i| mk_high_qd(100 + i)).collect(),
-            },
-        ];
-        let mut records = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        merge_region_emit_batches(&mut batches, &mut records, &mut seen);
-        let printed: Vec<String> = records
-            .iter()
-            .map(|r| {
-                r.info
-                    .iter()
-                    .find_map(|v| match v {
-                        InfoValue::Float(k, xs) if k == "QD" => {
-                            Some(format!("{:.2}", xs.first().copied().unwrap_or(0.0)))
-                        }
-                        // Written records carry GATK's "%.2f" string.
-                        InfoValue::String(k, xs) if k == "QD" => xs.first().cloned(),
-                        _ => None,
-                    })
-                    .expect("QD")
-            })
-            .collect();
-        assert_eq!(
-            printed,
-            ["25.36", "28.73", "30.97", "27.24", "28.20", "25.00", "29.56", "30.62", "28.17"]
-        );
     }
 }

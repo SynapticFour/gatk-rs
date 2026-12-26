@@ -1083,7 +1083,11 @@ impl std::fmt::Display for Genotype {
             "{}",
             self.alleles
                 .iter()
-                .map(|a| a.to_string())
+                .map(|&a| if a < 0 {
+                    ".".to_string()
+                } else {
+                    a.to_string()
+                })
                 .collect::<Vec<_>>()
                 .join(&separator.to_string())
         )
