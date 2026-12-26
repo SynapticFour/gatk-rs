@@ -45,6 +45,62 @@ const MAX_ALLELES_DIPLOID_1024: usize = 44;
 const MAX_ALTERNATE_ALLELES: usize = 6;
 
 pub const SPAN_DEL: &str = "*";
+/// `Allele.NON_REF_ALLELE` (symbolic: `length() == 0`).
+pub const NON_REF: &str = "<NON_REF>";
+
+/// htsjdk `Allele.length()`: 0 for symbolic alleles.
+fn allele_length(a: &str) -> usize {
+    if a == NON_REF {
+        0
+    } else {
+        a.len()
+    }
+}
+
+/// Apache Commons Math `Median` (`Percentile(50)`, legacy estimation) over `v`; NaN when empty.
+fn commons_median(v: &mut [f64]) -> f64 {
+    let n = v.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).expect("no NaN"));
+    if n == 1 {
+        return v[0];
+    }
+    let pos = 0.5 * (n as f64 + 1.0);
+    let fpos = pos.floor();
+    let d = pos - fpos;
+    let ipos = fpos as usize;
+    if pos < 1.0 {
+        return v[0];
+    }
+    if pos >= n as f64 {
+        return v[n - 1];
+    }
+    let lower = v[ipos - 1];
+    let upper = v[ipos];
+    lower + d * (upper - lower)
+}
+
+/// `AlleleLikelihoods.updateNonRefAlleleLikelihoods` for one read: the median of the concrete
+/// allele likelihoods below the best; NaN when there is none and at most one concrete allele,
+/// otherwise the best.
+fn non_ref_likelihood(row: &[f64]) -> f64 {
+    let best = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut below: Vec<f64> = row
+        .iter()
+        .copied()
+        .filter(|&v| v < best && !v.is_nan())
+        .collect();
+    let m = commons_median(&mut below);
+    if !m.is_nan() {
+        m
+    } else if row.len() <= 1 {
+        f64::NAN
+    } else {
+        best
+    }
+}
 
 thread_local! {
     /// `GenotypingEngine.upstreamDeletionsLoc`: engine-lifetime state (contig, start, end).
@@ -349,14 +405,14 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
     let ref_pseudo = SNP_HETEROZYGOSITY / HETEROZYGOSITY_STANDARD_DEVIATION.powi(2);
     let snp_pseudo = SNP_HETEROZYGOSITY * ref_pseudo;
     let indel_pseudo = INDEL_HETEROZYGOSITY * ref_pseudo;
-    let ref_len = alleles[0].len();
+    let ref_len = allele_length(&alleles[0]);
     let prior: Vec<f64> = alleles
         .iter()
         .enumerate()
         .map(|(i, a)| {
             if i == 0 {
                 ref_pseudo
-            } else if a.len() == ref_len {
+            } else if allele_length(a) == ref_len {
                 snp_pseudo
             } else {
                 indel_pseudo
@@ -436,7 +492,7 @@ fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
     }
     let seqs: Vec<&[u8]> = alleles
         .iter()
-        .filter(|a| a.as_str() != SPAN_DEL)
+        .filter(|a| a.as_str() != SPAN_DEL && a.as_str() != NON_REF)
         .map(|a| a.as_bytes())
         .collect();
     let mut end_trim = 0usize;
@@ -456,7 +512,7 @@ fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
     alleles
         .iter()
         .map(|a| {
-            if a == SPAN_DEL {
+            if a == SPAN_DEL || a == NON_REF {
                 a.clone()
             } else {
                 a[..a.len() - clip].to_string()
@@ -527,6 +583,9 @@ pub struct GatkGenotypingInput<'a> {
     pub contig: &'a str,
     pub max_mnp_distance: usize,
     pub config: &'a HcGenotypingConfig,
+    /// `emitReferenceConfidence` (GVCF): `<NON_REF>` joins every call, all alleles are kept
+    /// (`forceKeepAllele`), and `standardConfidenceForCalling` is -0.0.
+    pub emit_reference_confidence: bool,
 }
 
 pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<GatkCall> {
@@ -631,6 +690,18 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             rows.push((r, row));
         }
 
+        let erc = input.emit_reference_confidence;
+        let mut merged_alleles = merged.alleles.clone();
+        if erc {
+            // `addNonRefSymbolicAllele` + `readAlleleLikelihoods.addNonReferenceAllele`.
+            for (_, row) in rows.iter_mut() {
+                let v = non_ref_likelihood(row);
+                row.push(v);
+            }
+            merged_alleles.push(NON_REF.to_string());
+        }
+        let n_alleles = merged_alleles.len();
+
         // calculateGLsForThisEvent
         let gts = diploid_genotypes(n_alleles);
         let log10_2 = 2f64.log10();
@@ -657,20 +728,23 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             // `calculateMostLikelyAlleles` path; HC caps alleles upstream, so not reached.
             continue;
         }
-        let af = af_calculate(&pl_gls, &merged.alleles);
+        let af = af_calculate(&pl_gls, &merged_alleles);
         let covered_by_del = UPSTREAM_DELETIONS.with(|u| {
             u.borrow()
                 .iter()
                 .any(|(c, s, e)| c == input.contig && *s < loc && loc <= *e)
         });
+        // GVCF: `standardConfidenceForCalling = -0.0`.
+        let stand_call_conf = if erc { -0.0 } else { stand_call_conf };
         let threshold = -stand_call_conf / 10.0; // QualityUtils.qualToErrorProbLog10
         let mut out_alts: Vec<usize> = Vec::new();
         let mut monomorphic = true;
         for a in 1..n_alleles {
             let plausible = af.log10_p_absent[a] + AF_EPSILON < threshold;
-            let spurious = merged.alleles[a] == SPAN_DEL && !covered_by_del;
+            let spurious = merged_alleles[a] == SPAN_DEL && !covered_by_del;
             monomorphic &= !(plausible && !spurious);
-            if plausible && !spurious {
+            // `forceKeepAllele` is true for every allele in reference-confidence mode.
+            if (plausible || erc) && !spurious {
                 out_alts.push(a);
             }
         }
@@ -680,27 +754,33 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             log10_one_minus_pow10(af.log10_p_no_variant) + 0.0
         };
         let phred = -10.0 * log10_conf + 0.0;
-        if monomorphic || phred < stand_call_conf {
+        // `!passesEmitThreshold && noAllelesOrFirstAlleleIsNotNonRef`.
+        let passes_emit = !monomorphic && phred >= stand_call_conf;
+        let first_alt_is_non_ref = out_alts
+            .first()
+            .is_some_and(|&a| merged_alleles[a] == NON_REF);
+        if !passes_emit && !first_alt_is_non_ref {
             continue;
         }
-        if out_alts.len() == 1 && merged.alleles[out_alts[0]] == SPAN_DEL {
+        if out_alts.len() == 1 && merged_alleles[out_alts[0]] == SPAN_DEL {
             continue;
         }
         let mut out_idx = vec![0usize];
         out_idx.extend(&out_alts);
-        let out_alleles: Vec<String> = out_idx.iter().map(|&i| merged.alleles[i].clone()).collect();
+        let out_alleles: Vec<String> = out_idx.iter().map(|&i| merged_alleles[i].clone()).collect();
 
         // recordDeletions
         UPSTREAM_DELETIONS.with(|u| {
             let mut u = u.borrow_mut();
             u.retain(|(c, _, e)| c == input.contig && *e >= loc);
             let ref_len = merged.ref_allele().len();
+            // Symbolic `<NON_REF>` has length 0, so Java records it as a deletion too.
             for a in &out_alleles {
-                if ref_len > a.len() {
+                if ref_len > allele_length(a) {
                     u.push((
                         input.contig.to_string(),
                         loc,
-                        loc + (ref_len - a.len()) as u64,
+                        loc + (ref_len - allele_length(a)) as u64,
                     ));
                 }
             }

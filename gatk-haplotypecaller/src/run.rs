@@ -513,6 +513,8 @@ fn assembly_region_variant_records(
     );
     let mut args = CallRegionArgs::default();
     args.likelihood.pair_hmm_impl = pair_hmm_impl;
+    // BP_RESOLUTION still runs the VCF path; it moves with the C19 writer.
+    args.emit_reference_confidence = emit_mode == EmitMode::Gvcf;
     if let Some(path) = given_alleles_vcf.as_deref() {
         args.given_alleles =
             crate::given_alleles::load_given_alleles_from_vcf_path(Path::new(path))?;

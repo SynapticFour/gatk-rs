@@ -94,6 +94,8 @@ pub struct CallRegionArgs {
     pub given_alleles: Vec<GatkGivenAllele>,
     /// GATK `PileupDetectionArgumentCollection` (default: off).
     pub pileup_detection: PileupDetectionConfig,
+    /// `HaplotypeCallerEngine.emitReferenceConfidence()` (GVCF / BP_RESOLUTION output).
+    pub emit_reference_confidence: bool,
 }
 
 impl Default for CallRegionArgs {
@@ -119,6 +121,7 @@ impl CallRegionArgs {
             // H2-1: production ignores `GATK_RS_HC_GIVEN_VCF`; use CLI `-alleles` via `run.rs` only.
             given_alleles: Vec::new(),
             pileup_detection: PileupDetectionConfig::gatk_haplotype_caller_defaults(),
+            emit_reference_confidence: false,
         }
     }
 }
@@ -405,6 +408,7 @@ impl HaplotypeCallerEngine {
                         contig: &region.contig,
                         max_mnp_distance: assembly.max_mnp_distance(),
                         config: &args.genotyping,
+                        emit_reference_confidence: args.emit_reference_confidence,
                     },
                 );
             crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
