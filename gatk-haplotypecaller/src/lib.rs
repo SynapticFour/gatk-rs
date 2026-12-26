@@ -76,6 +76,7 @@ pub mod read_transformer;
 pub mod read_validation;
 pub mod ref_confidence;
 pub(crate) mod ref_confidence_merger;
+pub(crate) mod reference_confidence_model;
 pub mod reference_context;
 pub mod reference_vcf_emit;
 /// Leaf likelihood-row type (breaks engine ↔ genotyping module cycle).

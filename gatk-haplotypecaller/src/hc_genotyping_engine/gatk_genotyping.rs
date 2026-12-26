@@ -131,7 +131,7 @@ fn diploid_index(a: usize, b: usize) -> usize {
 }
 
 /// htsjdk `GenotypeLikelihoods.GLsToPLs`.
-fn gls_to_pls(gls: &[f64]) -> Vec<i32> {
+pub(crate) fn gls_to_pls(gls: &[f64]) -> Vec<i32> {
     let adjust = gls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     gls.iter()
         .map(|&g| {
@@ -142,7 +142,7 @@ fn gls_to_pls(gls: &[f64]) -> Vec<i32> {
 }
 
 /// htsjdk `GenotypeLikelihoods.getGQLog10FromLikelihoods`.
-fn gq_log10_from_likelihoods(chosen: usize, gls: &[f64]) -> f64 {
+pub(crate) fn gq_log10_from_likelihoods(chosen: usize, gls: &[f64]) -> f64 {
     let mut qual = f64::NEG_INFINITY;
     for (i, &g) in gls.iter().enumerate() {
         if i != chosen && g >= qual {
