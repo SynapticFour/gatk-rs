@@ -376,6 +376,96 @@ pub fn apply_positional_downsampler<S: BamRecordSlot>(
     Ok(())
 }
 
+/// One alignment start with more reads than the cap: the only places where
+/// `PositionalDownsampler` draws from `Utils.getRandomGenerator()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HighDepthStart {
+    /// 1-based alignment start.
+    pub start_1based: u64,
+    /// Half-open index range of the group in the coordinate-sorted record list.
+    pub begin: usize,
+    pub end: usize,
+}
+
+/// Groups of reads sharing one alignment start (`ReadCoordinateComparator.compareCoordinates
+/// == 0`) with more than `cap` members. `records` must be coordinate sorted.
+pub fn high_depth_starts<S: BamRecordSlot>(
+    records: &[S],
+    header: &bam::HeaderView,
+    cap: usize,
+) -> Vec<HighDepthStart> {
+    let mut out = Vec::new();
+    if cap == 0 {
+        return out;
+    }
+    let mut i = 0;
+    while i < records.len() {
+        let mut j = i + 1;
+        while j < records.len()
+            && compare_read_coordinates_java(records[i].as_record(), records[j].as_record(), header)
+                == 0
+        {
+            j += 1;
+        }
+        if j - i > cap
+            && records[i..j]
+                .iter()
+                .all(|r| !read_has_no_assigned_position(r.as_record(), header))
+        {
+            out.push(HighDepthStart {
+                start_1based: (records[i].as_record().pos() + 1) as u64,
+                begin: i,
+                end: j,
+            });
+        }
+        i = j;
+    }
+    out
+}
+
+/// `ReservoirDownsampler.submit` over one group of `len` reads: the kept group offsets in
+/// reservoir slot order (the order `consumeFinalizedItems` releases them).
+pub fn reservoir_draw(len: usize, cap: usize, rng: &mut GatkJavaRng) -> Vec<usize> {
+    let mut slots: Vec<usize> = (0..len.min(cap)).collect();
+    for idx in cap..len {
+        let random_slot = rng.next_int((idx + 1) as u32) as usize;
+        if random_slot < cap {
+            slots[random_slot] = idx;
+        }
+    }
+    slots
+}
+
+/// Apply per-group selections (from [`reservoir_draw`]) to a coordinate-sorted record list.
+pub fn apply_downsample_selection<S>(
+    records: Vec<S>,
+    groups: &[HighDepthStart],
+    keep: &[Vec<usize>],
+) -> Vec<S> {
+    debug_assert_eq!(groups.len(), keep.len());
+    if groups.is_empty() {
+        return records;
+    }
+    let mut owned: Vec<Option<S>> = records.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(owned.len());
+    let mut i = 0;
+    for (g, sel) in groups.iter().zip(keep) {
+        while i < g.begin {
+            out.push(owned[i].take().expect("record"));
+            i += 1;
+        }
+        for &k in sel {
+            out.push(owned[g.begin + k].take().expect("kept record"));
+        }
+        i = g.end;
+    }
+    while i < owned.len() {
+        out.push(owned[i].take().expect("record"));
+        i += 1;
+    }
+    out
+}
+
 /// Summary after positional downsampling: one row per distinct alignment start (0-based `alignment_start` column).
 #[cfg(any(feature = "dev-dumps", test))]
 pub fn dump_positional_downsample_summary_tsv(

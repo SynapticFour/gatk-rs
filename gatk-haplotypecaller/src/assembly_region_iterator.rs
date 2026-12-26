@@ -513,6 +513,9 @@ pub struct AssemblyRegionIterator {
     read_ref_span0: Vec<(i64, i64)>,
     /// GATK `pendingAlignmentData` when [`AssemblyRegionIteratorConfig::track_pileups`].
     pending_pileups: Option<VecDeque<RegionPileupLocus>>,
+    /// Java pileup locus at which the last returned region was polled (`None`: polled after
+    /// the locus iterator was exhausted). Used for the shared-RNG draw order.
+    last_poll_locus: Option<u64>,
 }
 
 impl AssemblyRegionIterator {
@@ -595,6 +598,7 @@ impl AssemblyRegionIterator {
             } else {
                 None
             },
+            last_poll_locus: None,
         };
         if !finished {
             it.begin_span()?;
@@ -777,6 +781,12 @@ impl AssemblyRegionIterator {
     }
 
     /// Drop the previous-region Arc pin (unique `region.reads` for finalize/`into_unique`).
+    /// Java pileup locus at which the region last returned by [`Self::next_region`] was
+    /// polled; `None` when it was polled after all loci were walked.
+    pub fn last_poll_locus(&self) -> Option<u64> {
+        self.last_poll_locus
+    }
+
     pub fn clear_previous_region_reads(&mut self) {
         self.previous_region_reads.clear();
     }
@@ -923,6 +933,7 @@ impl AssemblyRegionIterator {
                 self.finalize_profile_at_shard_end()?;
                 self.ingest_reads_for_pending_regions();
                 if let Some(region) = self.take_pending_without_after_check()? {
+                    self.last_poll_locus = None;
                     return Ok(Some(region));
                 }
                 self.finished = true;
@@ -935,6 +946,9 @@ impl AssemblyRegionIterator {
                 }
                 self.ingest_reads_for_pending_regions();
                 if let Some(region) = self.try_poll_pending_after_locus(self.span_end)? {
+                    // Java has no span-end poll: it polls at the next interval's first locus,
+                    // or after the locus iterator is exhausted.
+                    self.last_poll_locus = self.spans.get(self.span_idx + 1).map(|&(s, _)| s);
                     return Ok(Some(region));
                 }
                 self.span_idx += 1;
@@ -942,6 +956,7 @@ impl AssemblyRegionIterator {
                     self.finalize_profile_at_shard_end()?;
                     self.ingest_reads_for_pending_regions();
                     if let Some(region) = self.take_pending_without_after_check()? {
+                        self.last_poll_locus = None;
                         return Ok(Some(region));
                     }
                     self.finished = true;
@@ -1004,6 +1019,7 @@ impl AssemblyRegionIterator {
             self.ingest_reads_through_locus(pos);
 
             if let Some(region) = self.try_poll_pending_after_locus(pos)? {
+                self.last_poll_locus = Some(pos);
                 self.next_pos = if pos < self.span_end {
                     Some(pos + 1)
                 } else {

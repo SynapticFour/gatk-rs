@@ -17,6 +17,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 
+OUT_OF_ORDER = {}
 NUM = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
 
 
@@ -35,9 +36,28 @@ def norm(v):
     return ",".join(out)
 
 
-def read_vcf(path):
+def _contig_order(path):
+    """Contig rank by first appearance in the file (shard-concatenated VCFs are sorted per
+    contig, but contigs follow shard order, not the dictionary)."""
     op = gzip.open if path.endswith(".gz") else open
-    recs = {}
+    order = {}
+    with op(path, "rt") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            chrom = line.split("\t", 1)[0]
+            if chrom not in order:
+                order[chrom] = len(order)
+    return order
+
+
+def iter_sites(path, order):
+    """Records grouped by site, in file order: yields ((contig rank, pos), {key: record}).
+
+    Streams the file (gVCFs hold millions of block records). Sites must be ascending.
+    """
+    op = gzip.open if path.endswith(".gz") else open
+    cur, group, last = None, {}, None
     with op(path, "rt") as fh:
         for line in fh:
             if line.startswith("#"):
@@ -46,6 +66,9 @@ def read_vcf(path):
             if len(f) < 8:
                 continue
             chrom, pos, _id, ref, alt, qual, flt, info = f[:8]
+            if chrom not in order:
+                order[chrom] = len(order)
+            site = (order[chrom], int(pos))
             info_d = {}
             if info not in (".", ""):
                 for kv in info.split(";"):
@@ -57,66 +80,107 @@ def read_vcf(path):
                 vals = f[9].split(":")
                 for i, k in enumerate(keys):
                     fmt_d[k] = vals[i] if i < len(vals) else "."
+            rec = {"QUAL": qual, "FILTER": flt, "INFO": info_d, "FORMAT": fmt_d}
             key = (chrom, int(pos), ref, alt)
-            recs[key] = {"QUAL": qual, "FILTER": flt, "INFO": info_d, "FORMAT": fmt_d}
-    return recs
+            if site != cur:
+                if cur is not None:
+                    yield cur, group
+                if last is not None and site < last:
+                    # Out-of-order output is itself a divergence; the merge-join then pairs
+                    # those records as one-sided. Counted and reported, not fatal.
+                    OUT_OF_ORDER[path] = OUT_OF_ORDER.get(path, 0) + 1
+                    if OUT_OF_ORDER[path] <= 5:
+                        print(f"[record-diff] {path}: record out of order at {chrom}:{pos}", file=sys.stderr)
+                cur, group = site, {}
+                last = max(last, site) if last is not None else site
+            group[key] = rec
+    if cur is not None:
+        yield cur, group
 
 
 def site_key(k):
     return (k[0], k[1])
 
 
-def compare(java, rust, n_examples):
+def _record_diffs(j, r):
+    diffs = []
+    if norm(j["QUAL"]) != norm(r["QUAL"]):
+        diffs.append(("QUAL", j["QUAL"], r["QUAL"]))
+    if j["FILTER"] != r["FILTER"]:
+        diffs.append(("FILTER", j["FILTER"], r["FILTER"]))
+    for kk in sorted(set(j["INFO"]) | set(r["INFO"])):
+        a, b = j["INFO"].get(kk), r["INFO"].get(kk)
+        if norm(a) != norm(b):
+            diffs.append(("INFO/" + kk, a, b))
+    for kk in sorted(set(j["FORMAT"]) | set(r["FORMAT"])):
+        a, b = j["FORMAT"].get(kk), r["FORMAT"].get(kk)
+        if kk == "GT" and a and b:
+            a, b = a.replace("|", "/"), b.replace("|", "/")
+        if norm(a) != norm(b):
+            diffs.append(("FORMAT/" + kk, a, b))
+    return diffs
+
+
+def compare(java_path, rust_path, n_examples):
+    order = _contig_order(java_path)
     field_mismatch = Counter()
     examples = defaultdict(list)
-    identical = 0
-    both = 0
-    for k in sorted(set(java) & set(rust), key=lambda x: (x[0], x[1])):
-        both += 1
-        j, r = java[k], rust[k]
-        diffs = []
-        if norm(j["QUAL"]) != norm(r["QUAL"]):
-            diffs.append(("QUAL", j["QUAL"], r["QUAL"]))
-        if j["FILTER"] != r["FILTER"]:
-            diffs.append(("FILTER", j["FILTER"], r["FILTER"]))
-        for kk in sorted(set(j["INFO"]) | set(r["INFO"])):
-            a, b = j["INFO"].get(kk), r["INFO"].get(kk)
-            if norm(a) != norm(b):
-                diffs.append(("INFO/" + kk, a, b))
-        for kk in sorted(set(j["FORMAT"]) | set(r["FORMAT"])):
-            a, b = j["FORMAT"].get(kk), r["FORMAT"].get(kk)
-            if kk == "GT" and a and b:
-                a, b = a.replace("|", "/"), b.replace("|", "/")
-            if norm(a) != norm(b):
-                diffs.append(("FORMAT/" + kk, a, b))
-        if not diffs:
-            identical += 1
-        for name, a, b in diffs:
-            field_mismatch[name] += 1
-            if len(examples[name]) < n_examples:
-                examples[name].append({"site": f"{k[0]}:{k[1]} {k[2]}>{k[3]}", "java": a, "rust": b})
-    java_only = sorted(set(java) - set(rust), key=lambda x: (x[0], x[1]))
-    rust_only = sorted(set(rust) - set(java), key=lambda x: (x[0], x[1]))
-    # Missing/extra records that share a site with a record on the other side differ in alleles.
-    rust_sites = {site_key(k) for k in rust}
-    java_sites = {site_key(k) for k in java}
-    allele_diff = sum(1 for k in java_only if site_key(k) in rust_sites)
-    union = len(set(java) | set(rust))
+    c = Counter()
+    java_only_ex, rust_only_ex = [], []
+    ji, ri = iter_sites(java_path, order), iter_sites(rust_path, order)
+    jn, rn = next(ji, None), next(ri, None)
+    while jn is not None or rn is not None:
+        if rn is None or (jn is not None and jn[0] < rn[0]):
+            jg, rg = jn[1], {}
+            jn = next(ji, None)
+        elif jn is None or rn[0] < jn[0]:
+            jg, rg = {}, rn[1]
+            rn = next(ri, None)
+        else:
+            jg, rg = jn[1], rn[1]
+            jn, rn = next(ji, None), next(ri, None)
+        c["java_records"] += len(jg)
+        c["rust_records"] += len(rg)
+        for k in sorted(set(jg) | set(rg)):
+            c["union_records"] += 1
+            if k in jg and k in rg:
+                c["same_key_records"] += 1
+                diffs = _record_diffs(jg[k], rg[k])
+                if not diffs:
+                    c["identical_records"] += 1
+                for name, a, b in diffs:
+                    field_mismatch[name] += 1
+                    if len(examples[name]) < n_examples:
+                        examples[name].append(
+                            {"site": f"{k[0]}:{k[1]} {k[2]}>{k[3]}", "java": a, "rust": b}
+                        )
+            elif k in jg:
+                c["java_only"] += 1
+                c["java_only_same_site_other_alleles"] += bool(rg)
+                if len(java_only_ex) < n_examples:
+                    java_only_ex.append(f"{k[0]}:{k[1]} {k[2]}>{k[3]}")
+            else:
+                c["rust_only"] += 1
+                c["rust_only_same_site_other_alleles"] += bool(jg)
+                if len(rust_only_ex) < n_examples:
+                    rust_only_ex.append(f"{k[0]}:{k[1]} {k[2]}>{k[3]}")
+    union = c["union_records"]
     return {
-        "java_records": len(java),
-        "rust_records": len(rust),
+        "java_records": c["java_records"],
+        "rust_records": c["rust_records"],
         "union_records": union,
-        "same_key_records": both,
-        "identical_records": identical,
-        "identity": identical / union if union else 1.0,
-        "java_only": len(java_only),
-        "rust_only": len(rust_only),
-        "java_only_same_site_other_alleles": allele_diff,
-        "rust_only_same_site_other_alleles": sum(1 for k in rust_only if site_key(k) in java_sites),
+        "same_key_records": c["same_key_records"],
+        "identical_records": c["identical_records"],
+        "identity": c["identical_records"] / union if union else 1.0,
+        "java_only": c["java_only"],
+        "rust_only": c["rust_only"],
+        "java_only_same_site_other_alleles": c["java_only_same_site_other_alleles"],
+        "rust_only_same_site_other_alleles": c["rust_only_same_site_other_alleles"],
         "field_mismatch": dict(field_mismatch.most_common()),
         "examples": dict(examples),
-        "java_only_examples": [f"{k[0]}:{k[1]} {k[2]}>{k[3]}" for k in java_only[:n_examples]],
-        "rust_only_examples": [f"{k[0]}:{k[1]} {k[2]}>{k[3]}" for k in rust_only[:n_examples]],
+        "java_only_examples": java_only_ex,
+        "rust_only_examples": rust_only_ex,
+        "out_of_order_records": dict(OUT_OF_ORDER),
     }
 
 
@@ -130,12 +194,14 @@ def main():
     ap.add_argument("--ratchet-key", default="default")
     ap.add_argument("--update-ratchet", action="store_true")
     a = ap.parse_args()
-    res = compare(read_vcf(a.java), read_vcf(a.rust), a.examples)
+    res = compare(a.java, a.rust, a.examples)
     print(
         f"[record-diff] identical {res['identical_records']}/{res['union_records']} "
         f"({100 * res['identity']:.4f}%); java-only {res['java_only']}, rust-only {res['rust_only']}, "
         f"same key but different fields {res['same_key_records'] - res['identical_records']}"
     )
+    if res["out_of_order_records"]:
+        print(f"[record-diff] out-of-order records: {res['out_of_order_records']}")
     for name, n in list(res["field_mismatch"].items())[:20]:
         print(f"[record-diff]   {name:<22} {n:>7}")
         for ex in res["examples"][name]:

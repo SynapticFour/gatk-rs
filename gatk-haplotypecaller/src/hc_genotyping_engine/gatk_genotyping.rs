@@ -780,7 +780,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 mq_n += 1;
             }
         }
-        let mut info_dp = rows.len() as i32;
+        let info_dp = rows.len() as i32;
         let mq = (mq_n > 0).then(|| (mq_sum as f64 / mq_n as f64).sqrt());
 
         let alleles = if out_alleles.len() == n_alleles {

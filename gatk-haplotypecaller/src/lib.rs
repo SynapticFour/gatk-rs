@@ -81,6 +81,7 @@ pub mod reference_vcf_emit;
 /// Leaf likelihood-row type (breaks engine ↔ genotyping module cycle).
 pub mod region_read_likelihood;
 pub mod region_vcf_emit;
+pub(crate) mod rng_interleave;
 pub(crate) use compatibility::java_hc_site_semantics;
 pub mod assembly_events;
 pub(crate) mod rt_region_cache;

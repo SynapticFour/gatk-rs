@@ -34,19 +34,24 @@ on:
         description: "Max |Rust−Java| F1 delta"
         required: true
         default: "0.02"
+      emit:
+        description: "vcf | gvcf (gvcf: both engines write gVCF, scored by the record-level diff only)"
+        required: false
+        default: "vcf"
 
 # contents:write — peaceiris pushes gh-pages; matches nightly-equivalence.yml.
 permissions:
   contents: write
 
 concurrency:
-  group: giab-genomewide
+  group: giab-genomewide-${{ github.event.inputs.emit || 'vcf' }}
   cancel-in-progress: false
 
 env:
   GIAB_MODE: ${{ github.event.inputs.mode || 'ci-subset' }}
   GIAB_SAMPLES: ${{ github.event.inputs.samples || 'HG001' }}
   GIAB_F1_DELTA_THRESHOLD: ${{ github.event.inputs.f1_delta || '0.02' }}
+  GIAB_EMIT: ${{ github.event.inputs.emit || 'vcf' }}
   GIAB_THREADS: "2"
   # Split full chr20/21 into ~1 Mb windows (2 Mb still OOMed dense Rust shards; run 30758467082).
   GIAB_HC_WINDOW_BP: "1000000"
@@ -461,7 +466,7 @@ jobs:
   deploy-giab-ci-pages:
     name: Deploy CI dashboard to /giab-ci/
     needs: finalize
-    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: always() && (github.event.inputs.emit || 'vcf') == 'vcf' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

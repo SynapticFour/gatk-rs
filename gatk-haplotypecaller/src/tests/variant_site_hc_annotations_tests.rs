@@ -1624,22 +1624,11 @@ fn read_pos_leading_insertion_returns_zero_only_on_the_variant_end_edge() {
 }
 
 #[test]
-fn read_pos_edge_does_not_change_baseq_pre_realign_fallback() {
+fn read_pos_and_baseq_use_the_annotation_alignment_only() {
     let ops = [Cigar::Ins(5), Cigar::Match(10)];
     let mut qual = vec![30u8; 15];
     qual[9] = 42;
-    let mut rec = record_with_cigar(99, &ops, &qual);
-    let original_cigar = "15M".to_string();
-    rec.push_aux(
-        crate::fragment_overlap::RANK_SUM_ORIGINAL_POS_TAG,
-        rust_htslib::bam::record::Aux::I32(90),
-    )
-    .expect("OP");
-    rec.push_aux(
-        crate::fragment_overlap::RANK_SUM_ORIGINAL_CIGAR_TAG,
-        rust_htslib::bam::record::Aux::String(&original_cigar),
-    )
-    .expect("OC");
+    let rec = record_with_cigar(99, &ops, &qual);
 
     assert_eq!(
         java_read_pos_rank_element(&rec, 99, 99),
@@ -1648,8 +1637,8 @@ fn read_pos_edge_does_not_change_baseq_pre_realign_fallback() {
     );
     assert_eq!(
         java_read_pos_rank_element(&rec, 99, 100),
-        Some(5.0),
-        "without the edge, ReadPos still uses the pre-realign CIGAR"
+        None,
+        "coordinate before getSoftStart(): READ_INDEX_NOT_FOUND, no OP/OC fallback"
     );
     assert_eq!(
         java_baseq_rank_element(&rec, 99),
