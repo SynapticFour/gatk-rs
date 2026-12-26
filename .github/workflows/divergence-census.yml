@@ -190,10 +190,10 @@ jobs:
             done
             docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk HaplotypeCaller \
               -R "${ref}" -I "${d}/reads.bam" -O "${d}/java.vcf" -L "${region}" --verbosity ERROR \
-              -bamout "${d}/java.bamout.bam" \
+              -bamout "${d}/java.bamout.bam" --debug-genotyper-output "${d}/java.gtdebug.txt" \
               > "${d}/java.log" 2>&1 || echo "java failed: ${fx}"
-            rust_env=()
-            [[ "${AD_READS}" == "true" ]] && rust_env=(env "GATK_RS_AD_READ_DUMP=${PWD}/${d}/rust_ad_reads.tsv")
+            rust_env=(env "GATK_RS_GENOTYPER_DEBUG=${PWD}/${d}/rust.gtdebug.txt")
+            [[ "${AD_READS}" == "true" ]] && rust_env+=("GATK_RS_AD_READ_DUMP=${PWD}/${d}/rust_ad_reads.tsv")
             "${rust_env[@]}" ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" \
               > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
             if [[ "${AD_READS}" == "true" ]]; then
@@ -204,6 +204,9 @@ jobs:
                 --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
             fi
+            python3 scripts/parity/giab/genotyper_debug_compare.py --java "${d}/java.gtdebug.txt" \
+              --rust "${d}/rust.gtdebug.txt" --fixture "${fx}" >> fixtures/genotyper_debug.txt \
+              || echo "genotyper debug compare failed: ${fx}"
             if [[ "${STAGE_LADDER}" == "true" ]]; then
               bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
                 "${PWD}/target/release/examples/hc_full_parity_gate_dump" "${core}" >> fixtures/stage_ladder.tsv \
@@ -312,6 +315,14 @@ jobs:
           for r in rows:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
           PY
+
+      - name: Genotyper input differences (Java --debug-genotyper-output vs gatk-rs)
+        if: always()
+        run: |
+          if [[ -f fixtures/genotyper_debug.txt ]]; then
+            cut -c1-400 fixtures/genotyper_debug.txt
+            { echo; echo "## Genotyper input"; echo; echo '```'; cut -c1-300 fixtures/genotyper_debug.txt | head -400; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
       - name: Upload fixtures
         uses: actions/upload-artifact@v7

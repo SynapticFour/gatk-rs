@@ -1872,7 +1872,7 @@ impl AssemblyGraph {
                 &format!("attempted={heads_attempted} recovered={heads_recovered}"),
             );
         }
-        self.cleanup_isolated_nodes();
+        // Java leaves isolated vertices to `removePathsNotConnectedToRef`.
         crate::runtime_config::rss_trace_checkpoint(
             "rt_dangling_cleanup_done",
             &format!("nodes={} edges={}", self.node_count(), self.edge_count()),
@@ -1936,7 +1936,6 @@ impl AssemblyGraph {
             }
         }
         after_heads(self, heads_attempted, heads_recovered);
-        self.cleanup_isolated_nodes();
         Ok(DanglingRecoverySummary {
             edges_before,
             edges_after: self.edge_count(),

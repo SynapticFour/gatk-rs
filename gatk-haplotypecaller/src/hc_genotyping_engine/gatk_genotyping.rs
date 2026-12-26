@@ -718,6 +718,13 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             rows.push((r, row));
         }
 
+        if crate::genotyper_debug::enabled() {
+            let dbg: Vec<(&[u8], &[f64])> = rows
+                .iter()
+                .map(|(r, row)| (input.reads[*r].qname(), row.as_slice()))
+                .collect();
+            crate::genotyper_debug::event(input.contig, loc, &merged.alleles, &dbg);
+        }
         let mut merged_alleles = merged.alleles.clone();
         if erc {
             // `addNonRefSymbolicAllele` + `readAlleleLikelihoods.addNonReferenceAllele`.

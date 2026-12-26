@@ -344,7 +344,8 @@ pub fn dump_region_calls_tsv(
             };
             let gq = s
                 .and_then(|s| s.gq)
-                .map(|g| format!("{}", g.round() as i64))
+                // Same as the Java dump (`Math.min(99, g.getGQ())`) and htsjdk's writer.
+                .map(|g| format!("{}", g.min(99.0).round() as i64))
                 .unwrap_or_else(|| ".".into());
             let qual = rec
                 .quality
