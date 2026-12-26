@@ -35,7 +35,6 @@ use rust_htslib::bam;
 use rust_htslib::bam::Read as _;
 use std::borrow::Borrow;
 use std::collections::VecDeque;
-use std::hash::{Hash, Hasher};
 #[cfg(any(feature = "dev-dumps", test))]
 use std::io::Write;
 use std::path::Path;
@@ -409,8 +408,21 @@ pub fn load_records_for_shard_raw(
             format!("BAM header missing contig {}", shard.contig),
         )
     })? as i32;
+    // htsjdk `queryOverlapping(QueryInterval[])` after `QueryInterval.optimizeIntervals`:
+    // overlapping or abutting spans merge, and every BAM record comes back once, in file
+    // order, when it overlaps any span (records the BAM really holds twice stay twice).
+    let mut spans: Vec<(u64, u64)> = shard.padded_spans.clone();
+    spans.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+    for (s1, e1) in spans {
+        match merged.last_mut() {
+            Some(last) if s1 <= last.1.saturating_add(1) => last.1 = last.1.max(e1),
+            _ => merged.push((s1, e1)),
+        }
+    }
     let mut out = Vec::new();
-    for &(start1, end1) in &shard.padded_spans {
+    let mut prev_end1: Option<u64> = None;
+    for &(start1, end1) in &merged {
         let start0 = start1.saturating_sub(1);
         reader
             .fetch((tid, start0 as i64, end1 as i64))
@@ -427,42 +439,15 @@ pub fn load_records_for_shard_raw(
             let rec = res.map_err(|e| {
                 GatkError::io_message(format!("read BAM {}: {e}", bam_path.display()))
             })?;
+            // Already returned for the previous span: it starts inside or before it.
+            if prev_end1.is_some_and(|pe| (rec.pos().max(0) as u64) < pe) {
+                continue;
+            }
             out.push(share_record(rec));
         }
+        prev_end1 = Some(end1);
     }
-    dedupe_shared_records_by_alignment_start(&mut out);
     Ok((header, out))
-}
-
-/// One alignment per `(qname, pos, flags)` when padded shard spans overlap.
-/// Preserves first-seen order; keeps both mates (same POS, different `flags`).
-fn dedupe_shared_records_by_alignment_start(records: &mut Vec<SharedBamRecord>) {
-    let mut first_idx: std::collections::HashMap<(u64, i64, u16), Vec<usize>> =
-        std::collections::HashMap::new();
-    let mut keep = vec![true; records.len()];
-    for (i, rec) in records.iter().enumerate() {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        rec.qname().hash(&mut hasher);
-        let key = (hasher.finish(), rec.pos(), rec.flags());
-        match first_idx.entry(key) {
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(vec![i]);
-            }
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                if e.get().iter().any(|&j| records[j].qname() == rec.qname()) {
-                    keep[i] = false;
-                } else {
-                    e.get_mut().push(i);
-                }
-            }
-        }
-    }
-    let mut i = 0;
-    records.retain(|_| {
-        let k = keep[i];
-        i += 1;
-        k
-    });
 }
 
 /// Iterator over [`AssemblyRegion`] values for one [`ReadShard`].
@@ -763,10 +748,7 @@ impl AssemblyRegionIterator {
                 .then_with(|| a.qname().cmp(b.qname()))
                 .then_with(|| a.flags().cmp(&b.flags()))
         });
-        // GATK keeps both mates when they share POS; dedup only identical alignments.
-        reads.dedup_by(|a, b| {
-            a.qname() == b.qname() && a.pos() == b.pos() && a.flags() == b.flags()
-        });
+        // Java `AssemblyRegion.add` keeps every read of the stream, duplicates included.
 
         region.reads = reads;
         sync_read_qnames(region);
