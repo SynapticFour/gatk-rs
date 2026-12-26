@@ -1,9 +1,9 @@
 {
-  "id": "genomewide-9ae3916d9f1a47d136b2b08e74bdbb92d6491717-ci-subset",
+  "id": "genomewide-0acf32a127f2ad41a8b7572a7f4b7007a0a8ea26-ci-subset",
   "workflow": "giab-genomewide",
-  "generated_utc": "2026-12-25T22:34:54Z",
-  "commit_sha": "9ae3916d9f1a47d136b2b08e74bdbb92d6491717",
-  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/51849746864",
+  "generated_utc": "2026-12-26T07:06:18Z",
+  "commit_sha": "0acf32a127f2ad41a8b7572a7f4b7007a0a8ea26",
+  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/51901443410",
   "scope": {
     "kind": "hc_genomewide",
     "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
