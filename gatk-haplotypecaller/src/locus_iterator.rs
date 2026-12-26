@@ -123,26 +123,6 @@ impl LocusPileupState {
         Self::from_records_inner(records, header, contig, filters, false)
     }
 
-    /// Untrimmed region reads with fragment-level QNAME dedupe (Java MIN_DP on interior hom-ref blocks).
-    pub fn from_records_qname_deduped<R: std::borrow::Borrow<bam::Record>>(
-        records: &[R],
-        header: &bam::HeaderView,
-        contig: &str,
-        filters: &ReadFilterParams,
-    ) -> Self {
-        Self::from_records_inner(records, header, contig, filters, true)
-    }
-
-    /// Post-`changeEvidence` genotyping reads for active-region RCM (`readsWereRealigned=true`).
-    pub fn from_genotyping_evidence_records<R: std::borrow::Borrow<bam::Record>>(
-        records: &[R],
-        header: &bam::HeaderView,
-        contig: &str,
-        filters: &ReadFilterParams,
-    ) -> Self {
-        Self::from_records_inner(records, header, contig, filters, true)
-    }
-
     fn from_records_inner<R: std::borrow::Borrow<bam::Record>>(
         records: &[R],
         header: &bam::HeaderView,

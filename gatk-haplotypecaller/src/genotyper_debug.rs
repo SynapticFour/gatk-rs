@@ -1,0 +1,105 @@
+//! `GATK_RS_GENOTYPER_DEBUG=<file>`: the subset of Java's `--debug-genotyper-output`
+//! (`HaplotypeCallerGenotypingDebugger`) that locates genotyping-input divergences:
+//!
+//! - `assemblyRegion: <contig>:<start>-<end>` per region that reaches genotyping;
+//! - `read <i>: <name> cigar: <cigar> mapQ: <q> loc: [<start>-<end>] unclippedloc: [..] length:<n>`
+//!   for the likelihood evidence after realignment (Java `HaplotypeCallerEngine.callRegion`);
+//! - `Event at: [VC HC @ <contig>:<pos> ...] with <n> reads and 0 disqualified` plus the
+//!   read-allele matrix rows (`<name> <log10>...`) of the reads kept by `retainEvidence`.
+//!
+//! A region's lines are buffered per thread and appended under a lock, so parallel regions do
+//! not interleave. Diagnostic only; output is not used by the caller.
+
+use rust_htslib::bam::Record;
+use std::cell::RefCell;
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
+
+fn sink() -> Option<&'static Mutex<std::fs::File>> {
+    static SINK: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+    SINK.get_or_init(|| {
+        let path = std::env::var_os("GATK_RS_GENOTYPER_DEBUG")?;
+        std::fs::File::create(path).ok().map(Mutex::new)
+    })
+    .as_ref()
+}
+
+thread_local! {
+    static BUF: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn enabled() -> bool {
+    sink().is_some()
+}
+
+fn unclipped(rec: &Record) -> (i64, i64) {
+    let start = rec.pos() + 1;
+    let end = i64::from(crate::read_unclip::alignment_end_1based(rec));
+    let cig = rec.cigar();
+    let lead: i64 = cig
+        .iter()
+        .take_while(|c| matches!(c.char(), 'S' | 'H'))
+        .map(|c| i64::from(c.len()))
+        .sum();
+    let trail: i64 = cig
+        .iter()
+        .rev()
+        .take_while(|c| matches!(c.char(), 'S' | 'H'))
+        .map(|c| i64::from(c.len()))
+        .sum();
+    (start - lead, end + trail)
+}
+
+/// Starts a region block with its realigned likelihood evidence.
+pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[&Record]) {
+    if !enabled() {
+        return;
+    }
+    let mut s = format!("assemblyRegion: {contig}:{start}-{end}\n");
+    for (i, r) in reads.iter().enumerate() {
+        let (us, ue) = unclipped(r);
+        s.push_str(&format!(
+            "read {i}: {} cigar: {} mapQ: {} loc: [{}-{}] unclippedloc: [{us}-{ue}] length:{}\n",
+            String::from_utf8_lossy(r.qname()),
+            r.cigar(),
+            r.mapq(),
+            r.pos() + 1,
+            crate::read_unclip::alignment_end_1based(r),
+            r.seq_len(),
+        ));
+    }
+    BUF.with(|b| *b.borrow_mut() = Some(s));
+}
+
+/// One genotyped event: the reads `retainEvidence` kept, with their allele likelihoods.
+pub(crate) fn event(contig: &str, pos: u64, alleles: &[String], rows: &[(&[u8], &[f64])]) {
+    BUF.with(|b| {
+        if let Some(s) = b.borrow_mut().as_mut() {
+            s.push_str(&format!(
+                "Event at: [VC HC @ {contig}:{pos} alleles=[{}]] with {} reads and 0 disqualified\n",
+                alleles.join(", "),
+                rows.len()
+            ));
+            s.push_str("Read-allele matrix:\n");
+            for (name, vals) in rows {
+                s.push_str(&String::from_utf8_lossy(name));
+                for v in *vals {
+                    s.push_str(&format!(" {v}"));
+                }
+                s.push('\n');
+            }
+        }
+    });
+}
+
+/// Appends the region block to the file.
+pub(crate) fn end_region() {
+    let Some(sink) = sink() else {
+        return;
+    };
+    if let Some(s) = BUF.with(|b| b.borrow_mut().take()) {
+        if let Ok(mut f) = sink.lock() {
+            let _ = f.write_all(s.as_bytes());
+        }
+    }
+}

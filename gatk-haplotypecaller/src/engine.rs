@@ -441,6 +441,25 @@ impl HaplotypeCallerEngine {
                 );
             }
         }
+        if crate::genotyper_debug::enabled() {
+            let mut idx: Vec<usize> = read_likelihoods
+                .iter()
+                .map(|l| l.read_index.get())
+                .collect();
+            idx.sort_unstable();
+            idx.dedup();
+            let reads: Vec<&rust_htslib::bam::Record> = idx
+                .iter()
+                .filter_map(|&i| region_for_genotyping.reads.get(i).map(|r| &**r))
+                .collect();
+            // Java prints the original region (`new SimpleInterval(region)`).
+            crate::genotyper_debug::begin_region(
+                &region.contig,
+                region.start.get(),
+                region.end.get(),
+                &reads,
+            );
+        }
         let genotyped_calls = if args.run_genotyping && !read_likelihoods.is_empty() {
             let calls =
                 crate::hc_genotyping_engine::gatk_genotyping::assign_genotype_likelihoods_gatk(
@@ -465,6 +484,7 @@ impl HaplotypeCallerEngine {
         } else {
             Vec::new()
         };
+        crate::genotyper_debug::end_region();
         if !genotyped_calls.is_empty() {
             union_genotyped_calls_into_variation_events(&mut assembly, &genotyped_calls);
         }

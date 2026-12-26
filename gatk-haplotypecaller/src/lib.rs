@@ -39,6 +39,7 @@ pub mod genome_loc;
 /// Joint genotyping of combined gVCFs (GATK GenotypeGVCFs algorithm slice).
 pub mod genotype_gvcfs;
 pub(crate) mod genotype_site;
+pub(crate) mod genotyper_debug;
 pub mod genotyping;
 pub mod given_alleles;
 pub(crate) mod gvcf_pipeline;

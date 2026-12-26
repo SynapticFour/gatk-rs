@@ -322,6 +322,9 @@ public final class HcFullParityGateDump {
             case "region-calls":
                 regionCalls(rest);
                 break;
+            case "rng-checkpoints":
+                rngCheckpoints(rest);
+                break;
             case "ad-annotation-call":
                 adAnnotationCall(rest);
                 break;
@@ -1617,6 +1620,9 @@ public final class HcFullParityGateDump {
                 Paths.get(ctx.refPathForFeatures));
     }
 
+    /** Set by rng-checkpoints before building its context. */
+    static boolean withQdAnnotations = false;
+
     private static final class HcContext implements AutoCloseable {
         final String refPathForFeatures;
         final SAMFileHeader header;
@@ -1672,9 +1678,16 @@ public final class HcFullParityGateDump {
                 useDbl.setAccessible(true);
                 useDbl.setBoolean(hcArgs.likelihoodArgs.pairHMMNativeArgs, true);
             }
+            // rng-checkpoints: QualByDepth (with the AD it reads) draws from the shared RNG.
+            final List<org.broadinstitute.hellbender.tools.walkers.annotator.Annotation> annotations =
+                    withQdAnnotations
+                            ? Arrays.asList(
+                                    new org.broadinstitute.hellbender.tools.walkers.annotator.DepthPerAlleleBySample(),
+                                    new org.broadinstitute.hellbender.tools.walkers.annotator.QualByDepth())
+                            : Collections.emptyList();
             final VariantAnnotatorEngine annotationEngine =
                     new VariantAnnotatorEngine(
-                            Collections.emptyList(),
+                            annotations,
                             null,
                             Collections.emptyList(),
                             false,
@@ -2283,6 +2296,55 @@ public final class HcFullParityGateDump {
                                         + "\t" + gq + "\t" + pl + "\t"
                                         + String.format(java.util.Locale.ROOT, "%.2f", vc.getPhredScaledQual()));
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * The shared {@code Utils.getRandomGenerator()} state before each active region's
+     * {@code callRegion}: the reservoir downsampler draws while the iterator pulls reads,
+     * QualByDepth draws inside {@code callRegion}. gatk-rs prints the same lines with
+     * {@code GATK_RS_RNG_CHECKPOINTS=1} (needs {@code --add-opens java.base/java.util=ALL-UNNAMED}).
+     */
+    private static void rngCheckpoints(final String[] args) throws Exception {
+        if (args.length < 3) {
+            usage();
+        }
+        final String refPath = args[0];
+        final String bamPath = args[1];
+        final String intervalCli = args[2];
+        final int padding = args.length > 3 ? parsePadding(args[3]) : DEFAULT_PADDING;
+        final java.util.Random rng = org.broadinstitute.hellbender.utils.Utils.getRandomGenerator();
+        final Field seedField = java.util.Random.class.getDeclaredField("seed");
+        seedField.setAccessible(true);
+        final Field haveField = java.util.Random.class.getDeclaredField("haveNextNextGaussian");
+        haveField.setAccessible(true);
+        withQdAnnotations = true;
+        try (HcContext ctx = new HcContext(refPath, bamPath, padding)) {
+            org.broadinstitute.hellbender.utils.Utils.resetRandomGenerator();
+            final List<SimpleInterval> intervals =
+                    parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
+            for (final List<Locatable> contigIntervals : groupByContig(intervals)) {
+                final List<SimpleInterval> contigSimple =
+                        contigIntervals.stream().map(SimpleInterval::new).collect(Collectors.toList());
+                final MultiIntervalLocalReadShard shard =
+                        new MultiIntervalLocalReadShard(contigSimple, padding, ctx.readsSource);
+                configureHcProductionReadShard(shard, ctx);
+                final AssemblyRegionIterator iter =
+                        new AssemblyRegionIterator(
+                                shard, ctx.header, ctx.reference, null, ctx.engine, ctx.asmArgs, false);
+                while (iter.hasNext()) {
+                    final AssemblyRegion r = iter.next();
+                    if (!r.isActive()) {
+                        continue;
+                    }
+                    final long seed = ((java.util.concurrent.atomic.AtomicLong) seedField.get(rng)).get();
+                    System.out.println("rng\t" + r.getContig() + "\t" + r.getStart() + "\t" + r.getEnd()
+                            + "\t" + seed + "\t" + haveField.getBoolean(rng));
+                    final ReferenceContext refCtx =
+                            new ReferenceContext(ctx.reference, r.getSpan(), padding, padding);
+                    ctx.engine.callRegion(r, new FeatureContext(), refCtx);
                 }
             }
         }

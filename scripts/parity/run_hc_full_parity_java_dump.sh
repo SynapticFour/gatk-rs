@@ -33,7 +33,8 @@ if command -v docker >/dev/null 2>&1 && [[ -n "${GATK_DOCKER_IMAGE:-}" ]]; then
     -v "${docker_repo}:${docker_repo}" \
     -w "${docker_repo}" \
     "${GATK_DOCKER_IMAGE}" \
-    java -cp "/gatk/${jar_name}:${docker_repo}/parity/build/hc-full-parity-java-classes" \
+    java --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED \
+      -cp "/gatk/${jar_name}:${docker_repo}/parity/build/hc-full-parity-java-classes" \
     HcFullParityGateDump "$@"
   exit $?
 fi
