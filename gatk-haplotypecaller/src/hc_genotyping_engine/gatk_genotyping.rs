@@ -527,9 +527,6 @@ pub struct GatkGenotypingInput<'a> {
     pub contig: &'a str,
     pub max_mnp_distance: usize,
     pub config: &'a HcGenotypingConfig,
-    /// Reads removed by the HC read filter (`filteredReadsByRead`); added to the annotation
-    /// likelihoods with zero likelihoods when they overlap the call.
-    pub filtered_reads: &'a [SharedBamRecord],
 }
 
 pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<GatkCall> {
@@ -757,7 +754,9 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         }
 
         // Annotation likelihoods (`prepareReadAlleleLikelihoodsForAnnotation`): the genotyping
-        // matrix over all merged alleles plus overlapping filtered reads with zero likelihoods.
+        // matrix over all merged alleles. Reads removed by `filterNonPassingReads` are already
+        // rows of that matrix with zero likelihoods (`addEvidence(filtered, 0)`), so they count
+        // for Coverage / MQ and are uninformative for everything else.
         let mut decisions = Vec::with_capacity(rows.len());
         let mut mq_sum: u64 = 0;
         let mut mq_n: u64 = 0;
@@ -782,18 +781,6 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             }
         }
         let mut info_dp = rows.len() as i32;
-        for rec in input.filtered_reads {
-            let rs = (rec.pos() + 1).max(1) as u64;
-            let re = (crate::read_unclip::alignment_end_1based(rec).max(1)) as u64;
-            if ov_start <= re && rs <= ov_end {
-                info_dp += 1;
-                let mq = rec.mapq();
-                if mq != 255 {
-                    mq_sum += u64::from(mq) * u64::from(mq);
-                    mq_n += 1;
-                }
-            }
-        }
         let mq = (mq_n > 0).then(|| (mq_sum as f64 / mq_n as f64).sqrt());
 
         let alleles = if out_alleles.len() == n_alleles {
@@ -801,6 +788,9 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         } else {
             reverse_trim_alleles(&out_alleles)
         };
+        if crate::ad_read_dump::enabled() {
+            dump_ad_reads(input, loc, &alleles, &out_idx, &rows);
+        }
         calls.push(GatkCall {
             start_1based: loc,
             alleles,
@@ -903,4 +893,59 @@ mod tests {
         assert!(r.log10_p_no_variant < -20.0);
         assert_eq!(r.log10_p_absent[1], r.log10_p_no_variant);
     }
+}
+
+/// `GATK_RS_AD_READ_DUMP`: the reads of this call's AD computation (observe only).
+fn dump_ad_reads(
+    input: &GatkGenotypingInput<'_>,
+    loc: u64,
+    alleles: &[String],
+    out_idx: &[usize],
+    rows: &[(usize, Vec<f64>)],
+) {
+    let site = format!(
+        "{}:{}:{}:{}",
+        input.contig,
+        loc,
+        alleles[0],
+        alleles[1..].join(",")
+    );
+    let mut reads = Vec::with_capacity(rows.len());
+    for (r, row) in rows {
+        let Some(rec) = input.reads.get(*r) else {
+            continue;
+        };
+        reads.push(crate::ad_read_dump::DumpRead {
+            qname: std::str::from_utf8(rec.qname()).unwrap_or("?"),
+            lls: out_idx.iter().map(|&i| row[i]).collect(),
+            start_1based: (rec.pos() + 1).max(1) as u64,
+            end_1based: crate::read_unclip::alignment_end_1based(rec).max(1) as u64,
+            cigar: rec.cigar().to_string(),
+        });
+    }
+    crate::ad_read_dump::record(
+        &site,
+        "assignGenotypeLikelihoods",
+        &reads,
+        LOG10_INFORMATIVE_THRESHOLD,
+    );
+    // Every read of the region's matrix, so the comparison can tell "not evaluated" from
+    // "evaluated but not retained at this site".
+    let all: Vec<_> = input
+        .reads
+        .iter()
+        .map(|rec| crate::ad_read_dump::DumpRead {
+            qname: std::str::from_utf8(rec.qname()).unwrap_or("?"),
+            lls: Vec::new(),
+            start_1based: (rec.pos() + 1).max(1) as u64,
+            end_1based: crate::read_unclip::alignment_end_1based(rec).max(1) as u64,
+            cigar: rec.cigar().to_string(),
+        })
+        .collect();
+    crate::ad_read_dump::record(
+        &format!("{}:{}:REGION:", input.contig, loc),
+        "region",
+        &all,
+        0.0,
+    );
 }

@@ -40,14 +40,11 @@ pub use call_region_audit::{
 
 #[path = "engine_observe.rs"]
 pub(crate) mod engine_observe;
-#[cfg(test)]
-use engine_observe::forensic_6r306_note_pre_filter_reads;
 use engine_observe::{
     capture_likelihood_pipeline_stage, capture_scored_likelihood_pipeline,
-    forensic_6r306_exclude_zero_row, note_forensic_6r307_records,
-    note_production_failed_mate_exclusion, observe_poorly_modeled_haplotypes,
-    production_failed_mate_key, record_poorly_modeled_filter_read,
-    record_poorly_modeled_hap_columns, start_poorly_modeled_filter_pass,
+    note_forensic_6r307_records, observe_poorly_modeled_haplotypes,
+    record_poorly_modeled_filter_read, record_poorly_modeled_hap_columns,
+    start_poorly_modeled_filter_pass,
 };
 
 /// Engine state after resolving intervals into traversal tiles.
@@ -356,18 +353,7 @@ impl HaplotypeCallerEngine {
         if !args.given_alleles.is_empty() {
             merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
         }
-        // `filterNonPassingReads`: the removed reads still feed INFO DP / MQ (annotations).
-        let pre_filter_reads = region_for_genotyping.reads.clone();
         filter_non_passing_reads(&mut region_for_genotyping, &args.read_filter);
-        let kept: std::collections::HashSet<*const _> = region_for_genotyping
-            .reads
-            .iter()
-            .map(std::sync::Arc::as_ptr)
-            .collect();
-        let filtered_reads: Vec<crate::shared_bam::SharedBamRecord> = pre_filter_reads
-            .into_iter()
-            .filter(|r| !kept.contains(&std::sync::Arc::as_ptr(r)))
-            .collect();
         if region_for_genotyping.reads.is_empty() && !args.disable_optimizations {
             return Ok(None);
         }
@@ -419,7 +405,6 @@ impl HaplotypeCallerEngine {
                         contig: &region.contig,
                         max_mnp_distance: assembly.max_mnp_distance(),
                         config: &args.genotyping,
-                        filtered_reads: &filtered_reads,
                     },
                 );
             crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(

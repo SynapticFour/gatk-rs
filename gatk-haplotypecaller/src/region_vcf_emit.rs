@@ -541,11 +541,16 @@ fn try_emit_call_region_variants_inner(
     Ok(finish_emitted_qd(records, apply_qd_jitter))
 }
 
-/// QD (`QualByDepth`) from the emitted genotype (all alleles, not only the first ALT).
+/// INFO DP (`Coverage`) and MQ (`RMSMappingQuality`) from the call's annotation evidence, QD
+/// (`QualByDepth`) from the emitted genotype (all alleles, not only the first ALT).
 fn set_depth_info(rec: &mut VcfRecord, gt: &Genotype, call: &GenotypedSiteCall, qual: f64) {
-    // INFO DP / MQ stay on the annotation path (`coverage_evidence_count`): the
-    // genotyping-matrix evidence (`gatk_annotation.info_dp/mq`) over-counts by 1-3 reads
-    // against Java (GIAB 51795292887: DP diffs 1131 -> 49796). Open: find the extra reads.
+    if let Some(ev) = call.gatk_annotation.as_ref() {
+        set_info(rec, InfoValue::Integer("DP".to_string(), vec![ev.info_dp]));
+        match ev.mq {
+            Some(mq) => set_info(rec, InfoValue::Float("MQ".to_string(), vec![mq])),
+            None => rec.info.retain(|v| info_key(v) != "MQ"),
+        }
+    }
     let depth = qual_by_depth_depth(gt, &call.genotype.format, call.gatk_annotation.as_ref());
     if depth > 0 {
         set_info(

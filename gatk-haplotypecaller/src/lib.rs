@@ -327,10 +327,10 @@ pub use bio_ids::{
 };
 pub use combine_gvcfs::{run_combine_gvcfs, CombineGvcfsArgs};
 pub use engine::engine_observe::{
-    failed_mate_key_of, observe_poorly_modeled_haplotypes, with_coverage_only_failed_mates,
-    Forensic6r307Read, HapListColumn, HapListSnap, HapListTrimSpan, LikelihoodPipelineCell,
-    LikelihoodPipelineSnap, PoorlyModeledHapColumn, PoorlyModeledObserveCell,
-    PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap, TrimCalcVar,
+    observe_poorly_modeled_haplotypes, Forensic6r307Read, HapListColumn, HapListSnap,
+    HapListTrimSpan, LikelihoodPipelineCell, LikelihoodPipelineSnap, PoorlyModeledHapColumn,
+    PoorlyModeledObserveCell, PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap,
+    TrimCalcVar,
 };
 pub use engine::{CallRegionArgs, CallRegionOutcome, HaplotypeCallerEngine};
 pub use event_map::{AlleleBytes, Event, EventMap, IndelSpan};
