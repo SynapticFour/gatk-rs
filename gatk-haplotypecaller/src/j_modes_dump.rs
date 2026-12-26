@@ -1,6 +1,6 @@
 //! HC output mode emission decisions.
 
-use crate::genotyping::{decide_locus_emission, summarize_no_variation_region, EmitMode};
+use crate::genotyping::EmitMode;
 use gatk_common::GatkResult;
 use std::io::Write;
 
@@ -10,8 +10,19 @@ pub fn dump_emit_mode_decision_tsv(
     locus_count: usize,
     out: &mut impl Write,
 ) -> GatkResult<()> {
-    let decision = decide_locus_emission(mode, has_variant);
-    let summary = summarize_no_variation_region(mode, locus_count);
+    // Per locus: VCF skips reference loci, GVCF folds them into blocks, BP_RESOLUTION writes
+    // each one; a variant locus is written in every mode.
+    let decision = match (mode, has_variant) {
+        (_, true) => "EmitVariantOnly",
+        (EmitMode::Vcf, false) => "Skip",
+        (EmitMode::Gvcf, false) => "EmitReferenceBlock",
+        (EmitMode::BpResolution, false) => "EmitReferenceSite",
+    };
+    let (blocks, sites) = match mode {
+        EmitMode::Vcf => (0, 0),
+        EmitMode::Gvcf => (locus_count, 0),
+        EmitMode::BpResolution => (0, locus_count),
+    };
     writeln!(
         out,
         "emit_mode\t{}",
@@ -22,17 +33,9 @@ pub fn dump_emit_mode_decision_tsv(
         }
     )?;
     writeln!(out, "has_variant\t{has_variant}")?;
-    writeln!(out, "locus_decision\t{decision:?}")?;
-    writeln!(
-        out,
-        "no_var_emit_blocks\t{}",
-        summary.reference_blocks_emitted
-    )?;
-    writeln!(
-        out,
-        "no_var_emit_sites\t{}",
-        summary.reference_sites_emitted
-    )?;
+    writeln!(out, "locus_decision\t{decision}")?;
+    writeln!(out, "no_var_emit_blocks\t{}", blocks)?;
+    writeln!(out, "no_var_emit_sites\t{}", sites)?;
     Ok(())
 }
 

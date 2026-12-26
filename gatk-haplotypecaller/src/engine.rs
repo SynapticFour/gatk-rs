@@ -8,7 +8,6 @@ use crate::assembly_region_trimmer::{
     AssemblyRegionTrimmer, AssemblyRegionTrimmerConfig, TrimVariant,
 };
 use crate::assembly_result_set::AssemblyResultSet;
-use crate::genotyping::EmitMode;
 use crate::given_alleles::{
     given_alleles_to_trim_variants, merge_given_alleles_into_assembly, GatkGivenAllele,
 };
@@ -17,13 +16,8 @@ use crate::hc_genotyping_engine::{GenotypedSiteCall, HcGenotypingConfig, RegionG
 use crate::likelihood_engine::HcLikelihoodEngineConfig;
 use crate::pileup_detection::PileupDetectionConfig;
 use crate::read_assembly_filter::{filter_non_passing_reads, AssemblyReadFilterConfig};
-use crate::read_model::ReadFilterParams;
 use crate::read_pre_len::unclipped_read_length;
 use crate::read_realignment::realign_reads_to_best_haplotype;
-use crate::ref_confidence::{
-    reference_model_for_no_variation_region, InactiveReferenceModelOutcome,
-    ReferenceConfidenceConfig,
-};
 use crate::reference_context::ReferenceContext;
 use gatk_common::{GatkError, GatkResult};
 use gatk_core::reference::{IntervalSpec, ReferenceWindowCache, SequenceDictionary};
@@ -519,29 +513,6 @@ impl HaplotypeCallerEngine {
         args: &CallRegionArgs,
     ) -> GatkResult<RegionCall> {
         Self::call_region_gatk(region, dictionary, reference_fasta, args)
-    }
-
-    /// Assembly-only hook (legacy parity name).
-    /// Inactive `callRegion` → `referenceModelForNoVariation` (no assembly).
-    pub fn call_region_inactive_reference(
-        region: &AssemblyRegion,
-        header: &rust_htslib::bam::HeaderView,
-        dictionary: &SequenceDictionary,
-        reference_fasta: &Path,
-        emit_mode: EmitMode,
-        read_filters: &ReadFilterParams,
-        ref_confidence_config: &ReferenceConfidenceConfig,
-    ) -> GatkResult<InactiveReferenceModelOutcome> {
-        let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
-        reference_model_for_no_variation_region(
-            region,
-            header,
-            ref_confidence_config,
-            read_filters,
-            &mut ref_cache,
-            dictionary,
-            emit_mode,
-        )
     }
 
     /// Assembly-only hook (legacy parity name).

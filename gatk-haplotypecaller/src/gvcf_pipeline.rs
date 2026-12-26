@@ -6,6 +6,8 @@
 //! into GQ-band blocks (`GVCFBlockCombiner`). This module produces the per-region record
 //! stream and renders blocks and calls as VCF records.
 
+#![warn(clippy::unwrap_used, clippy::expect_used)]
+
 use crate::assembly_region_finalize::{
     clip_finalized_reads_in_place, finalize_region_reads_for_assembly,
     gatk_min_tail_quality_for_assembly,

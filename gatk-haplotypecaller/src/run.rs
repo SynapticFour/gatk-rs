@@ -2,12 +2,10 @@
 
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::engine::{CallRegionArgs, HaplotypeCallerEngine};
-use crate::genotyping::EmitMode;
+use crate::genotyping::{emit_mode_from_output_mode, EmitMode};
 use crate::read_binding::total_read_tile_overlaps;
 use crate::read_header_semantics::ReadHeaderSemantics;
 use crate::read_model::ReadFilterParams;
-use crate::ref_confidence::ReferenceConfidenceConfig;
-use crate::reference_vcf_emit::emit_mode_from_output_mode;
 use crate::region_vcf_emit::{
     populate_hc_vcf_header_schema, try_emit_call_region_variants_raw_qd,
     HC_PIPELINE_ASSEMBLY_REGION_V1, HC_PIPELINE_SCAFFOLD,
@@ -284,9 +282,7 @@ pub fn run_haplotype_caller(config: &GatkConfig) -> GatkResult<()> {
             &config.tool_config.inputs.input_files,
             &engine.interval_specs,
             &read_filters,
-            hc.stand_emit_confidence,
             emit_mode,
-            &ReferenceConfidenceConfig::default(),
             &sample_name,
             config
                 .get_parameter("alleles")
@@ -444,9 +440,7 @@ fn assembly_region_variant_records(
     input_bams: &[String],
     interval_specs: &[gatk_core::reference::IntervalSpec],
     read_filters: &ReadFilterParams,
-    stand_emit_confidence: f64,
     emit_mode: EmitMode,
-    ref_confidence_config: &ReferenceConfidenceConfig,
     sample_name: &str,
     given_alleles_vcf: Option<String>,
     pair_hmm_impl: crate::pairhmm_simd::PairHmmImpl,
@@ -478,7 +472,6 @@ fn assembly_region_variant_records(
     }
     let mut records = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    let mut ref_cache = ReferenceWindowCache::new(reference_fasta.to_path_buf(), 4);
     let gvcf_global = args.emit_reference_confidence;
 
     // GVCF path (C19): Java `callRegion` in reference-confidence mode, region by region, through
@@ -551,12 +544,6 @@ fn assembly_region_variant_records(
                 ));
             }
         }
-        let _ = (
-            stand_emit_confidence,
-            ref_confidence_config,
-            sample_name,
-            &mut ref_cache,
-        );
         stream.finish(&mut |mut rec| {
             crate::region_vcf_emit::format_info_like_gatk(&mut rec);
             emit(rec)

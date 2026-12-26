@@ -66,11 +66,16 @@ which is now the only genotyping path. The strict emit filter, the haplotype-dif
 | C8 | Assembly graph size caps (`assembly_graph_too_bushy`, `MAX_ASSEMBLY_GRAPH_*`) skipped k-best on large graphs | GATK has no caps. Measured without them (GIAB 51786629387 vs 51786535799, same base): SNP/INDEL TP/FN/FP unchanged, java-only records 513 → 167, rust-only 88 → 131, identical records 90.467% → 90.498%; Rust CPU +11%, no job failed |
 | – | Non-exact dangling-branch recovery (retry walks, ASM-1 suffix rescue at `matchingSuffix == 0`, spine-boost edge weight, `DanglingMergeHaplotype`) | `mergeDanglingTail` / `mergeDanglingHead`: one pass, `addEdge` weight 1, `matchingSuffix == 0` → no merge |
 
+## Removed (2026-12-26)
+
+| # | Component | GATK equivalent |
+|---|---|---|
+| C19 | gVCF reference-confidence bands from the P12 interval (`compatibility/`, `ref_confidence.rs`, `reference_vcf_emit.rs`, `gvcf_writer.rs`, the old block builders in `genotyping.rs`) | `ReferenceConfidenceModel.calculateRefConfidence` + `GVCFBlockCombiner` (`reference_confidence_model.rs`, `gvcf_pipeline.rs`) |
+
 ## Active, still to replace
 
 | # | Component | Where | What it does | GATK equivalent | Status |
 |---|---|---|---|---|---|
-| C19 | gVCF reference-confidence bands from the P12 interval (`compatibility/p12_constants.rs`, `compatibility/java_hc_site_semantics.rs`, the P12 branches in `ref_confidence.rs` / `reference_vcf_emit.rs`) | gVCF mode only | Java-oracle gradation bands instead of `ReferenceConfidenceModel` | `ReferenceConfidenceModel.calculateRefConfidence` | quarantined (`pub(crate)`, not used by the VCF path); needs a faithful RCM port + Java gVCF comparison |
 
 ## Log
 
