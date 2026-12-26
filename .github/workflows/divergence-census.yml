@@ -204,6 +204,16 @@ jobs:
                 --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
             fi
+            # Shared-RNG state before each active region's callRegion, Java vs gatk-rs.
+            bash scripts/parity/run_hc_full_parity_java_dump.sh rng-checkpoints "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
+              2> "${d}/java_rng.err" | grep '^rng' > "${d}/java_rng.tsv" || true
+            GATK_RS_RNG_CHECKPOINTS=1 ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust_rng.vcf" \
+              -L "${region}" 2>&1 >/dev/null | grep '^rng' > "${d}/rust_rng.tsv" || true
+            {
+              echo "--- ${fx}: rng checkpoints java $(wc -l < "${d}/java_rng.tsv") rust $(wc -l < "${d}/rust_rng.tsv") ---"
+              diff "${d}/java_rng.tsv" "${d}/rust_rng.tsv" | head -n 6 || true
+              [[ -s "${d}/java_rng.tsv" ]] || { echo "java rng dump empty:"; tail -n 3 "${d}/java_rng.err"; }
+            } >> fixtures/genotyper_debug.txt
             python3 scripts/parity/giab/genotyper_debug_compare.py --java "${d}/java.gtdebug.txt" \
               --rust "${d}/rust.gtdebug.txt" --fixture "${fx}" >> fixtures/genotyper_debug.txt \
               || echo "genotyper debug compare failed: ${fx}"

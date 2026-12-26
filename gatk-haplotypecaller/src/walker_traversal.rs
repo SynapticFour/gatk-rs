@@ -354,7 +354,15 @@ pub fn for_each_assembly_region_interleaved(
             )?;
             region_index = first_index;
             let mut boundaries = std::collections::HashMap::new();
+            let mut spans: Vec<(usize, String, u64, u64, bool)> = Vec::new();
             while let Some(mut region) = iter.next_region()? {
+                spans.push((
+                    region_index,
+                    region.contig.to_string(),
+                    region.start.get(),
+                    region.end.get(),
+                    region.is_active,
+                ));
                 iter.clear_previous_region_reads();
                 let boundary = match (&geometry, iter.last_poll_locus()) {
                     (Some(g), Some(p)) => g.boundary_for_poll_locus(p),
@@ -365,16 +373,38 @@ pub fn for_each_assembly_region_interleaved(
                 iter.commit_previous_region_reads(std::mem::take(&mut region.reads));
                 region_index += 1;
             }
-            let draws: Vec<RegionDraws> = sink
-                .shard_qd_draws()?
-                .into_iter()
+            let qd_pairs = sink.shard_qd_draws()?;
+            let draws: Vec<RegionDraws> = qd_pairs
+                .iter()
                 .map(|(idx, qd)| RegionDraws {
-                    boundary: boundaries.get(&idx).copied().flatten(),
-                    qd,
+                    boundary: boundaries.get(idx).copied().flatten(),
+                    qd: qd.clone(),
                 })
                 .collect();
             let replay = simulate_shard_draws(&rng0, &groups, cap, &draws);
             let settled = replay.selection == selection;
+            if (settled || attempt + 1 == MAX_SHARD_ATTEMPTS)
+                && std::env::var_os("GATK_RS_RNG_CHECKPOINTS").is_some()
+            {
+                let qd_by_index: std::collections::HashMap<usize, &Vec<f64>> =
+                    qd_pairs.iter().map(|(i, q)| (*i, q)).collect();
+                let all: Vec<RegionDraws> = spans
+                    .iter()
+                    .map(|(idx, ..)| RegionDraws {
+                        boundary: boundaries.get(idx).copied().flatten(),
+                        qd: qd_by_index
+                            .get(idx)
+                            .map(|v| (*v).clone())
+                            .unwrap_or_default(),
+                    })
+                    .collect();
+                let cps = crate::rng_interleave::shard_checkpoints(&rng0, &groups, cap, &all);
+                for ((_, contig, start, end, active), (seed, spare)) in spans.iter().zip(cps) {
+                    if *active {
+                        eprintln!("rng\t{contig}\t{start}\t{end}\t{seed}\t{spare}");
+                    }
+                }
+            }
             if settled || attempt + 1 == MAX_SHARD_ATTEMPTS {
                 if !settled {
                     eprintln!(

@@ -181,6 +181,31 @@ pub fn simulate_shard_draws(
     }
 }
 
+/// Generator state before each region's QD draws in the replayed order (diagnostics:
+/// `GATK_RS_RNG_CHECKPOINTS`, compared with Java's `Random` state before `callRegion`).
+pub fn shard_checkpoints(
+    rng: &GatkJavaRng,
+    groups: &[HighDepthStart],
+    cap: usize,
+    regions: &[RegionDraws],
+) -> Vec<(u64, bool)> {
+    let mut rng = rng.clone();
+    let mut out = Vec::with_capacity(regions.len());
+    let mut gi = 0;
+    for region in regions {
+        while gi < groups.len() && region.boundary.is_none_or(|b| groups[gi].start_1based <= b) {
+            let g = &groups[gi];
+            let _ = reservoir_draw(g.end - g.begin, cap, &mut rng);
+            gi += 1;
+        }
+        out.push(rng.debug_state());
+        for _ in &region.qd {
+            let _ = rng.next_gaussian();
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

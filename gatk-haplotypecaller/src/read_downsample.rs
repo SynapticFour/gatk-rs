@@ -49,6 +49,11 @@ impl GatkJavaRng {
         }
     }
 
+    /// `(Random.seed, haveNextNextGaussian)`: the generator state, for draw-order diagnostics.
+    pub fn debug_state(&self) -> (u64, bool) {
+        (self.seed, self.next_gaussian_spare.is_some())
+    }
+
     fn next(&mut self, bits: u32) -> u32 {
         const MULTIPLIER: u64 = 0x5DEECE66D;
         const ADDEND: u64 = 0xB;
