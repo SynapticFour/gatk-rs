@@ -118,6 +118,7 @@ fn with_tls_ref_cache<T>(
 }
 
 /// Owned per-region emission batch (Send) for parallel Active-Region processing.
+#[derive(Clone)]
 struct RegionEmitBatch {
     region_index: usize,
     contig: String,
@@ -667,6 +668,9 @@ fn assembly_region_variant_records(
                 staged: Vec::new(),
                 records: &mut records,
                 seen: &mut seen,
+                keys: std::collections::HashMap::new(),
+                attempt: Vec::new(),
+                cache: std::collections::HashMap::new(),
             };
             crate::walker_traversal::for_each_assembly_region_interleaved(
                 &dict,
@@ -904,6 +908,45 @@ where
     staged: Vec<(usize, VcfRecord, bool)>,
     records: &'a mut Vec<VcfRecord>,
     seen: &'a mut std::collections::BTreeSet<(String, u64, String, String)>,
+    /// Region identity of this attempt by region index.
+    keys: std::collections::HashMap<usize, RegionCacheKey>,
+    /// This attempt's finished batches (records intact), kept for a re-walk.
+    attempt: Vec<RegionEmitBatch>,
+    /// Results of the previous attempt: a re-walk reuses every region whose span and
+    /// reads are unchanged (callRegion is deterministic in them).
+    cache: std::collections::HashMap<RegionCacheKey, RegionEmitBatch>,
+}
+
+/// Span, activity and read identity (shared record pointers) of one region.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct RegionCacheKey {
+    contig: String,
+    span: (u64, u64, u64, u64),
+    is_active: bool,
+    reads: u64,
+    n_reads: usize,
+}
+
+impl RegionCacheKey {
+    fn of(region: &AssemblyRegion) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for r in &region.reads {
+            (std::sync::Arc::as_ptr(r) as usize).hash(&mut h);
+        }
+        Self {
+            contig: region.contig.clone(),
+            span: (
+                region.start.get(),
+                region.end.get(),
+                region.extended_start.get(),
+                region.extended_end.get(),
+            ),
+            is_active: region.is_active,
+            reads: h.finish(),
+            n_reads: region.reads.len(),
+        }
+    }
 }
 
 impl<P> VcfShardSink<'_, P>
@@ -942,6 +985,14 @@ where
     P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
 {
     fn region(&mut self, region_index: usize, region: &mut AssemblyRegion) -> GatkResult<()> {
+        let key = RegionCacheKey::of(region);
+        if let Some(mut batch) = self.cache.remove(&key) {
+            batch.region_index = region_index;
+            self.keys.insert(region_index, key);
+            self.shard_batches.push(batch);
+            return Ok(());
+        }
+        self.keys.insert(region_index, key);
         // Deep regions run alone so Peak-RSS stays near one region + shard.
         if region.reads.len() >= self.large_region_reads {
             self.flush()?;
@@ -958,6 +1009,7 @@ where
 
     fn shard_qd_draws(&mut self) -> GatkResult<Vec<(usize, Vec<f64>)>> {
         self.flush()?;
+        self.attempt = self.shard_batches.clone();
         let mut batches = std::mem::take(&mut self.shard_batches);
         batches.sort_by(|a, b| {
             a.contig
@@ -1010,6 +1062,9 @@ where
             self.seen.insert(vcf_dedupe_key(&rec));
             self.records.push(rec);
         }
+        self.keys.clear();
+        self.attempt.clear();
+        self.cache.clear();
         Ok(())
     }
 
@@ -1017,6 +1072,13 @@ where
         self.pending.clear();
         self.shard_batches.clear();
         self.staged.clear();
+        self.cache.clear();
+        for batch in std::mem::take(&mut self.attempt) {
+            if let Some(key) = self.keys.get(&batch.region_index) {
+                self.cache.insert(key.clone(), batch);
+            }
+        }
+        self.keys.clear();
     }
 }
 

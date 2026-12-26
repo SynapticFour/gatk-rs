@@ -273,7 +273,7 @@ pub trait InterleavedRegionSink {
 }
 
 /// Upper bound on walks per shard while the downsampling selection settles.
-const MAX_SHARD_ATTEMPTS: usize = 6;
+const MAX_SHARD_ATTEMPTS: usize = 64;
 
 /// [`for_each_assembly_region`] with Java's single `Utils.getRandomGenerator()` order
 /// ([`crate::rng_interleave`]): positional downsampling and `fixTooHighQD` draw from one
