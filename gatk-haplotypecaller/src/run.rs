@@ -264,8 +264,11 @@ pub fn run_haplotype_caller(config: &GatkConfig) -> GatkResult<()> {
     if variant_output_enabled {
         // CLONE: needed because owned element into collection.
         header.samples.push(sample_name.clone());
-        if emit_mode == EmitMode::Gvcf {
-            crate::region_vcf_emit::populate_hc_gvcf_header_schema(&mut header);
+        if matches!(emit_mode, EmitMode::Gvcf | EmitMode::BpResolution) {
+            crate::region_vcf_emit::populate_hc_gvcf_header_schema(
+                &mut header,
+                emit_mode == EmitMode::Gvcf,
+            );
         } else {
             // VCF mode: declare INFO/FORMAT used by region emit (hap.py vcfcheck).
             populate_hc_vcf_header_schema(&mut header);

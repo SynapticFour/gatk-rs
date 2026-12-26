@@ -489,7 +489,10 @@ pub fn pileups_over_reference<'a>(
     let n = (end_1based + 1).saturating_sub(start_1based) as usize;
     let mut pileups: Vec<Vec<RcmElement<'a>>> = (0..n).map(|_| Vec::new()).collect();
     let mut order: Vec<usize> = (0..reads.len()).collect();
-    order.sort_by_key(|&i| (reads[i].tid(), reads[i].pos()));
+    // `reads.sort(new ReadCoordinateComparator(readsHeader))` before LocusIteratorByState.
+    order.sort_by(|&a, &b| {
+        crate::assembly_region_finalize::java_read_coordinate_compare(reads[a], reads[b]).cmp(&0)
+    });
     for read_id in order {
         let read = reads[read_id];
         if read.is_unmapped() {

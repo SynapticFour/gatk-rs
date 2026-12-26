@@ -39,7 +39,8 @@ pub const HC_PIPELINE_SCAFFOLD: &str = "scaffold-v1";
 
 /// Header of `-ERC GVCF` output: the HC schema plus the reference-confidence lines
 /// (`ReferenceConfidenceModel.getVCFHeaderLines`, `GVCFWriter` band lines, raw MQ, SB).
-pub fn populate_hc_gvcf_header_schema(header: &mut VcfHeader) {
+/// `gvcf_bands`: the `GVCFWriter` band lines (GVCF; not BP_RESOLUTION).
+pub fn populate_hc_gvcf_header_schema(header: &mut VcfHeader, gvcf_bands: bool) {
     populate_hc_vcf_header_schema(header);
     let int_info = |id: &str, number: &str, ty: &str, desc: &str| InfoField {
         id: id.to_string(),
@@ -107,6 +108,9 @@ pub fn populate_hc_gvcf_header_schema(header: &mut VcfHeader) {
         "ALT".to_string(),
         "<ID=NON_REF,Description=\"Represents any possible alternative allele not already represented at this location by REF and ALT\">".to_string(),
     ));
+    if !gvcf_bands {
+        return;
+    }
     let bands = crate::reference_confidence_model::default_gvcf_gq_bands();
     let mut last = 0;
     for &b in bands.iter().chain(std::iter::once(&100)) {
