@@ -83,10 +83,14 @@ jobs:
           done
           python3 scripts/parity/giab/divergence_census.py --shards "${shards}" --out census "${strat_args[@]}" \
             | tee census/stdout.txt
+          python3 scripts/parity/giab/qd_draw_trace.py --shards "${shards}" --top 40 \
+            | tee census/qd_draws.md
           {
             echo "Run ${RUN_ID}, sample ${SAMPLE}."
             echo
             cat census/census.md
+            echo
+            cat census/qd_draws.md
           } >> "${GITHUB_STEP_SUMMARY}"
           rm -rf census/strat
 
