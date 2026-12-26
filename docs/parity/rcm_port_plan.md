@@ -57,3 +57,9 @@ Measurements (`giab-genomewide.yml emit=gvcf`, HG001 ci-subset):
 |---|---|---|
 | 51922818980 | old P12 path | 0 / 23,071,413 |
 | 51931287480 | RCM port, before phasing and the GQ write cap | 15,823,107 / 16,493,760 (95.93 %); 621,771 GQ (cap), 44,600 PGT/PID/PS (phasing) |
+| 51943505788 | + GQ write cap, phasing | 16,487,647 / 16,493,760 (**99.963 %**); java-only 1,200, rust-only 1,711, field diffs 3,202 |
+
+VCF on the same branch (51944790773, + finalizeRegion `ReadCoordinateComparator` order):
+197,751 / 200,971 (98.398 %, was 98.35 %); java-only 114 (was 144), rust-only 81 (was 86);
+Rust SNP FP 4,155 = Java.
+
