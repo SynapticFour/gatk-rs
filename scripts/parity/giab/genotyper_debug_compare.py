@@ -19,7 +19,9 @@ import sys
 READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
-EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+) .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+DISQ_RE = re.compile(r"^disqualified read: \d+ (\S+) with max likelihood (\S+) and threshold (\S+)")
+LL_RE = re.compile(r"^read-ll: (\S+) (\S+) (\S+)$")
 ROW_RE = re.compile(r"^(\S+)((?: (?:-?[0-9.]+(?:E-?\d+)?|NaN|-Infinity|-inf|inf))+)$")
 
 
@@ -38,12 +40,20 @@ def parse(path):
                 span = line.split(": ", 1)[1].strip()
                 if span in regions:
                     print(f"note: region {span} appears more than once in {path}")
-                cur = regions.setdefault(span, {"reads": {}, "events": {}})
+                cur = regions.setdefault(span, {"reads": {}, "events": {}, "disq": {}, "ll": {}})
                 order.append(span)
                 ev = None
                 in_matrix = False
                 continue
             if cur is None:
+                continue
+            m = DISQ_RE.match(line)
+            if m:
+                cur["disq"][m.group(1)] = (float(m.group(2)), float(m.group(3)))
+                continue
+            m = LL_RE.match(line)
+            if m:
+                cur["ll"][m.group(1)] = (float(m.group(2)), float(m.group(3)))
                 continue
             m = READ_RE.match(line)
             if m:
@@ -138,7 +148,13 @@ def main():
         for n in sorted(jn - rn)[:a.max]:
             print(f"  java-only read {n} {jr['reads'][n]}")
         for n in sorted(rn - jn)[:a.max]:
-            print(f"  rust-only read {n} {rr['reads'][n]}")
+            base = n.split("#")[0]
+            print(f"  rust-only read {n} {rr['reads'][n]} java-disq(max,thr)={jr['disq'].get(base)} "
+                  f"rust(best,thr)={rr['ll'].get(base)}")
+        for n in sorted(jn - rn)[:a.max]:
+            base = n.split("#")[0]
+            if base in rr["disq"]:
+                print(f"  java-kept read {n} rust-disq(best,thr)={rr['disq'][base]}")
         for n in sorted(moved)[:a.max]:
             print(f"  moved {n}: java {jr['reads'][n]} rust {rr['reads'][n]}")
         for n in sorted(recig)[:a.max]:

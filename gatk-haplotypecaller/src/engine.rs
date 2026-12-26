@@ -700,6 +700,13 @@ fn filter_poorly_modeled_region_read_likelihoods<
             java_equiv_keep,
             retain,
         );
+        crate::genotyper_debug::read_disqualification(
+            rec.qname(),
+            read_idx,
+            best_ll,
+            threshold,
+            retain,
+        );
         if retain {
             keep[read_idx] = true;
         }

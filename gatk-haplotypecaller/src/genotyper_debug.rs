@@ -26,6 +26,32 @@ fn sink() -> Option<&'static Mutex<std::fs::File>> {
 
 thread_local! {
     static BUF: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Lines produced before the region block starts (PairHMM read disqualification).
+    static PENDING: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Java `AlleleLikelihoods.filterPoorlyModeledEvidence` debug line for a dropped read, plus a
+/// gatk-rs-only `read-ll:` line for every scored read (best log10 likelihood and threshold).
+pub(crate) fn read_disqualification(
+    name: &[u8],
+    idx: usize,
+    best: f64,
+    threshold: f64,
+    kept: bool,
+) {
+    if !enabled() {
+        return;
+    }
+    let name = String::from_utf8_lossy(name);
+    PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        if !kept {
+            p.push_str(&format!(
+                "disqualified read: {idx} {name} with max likelihood {best} and threshold {threshold}\n"
+            ));
+        }
+        p.push_str(&format!("read-ll: {name} {best} {threshold}\n"));
+    });
 }
 
 pub(crate) fn enabled() -> bool {
@@ -56,6 +82,7 @@ pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[&Record]
         return;
     }
     let mut s = format!("assemblyRegion: {contig}:{start}-{end}\n");
+    s.push_str(&PENDING.with(|p| std::mem::take(&mut *p.borrow_mut())));
     for (i, r) in reads.iter().enumerate() {
         let (us, ue) = unclipped(r);
         s.push_str(&format!(
