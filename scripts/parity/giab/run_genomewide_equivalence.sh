@@ -206,6 +206,18 @@ time_backend="$(giab_time_backend)"
 echo "[giab] time_backend=${time_backend}"
 
 overall_gate=0
+# GIAB_EMIT=gvcf: both engines write gVCF (Java -ERC GVCF, gatk-rs --output-mode GVCF);
+# scored by the record-level diff only (hap.py does not apply).
+emit="${GIAB_EMIT:-vcf}"
+emit_java_args=()
+emit_rust_args=()
+ratchet_suffix=""
+if [[ "${emit}" == "gvcf" ]]; then
+  emit_java_args=(-ERC GVCF)
+  emit_rust_args=(--output-mode GVCF)
+  ratchet_suffix="-gvcf"
+  skip_equiv_engine=1
+fi
 summary_jsonl="${out_root}/samples.jsonl"
 if [[ "${phase}" != "hc" ]]; then
   : > "${summary_jsonl}"
@@ -303,17 +315,17 @@ for sample in "$@"; do
         run_timed "java-hc-${sample}-${shard_name}" "${time_log}" \
           java -Xmx4g -jar "${java_jar}" HaplotypeCaller \
             -R "${ref}" -I "${bam_path}" -O "${out_vcf}" --verbosity ERROR \
-            --native-pair-hmm-threads "${threads}" "${l_args[@]}"
+            --native-pair-hmm-threads "${threads}" "${emit_java_args[@]}" "${l_args[@]}"
       elif [[ -n "${java_bin}" ]]; then
         run_timed "java-hc-${sample}-${shard_name}" "${time_log}" \
           "${java_bin}" HaplotypeCaller \
             -R "${ref}" -I "${bam_path}" -O "${out_vcf}" --verbosity ERROR \
-            --native-pair-hmm-threads "${threads}" "${l_args[@]}"
+            --native-pair-hmm-threads "${threads}" "${emit_java_args[@]}" "${l_args[@]}"
       elif command -v gatk >/dev/null 2>&1; then
         run_timed "java-hc-${sample}-${shard_name}" "${time_log}" \
           gatk HaplotypeCaller \
             -R "${ref}" -I "${bam_path}" -O "${out_vcf}" --verbosity ERROR \
-            --native-pair-hmm-threads "${threads}" "${l_args[@]}"
+            --native-pair-hmm-threads "${threads}" "${emit_java_args[@]}" "${l_args[@]}"
       else
         # shellcheck source=../lib_pinned_gatk.sh
         source "${repo_root}/scripts/parity/lib_pinned_gatk.sh"
@@ -324,13 +336,13 @@ for sample in "$@"; do
             -v "${repo_root}:${repo_root}" -w "${repo_root}" \
             "${img}" gatk HaplotypeCaller \
             -R "${ref}" -I "${bam_path}" -O "${out_vcf}" --verbosity ERROR \
-            --native-pair-hmm-threads "${threads}" "${l_args[@]}"
+            --native-pair-hmm-threads "${threads}" "${emit_java_args[@]}" "${l_args[@]}"
       fi
     else
       run_timed "rust-hc-${sample}-${shard_name}" "${time_log}" \
         env RAYON_NUM_THREADS="${threads}" \
         "${rust_bin}" HaplotypeCaller \
-          -R "${ref}" -I "${bam_path}" -O "${out_vcf}" "${l_args[@]}"
+          -R "${ref}" -I "${bam_path}" -O "${out_vcf}" "${emit_rust_args[@]}" "${l_args[@]}"
     fi
   }
 
@@ -414,7 +426,7 @@ for sample in "$@"; do
   python3 "${repo_root}/scripts/parity/vcf_record_diff.py" "${java_vcf}" "${rust_vcf}" \
     --json "${sdir}/record_diff.json" --examples 8 \
     --ratchet "${repo_root}/docs/parity/record_identity_ratchet.json" \
-    --ratchet-key "${mode}-${sample}" || record_diff_rc=$?
+    --ratchet-key "${mode}-${sample}${ratchet_suffix}" || record_diff_rc=$?
   if [[ "${record_diff_rc}" -ne 0 ]]; then
     echo "[giab] record-level identity ratchet failed for ${sample} (${mode})" >&2
     overall_gate=1
