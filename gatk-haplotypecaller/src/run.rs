@@ -25,7 +25,7 @@ use crate::walker::GATK_DEFAULT_ASSEMBLY_REGION_PADDING;
 use crate::walker_apply::{call_disposition, AssemblyRegionCallDisposition};
 use crate::walker_traversal::{for_each_assembly_region, WalkerTraversalConfig};
 use gatk_common::{GatkConfig, GatkError, GatkResult, HaplotypeCallerConfig};
-use gatk_core::io::vcf::{Contig, VcfHeader, VcfRecord, VcfWriter};
+use gatk_core::io::vcf::{Contig, InfoValue, VcfHeader, VcfRecord, VcfWriter};
 use gatk_core::reference::{
     intervals_for_haplotype_caller, ReferenceWindowCache, SequenceDictionary,
 };
@@ -580,7 +580,6 @@ fn assembly_region_variant_records(
         // H2-5: each `-I` BAM is traversed independently; variant rows are merged.
         // Bound in-flight regions to the Rayon pool size so Peak-RSS cannot grow with
         // interval length × region read sets (the 2 Mb / ~60 GiB failure mode).
-        // Merge each flush into `records` immediately — do not retain all interval batches.
         let large_region_reads = crate::runtime_config::large_region_reads_sequential(
             LARGE_REGION_READS_SEQUENTIAL_DEFAULT,
         );
@@ -596,22 +595,13 @@ fn assembly_region_variant_records(
             let ref_path = reference_fasta.to_path_buf();
             let bam_path_owned = bam_path.to_path_buf();
             let sample = sample_name.to_string();
-            let mut pending: Vec<(usize, AssemblyRegion)> = Vec::with_capacity(batch_limit);
             let sequential = batch_limit == 1;
             // Phase C: share HeaderView across sequential regions (no per-region BAM reopen).
             let header_seq = sequential.then(|| owned_bam_header(&bam_reader));
-
-            let flush_batch =
-                |pending: &mut Vec<(usize, AssemblyRegion)>,
-                 records: &mut Vec<VcfRecord>,
-                 seen: &mut std::collections::BTreeSet<(String, u64, String, String)>,
-                 ref_cache: &mut ReferenceWindowCache|
-                 -> GatkResult<()> {
-                    if pending.is_empty() {
-                        return Ok(());
-                    }
-                    let chunk = std::mem::take(pending);
-                    let mut batches: Vec<RegionEmitBatch> = if sequential {
+            let ref_cache_cell = &mut ref_cache;
+            let process =
+                |chunk: Vec<(usize, AssemblyRegion)>| -> GatkResult<Vec<RegionEmitBatch>> {
+                    if sequential {
                         let header = header_seq.as_ref().ok_or_else(|| {
                             GatkError::generic("sequential HC missing shared BAM header")
                         })?;
@@ -628,102 +618,65 @@ fn assembly_region_variant_records(
                                 stand_emit_confidence,
                                 emit_mode,
                                 ref_confidence_config,
-                                ref_cache,
+                                ref_cache_cell,
                                 &sample,
                             )?;
                             release_region_tls_scratch();
                             out.push(batch);
                         }
-                        out
-                    } else {
-                        let out = chunk
-                            .into_par_iter()
-                            .map(|(region_index, mut region)| {
-                                let header = tls_bam_header(&bam_path_owned)?;
-                                with_tls_ref_cache(&ref_path, |local_cache| {
-                                    let batch = process_one_region_vcf(
-                                        region_index,
-                                        &mut region,
-                                        &header,
-                                        &dict,
-                                        &ref_path,
-                                        &args,
-                                        *read_filters,
-                                        stand_emit_confidence,
-                                        emit_mode,
-                                        ref_confidence_config,
-                                        local_cache,
-                                        &sample,
-                                    )?;
-                                    release_region_tls_scratch();
-                                    Ok(batch)
-                                })
+                        return Ok(out);
+                    }
+                    let out = chunk
+                        .into_par_iter()
+                        .map(|(region_index, mut region)| {
+                            let header = tls_bam_header(&bam_path_owned)?;
+                            with_tls_ref_cache(&ref_path, |local_cache| {
+                                let batch = process_one_region_vcf(
+                                    region_index,
+                                    &mut region,
+                                    &header,
+                                    &dict,
+                                    &ref_path,
+                                    &args,
+                                    *read_filters,
+                                    stand_emit_confidence,
+                                    emit_mode,
+                                    ref_confidence_config,
+                                    local_cache,
+                                    &sample,
+                                )?;
+                                release_region_tls_scratch();
+                                Ok(batch)
                             })
-                            .collect::<GatkResult<Vec<_>>>()?;
-                        // Post-wave barrier / TLS release (observe-only sync cost).
-                        {
-                            let _sync =
-                                crate::hc_profile::begin(crate::hc_profile::Stage::Synchronization);
-                            release_region_tls_scratch_all_threads();
-                        }
-                        out
-                    };
-                    merge_region_emit_batches(&mut batches, records, seen);
-                    Ok(())
+                        })
+                        .collect::<GatkResult<Vec<_>>>()?;
+                    // Post-wave barrier / TLS release (observe-only sync cost).
+                    {
+                        let _sync =
+                            crate::hc_profile::begin(crate::hc_profile::Stage::Synchronization);
+                        release_region_tls_scratch_all_threads();
+                    }
+                    Ok(out)
                 };
-
-            for_each_assembly_region(
+            let mut sink = VcfShardSink {
+                process,
+                pending: Vec::with_capacity(batch_limit),
+                batch_limit,
+                large_region_reads,
+                shard_batches: Vec::new(),
+                staged: Vec::new(),
+                records: &mut records,
+                seen: &mut seen,
+            };
+            crate::walker_traversal::for_each_assembly_region_interleaved(
                 &dict,
                 interval_specs,
                 reference_fasta,
                 bam_path,
                 read_filters,
                 &cfg,
-                |region_index, region| {
-                    // Sequential: process in place so previous-region Arc pin stays cleared
-                    // during callRegion (for_each commits reads after this returns).
-                    if sequential {
-                        let header = header_seq.as_ref().ok_or_else(|| {
-                            GatkError::generic("sequential HC missing shared BAM header")
-                        })?;
-                        let batch = process_one_region_vcf(
-                            region_index,
-                            region,
-                            header,
-                            &dict,
-                            &ref_path,
-                            &args,
-                            *read_filters,
-                            stand_emit_confidence,
-                            emit_mode,
-                            ref_confidence_config,
-                            &mut ref_cache,
-                            &sample,
-                        )?;
-                        release_region_tls_scratch();
-                        merge_region_emit_batches(&mut vec![batch], &mut records, &mut seen);
-                        return Ok(());
-                    }
-                    // Deep regions: flush any pending peers first, then process alone so
-                    // Peak-RSS stays near one region + shard (not N × read sets).
-                    if region.reads.len() >= large_region_reads {
-                        flush_batch(&mut pending, &mut records, &mut seen, &mut ref_cache)?;
-                        pending.push((region_index, region.clone()));
-                        flush_batch(&mut pending, &mut records, &mut seen, &mut ref_cache)?;
-                        // Do not clear `region.reads` here — `for_each_assembly_region` commits
-                        // them into previous-region reuse after this callback returns. Clearing
-                        // starved later fills (detach-on-fill already emptied `all_records`).
-                        return Ok(());
-                    }
-                    pending.push((region_index, region.clone()));
-                    // Leave `region.reads` for previous-region commit (Arc-shared with pending).
-                    if pending.len() >= batch_limit {
-                        flush_batch(&mut pending, &mut records, &mut seen, &mut ref_cache)?;
-                    }
-                    Ok(())
-                },
+                &mut sink,
             )?;
-            flush_batch(&mut pending, &mut records, &mut seen, &mut ref_cache)?;
         }
     }
 
@@ -935,6 +888,138 @@ fn strip_region_payloads(region: &mut AssemblyRegion) {
 }
 
 /// Deterministic merge: sort batches by genomic position / region_index, then global dedup.
+/// VCF-mode receiver for [`crate::walker_traversal::for_each_assembly_region_interleaved`]:
+/// regions run in bounded parallel batches; a shard's records wait until the driver has
+/// replayed Java's shared-RNG order and hands over the `fixTooHighQD` values.
+struct VcfShardSink<'a, P>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
+{
+    process: P,
+    pending: Vec<(usize, AssemblyRegion)>,
+    batch_limit: usize,
+    large_region_reads: usize,
+    shard_batches: Vec<RegionEmitBatch>,
+    /// Deduped records of the shard attempt in emit order: (region index, record, draws QD).
+    staged: Vec<(usize, VcfRecord, bool)>,
+    records: &'a mut Vec<VcfRecord>,
+    seen: &'a mut std::collections::BTreeSet<(String, u64, String, String)>,
+}
+
+impl<P> VcfShardSink<'_, P>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
+{
+    fn flush(&mut self) -> GatkResult<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let chunk = std::mem::take(&mut self.pending);
+        let out = (self.process)(chunk)?;
+        self.shard_batches.extend(out);
+        Ok(())
+    }
+}
+
+fn vcf_dedupe_key(rec: &VcfRecord) -> (String, u64, String, String) {
+    (
+        rec.chromosome.clone(),
+        rec.position,
+        rec.reference.clone(),
+        rec.alternate.first().cloned().unwrap_or_default(),
+    )
+}
+
+fn raw_qd(rec: &VcfRecord) -> Option<f64> {
+    rec.info.iter().find_map(|iv| match iv {
+        InfoValue::Float(key, vals) if key == "QD" => vals.first().copied(),
+        _ => None,
+    })
+}
+
+impl<P> crate::walker_traversal::InterleavedRegionSink for VcfShardSink<'_, P>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
+{
+    fn region(&mut self, region_index: usize, region: &mut AssemblyRegion) -> GatkResult<()> {
+        // Deep regions run alone so Peak-RSS stays near one region + shard.
+        if region.reads.len() >= self.large_region_reads {
+            self.flush()?;
+            self.pending.push((region_index, region.clone()));
+            return self.flush();
+        }
+        // Leave `region.reads` for previous-region commit (Arc-shared with pending).
+        self.pending.push((region_index, region.clone()));
+        if self.pending.len() >= self.batch_limit {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn shard_qd_draws(&mut self) -> GatkResult<Vec<(usize, Vec<f64>)>> {
+        self.flush()?;
+        let mut batches = std::mem::take(&mut self.shard_batches);
+        batches.sort_by(|a, b| {
+            a.contig
+                .cmp(&b.contig)
+                .then(a.start.cmp(&b.start))
+                .then(a.region_index.cmp(&b.region_index))
+        });
+        self.staged.clear();
+        let mut local = std::collections::BTreeSet::new();
+        let mut draws: Vec<(usize, Vec<f64>)> = Vec::new();
+        for batch in batches.iter_mut() {
+            for rec in std::mem::take(&mut batch.records) {
+                let key = vcf_dedupe_key(&rec);
+                if self.seen.contains(&key) || !local.insert(key) {
+                    continue;
+                }
+                let qd = raw_qd(&rec).filter(|&q| {
+                    q >= crate::annotator::plugins::qual_by_depth::MAX_QD_BEFORE_FIXING
+                });
+                if let Some(q) = qd {
+                    match draws.last_mut() {
+                        Some((idx, v)) if *idx == batch.region_index => v.push(q),
+                        _ => draws.push((batch.region_index, vec![q])),
+                    }
+                }
+                self.staged.push((batch.region_index, rec, qd.is_some()));
+            }
+        }
+        Ok(draws)
+    }
+
+    fn commit_shard(&mut self, jittered: Vec<Vec<f64>>) -> GatkResult<()> {
+        let mut values = jittered.into_iter().flatten();
+        for (_, mut rec, draws) in std::mem::take(&mut self.staged) {
+            if draws {
+                let v = values
+                    .next()
+                    .ok_or_else(|| GatkError::generic("fixTooHighQD replay is short"))?;
+                for iv in &mut rec.info {
+                    if let InfoValue::Float(key, vals) = iv {
+                        if key == "QD" {
+                            if let Some(q) = vals.first_mut() {
+                                *q = v;
+                            }
+                        }
+                    }
+                }
+            }
+            crate::region_vcf_emit::format_info_like_gatk(&mut rec);
+            self.seen.insert(vcf_dedupe_key(&rec));
+            self.records.push(rec);
+        }
+        Ok(())
+    }
+
+    fn discard_shard(&mut self) {
+        self.pending.clear();
+        self.shard_batches.clear();
+        self.staged.clear();
+    }
+}
+
 fn merge_region_emit_batches(
     batches: &mut [RegionEmitBatch],
     records: &mut Vec<VcfRecord>,

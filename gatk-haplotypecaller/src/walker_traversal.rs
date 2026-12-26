@@ -255,6 +255,144 @@ where
     Ok(())
 }
 
+/// Receiver of one shard's regions for [`for_each_assembly_region_interleaved`].
+///
+/// A shard may be walked more than once: each attempt hands over its regions, then either
+/// [`Self::commit_shard`] or [`Self::discard_shard`] is called.
+pub trait InterleavedRegionSink {
+    /// One region of the current shard attempt.
+    fn region(&mut self, region_index: usize, region: &mut AssemblyRegion) -> GatkResult<()>;
+    /// Every region of the attempt has been handed over. Finish them and return, for each
+    /// region with QD draws, its index and the raw QD values (>= 35) that draw, in emit order.
+    fn shard_qd_draws(&mut self) -> GatkResult<Vec<(usize, Vec<f64>)>>;
+    /// Keep the attempt; `jittered[i]` replaces the values of entry `i` of
+    /// [`Self::shard_qd_draws`].
+    fn commit_shard(&mut self, jittered: Vec<Vec<f64>>) -> GatkResult<()>;
+    /// Drop the attempt; the shard is walked again with another downsampling selection.
+    fn discard_shard(&mut self);
+}
+
+/// Upper bound on walks per shard while the downsampling selection settles.
+const MAX_SHARD_ATTEMPTS: usize = 6;
+
+/// [`for_each_assembly_region`] with Java's single `Utils.getRandomGenerator()` order
+/// ([`crate::rng_interleave`]): positional downsampling and `fixTooHighQD` draw from one
+/// stream, interleaved as GATK's lazy read pull does. A shard is walked with a guessed
+/// selection for its high-depth starts, its draws are replayed in Java order, and the walk
+/// is repeated with the replayed selection until both agree.
+pub fn for_each_assembly_region_interleaved(
+    dictionary: &SequenceDictionary,
+    interval_specs: &[IntervalSpec],
+    reference_fasta: &Path,
+    alignment_path: &Path,
+    read_filters: &ReadFilterParams,
+    cfg: &WalkerTraversalConfig,
+    sink: &mut dyn InterleavedRegionSink,
+) -> GatkResult<()> {
+    use crate::annotator::plugins::qual_by_depth::with_process_qd_rng;
+    use crate::read_downsample::{apply_downsample_selection, high_depth_starts};
+    use crate::rng_interleave::{
+        selection_without_qd, simulate_shard_draws, RegionDraws, ShardDrawGeometry,
+    };
+
+    let read_shards = make_read_shards(dictionary, interval_specs, cfg.assembly_region_padding)?;
+    let mut iterator_cfg = cfg.iterator.clone();
+    iterator_cfg.force_active = cfg.force_active;
+    iterator_cfg.feature_sources = cfg.feature_sources.clone();
+    iterator_cfg.track_pileups = cfg.track_pileups;
+    let ds = &cfg.shard_pipeline.downsample;
+    let cap = if ds.non_random_downsampling_mode {
+        0
+    } else {
+        ds.max_reads_per_alignment_start as usize
+    };
+    let mut pipeline = cfg.shard_pipeline.clone();
+    if cap > 0 {
+        pipeline.downsample = PositionalDownsamplerConfig::disabled();
+    }
+    let mut region_index = 0usize;
+    for shard in &read_shards {
+        let (header, mut records) =
+            crate::assembly_region_iterator::load_records_for_shard_raw(alignment_path, shard)?;
+        // Filters / transforms draw nothing; with `cap == 0` a non-random downsampler may
+        // still run here (it draws nothing either).
+        with_process_qd_rng(|rng| {
+            apply_shard_read_pipeline(&mut records, Some(&header), read_filters, &pipeline, rng)
+        })?;
+        // The downsampler sees the shard's read stream: reads overlapping its padded spans.
+        records.retain(|r| {
+            shard.padded_spans.iter().any(|&(rs, re)| {
+                crate::read_binding::record_overlaps_closed_interval_1based(
+                    r,
+                    &header,
+                    &shard.contig,
+                    rs,
+                    re,
+                    read_filters,
+                )
+            })
+        });
+        let groups = if cap > 0 {
+            high_depth_starts(&records, &header, cap)
+        } else {
+            Vec::new()
+        };
+        let geometry = (!groups.is_empty()).then(|| ShardDrawGeometry::from_records(&records));
+        let rng0 = with_process_qd_rng(|rng| rng.clone());
+        let mut selection = selection_without_qd(&rng0, &groups, cap);
+        let first_index = region_index;
+        for attempt in 0..MAX_SHARD_ATTEMPTS {
+            let shard_records = apply_downsample_selection(records.clone(), &groups, &selection);
+            let mut iter = AssemblyRegionIterator::try_new(
+                shard,
+                dictionary,
+                reference_fasta,
+                shard_records,
+                header.clone(),
+                *read_filters,
+                iterator_cfg.clone(),
+            )?;
+            region_index = first_index;
+            let mut boundaries = std::collections::HashMap::new();
+            while let Some(mut region) = iter.next_region()? {
+                iter.clear_previous_region_reads();
+                let boundary = match (&geometry, iter.last_poll_locus()) {
+                    (Some(g), Some(p)) => g.boundary_for_poll_locus(p),
+                    _ => None,
+                };
+                boundaries.insert(region_index, boundary);
+                sink.region(region_index, &mut region)?;
+                iter.commit_previous_region_reads(std::mem::take(&mut region.reads));
+                region_index += 1;
+            }
+            let draws: Vec<RegionDraws> = sink
+                .shard_qd_draws()?
+                .into_iter()
+                .map(|(idx, qd)| RegionDraws {
+                    boundary: boundaries.get(&idx).copied().flatten(),
+                    qd,
+                })
+                .collect();
+            let replay = simulate_shard_draws(&rng0, &groups, cap, &draws);
+            let settled = replay.selection == selection;
+            if settled || attempt + 1 == MAX_SHARD_ATTEMPTS {
+                if !settled {
+                    eprintln!(
+                        "gatk-rs: downsampling selection for {}:{:?} did not settle after {} walks",
+                        shard.contig, shard.padded_spans, MAX_SHARD_ATTEMPTS
+                    );
+                }
+                sink.commit_shard(replay.jittered_qd)?;
+                with_process_qd_rng(|rng| *rng = replay.rng_after);
+                break;
+            }
+            sink.discard_shard();
+            selection = replay.selection;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

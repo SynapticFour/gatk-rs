@@ -682,11 +682,11 @@ fn java_finalize_mq(rms: f64) -> f64 {
 /// `addEvidence(overlappingFilteredReads, 0)`. Reads already remaining in the
 /// post-filter matrix are not double-counted. INFO DP may exceed FORMAT DP.
 pub fn coverage_evidence_count(
-    reads: &[SharedBamRecord],
+    _reads: &[SharedBamRecord],
     likelihoods: &[RegionReadLikelihood],
-    start_1based: u64,
-    end_1based: u64,
-    margin: i32,
+    _start_1based: u64,
+    _end_1based: u64,
+    _margin: i32,
 ) -> i32 {
     let mut seen = BTreeSet::new();
     for cell in likelihoods {
@@ -700,11 +700,11 @@ pub fn coverage_evidence_count(
 fn mq_rms_of_sample_evidence(
     reads: &[SharedBamRecord],
     likelihoods: &[RegionReadLikelihood],
-    start_1based: u64,
-    end_1based: u64,
-    margin: i32,
+    _start_1based: u64,
+    _end_1based: u64,
+    _margin: i32,
 ) -> f64 {
-    let mut mqs = rms_mapping_quality_sample_mapqs(reads, likelihoods);
+    let mqs = rms_mapping_quality_sample_mapqs(reads, likelihoods);
     match rms_mapping_quality_raw(&mqs) {
         Some((_, _, rms)) => java_finalize_mq(rms),
         None => 0.0,
