@@ -1,6 +1,6 @@
 //! GATK `ReadThreadingAssembler` production path on [`crate::assembly::AssemblyGraph`].
 
-use crate::alignment::{calculate_haplotype_cigar_for_assembly_with_offset, SwParameters};
+use crate::alignment::SwParameters;
 use crate::assembly::{
     AssemblyGraph, AssemblyGraphParams, AssemblyGraphPruningParams, AssemblyRead,
 };
@@ -1285,24 +1285,50 @@ pub fn extract_haplotypes_from_kbest_paths(
         h.score = path.score;
         h.kmer_size = graph.kmer_size;
 
-        let Some(assy) = calculate_haplotype_cigar_for_assembly_with_offset(
+        // GATK 4.4 `findBestPaths`: SOFTCLIP cigar; a path whose SOFTCLIP alignment does not span
+        // the reference is dropped when the INDEL strategy would span it (window too small to
+        // resolve the event), and is an alignment failure otherwise. Every kept haplotype gets
+        // the reference haplotype's `alignmentStartHapwrtRef`.
+        let Some(cigar) = crate::haplotype_cigar::calculate_haplotype_cigar_with_strategy(
             ref_bytes,
             &h.bases,
-            ref_cigar_length,
             sw,
+            crate::smith_waterman::SwOverhangStrategy::SoftClip,
         ) else {
             continue;
         };
-        if path_is_too_divergent_from_reference(&assy.cigar) {
+        if cigar.elements.is_empty() {
+            return Err(gatk_common::GatkError::algorithm(format!(
+                "Smith-Waterman alignment failure. Cigar = {} with reference length 0 but expecting reference length of {ref_cigar_length}",
+                cigar.to_gatk_string()
+            )));
+        }
+        if path_is_too_divergent_from_reference(&cigar) {
             continue;
         }
         if ref_cigar_length >= MIN_HAPLOTYPE_REFERENCE_LENGTH
-            && assy.cigar.reference_length() < MIN_HAPLOTYPE_REFERENCE_LENGTH
+            && cigar.reference_length() < MIN_HAPLOTYPE_REFERENCE_LENGTH
         {
             continue;
         }
-        h.cigar = Some(assy.cigar);
-        h.alignment_start_hap_wrt_ref = assy.alignment_start_hap_wrt_ref;
+        if cigar.reference_length() != ref_cigar_length {
+            let indel = crate::haplotype_cigar::calculate_haplotype_cigar_with_strategy(
+                ref_bytes,
+                &h.bases,
+                sw,
+                crate::smith_waterman::SwOverhangStrategy::Indel,
+            );
+            if indel.as_ref().map(|c| c.reference_length()) == Some(ref_cigar_length) {
+                continue;
+            }
+            return Err(gatk_common::GatkError::algorithm(format!(
+                "Smith-Waterman alignment failure. Cigar = {} with reference length {} but expecting reference length of {ref_cigar_length}",
+                cigar.to_gatk_string(),
+                cigar.reference_length()
+            )));
+        }
+        h.cigar = Some(cigar);
+        h.alignment_start_hap_wrt_ref = ref_haplotype.alignment_start_hap_wrt_ref;
         seen.insert(&mut out, h);
     }
     Ok(out)
