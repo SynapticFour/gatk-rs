@@ -20,6 +20,7 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+RHAP_RE = re.compile(r"^rust-hap \d+: ref=(\S+) cigar=(\S+) seq=(\S+)")
 TRIM_RE = re.compile(r"^Padded and trimmed the region to this span: (\S+)")
 PAIRHMM_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\]$"
@@ -59,6 +60,10 @@ def parse(path):
                 order.append(span)
                 ev = None
                 in_matrix = False
+                continue
+            m = RHAP_RE.match(line)
+            if m and cur is not None:
+                cur.setdefault("haps", []).append((m.group(3), m.group(2), m.group(1) == "true"))
                 continue
             m = TRIM_RE.match(line)
             if m:
@@ -153,12 +158,30 @@ def main():
     ap.add_argument("--rust", required=True)
     ap.add_argument("--fixture", default="")
     ap.add_argument("--max", type=int, default=6)
+    ap.add_argument("--diff-regions-out", help="append region spans whose per-haplotype scores differ")
+    ap.add_argument("--java-haps", help="Java harness hap-trim-at-loc output (trimmed sets)")
     a = ap.parse_args()
     path_is_java = True
     j, jo = parse(a.java)
     path_is_java = False
     r, ro = parse(a.rust)
     fx = a.fixture
+    jh = None
+    if a.java_haps:
+        jh = {}
+        cur_span = None
+        try:
+            with open(a.java_haps) as fh:
+                for line in fh:
+                    f = line.rstrip("\n").split("\t")
+                    if len(f) >= 3 and f[0] == "6R131" and f[1] == "region_active":
+                        cur_span = f[2]
+                        jh[cur_span] = []
+                    elif len(f) >= 3 and f[0] == "6R131" and f[1] == "hap" and f[2] == "stage=trimmed" and cur_span:
+                        kv = dict(x.split("=", 1) for x in f[2:] if "=" in x)
+                        jh[cur_span].append((kv.get("seq", ""), kv.get("cigar", ""), kv.get("isRef") == "true"))
+        except OSError:
+            jh = None
     print(f"--- {fx}: genotyper input (java regions {len(j)}, rust regions {len(r)}) ---")
     only_j = [s for s in jo if s not in r]
     only_r = [s for s in ro if s not in j]
@@ -231,6 +254,26 @@ def main():
                 for i in range(len(js)):
                     if abs(js[i] - rs[i]) > 1e-3:
                         cols[i] = cols.get(i, 0) + 1
+        if (cols or scd) and a.diff_regions_out:
+            with open(a.diff_regions_out, "a") as fh:
+                fh.write(span + "\n")
+        if jh is not None and span in jh:
+            js_set = jh[span]
+            rs_set = rr.get("haps", [])
+            jseqs = [x[0] for x in js_set]
+            rseqs = [x[0] for x in rs_set]
+            print(f"  trimmed haplotypes java {len(jseqs)} rust {len(rseqs)}; "
+                  f"same order {jseqs == rseqs}; same set {set(jseqs) == set(rseqs)}")
+            for tag, mine, other, src in (("java-only", js_set, set(rseqs), "java"),
+                                           ("rust-only", rs_set, set(jseqs), "rust")):
+                for seq, cig, isref in mine:
+                    if seq not in other:
+                        print(f"    {tag} hap len {len(seq)} ref={isref} cigar={cig} seq={seq}")
+            if set(jseqs) == set(rseqs) and jseqs != rseqs:
+                for i, (x, y) in enumerate(zip(jseqs, rseqs)):
+                    if x != y:
+                        print(f"    first order difference at {i}: java len {len(x)} rust len {len(y)}")
+                        break
         if cols:
             print(f"  haplotype columns with differing scores (col:reads): "
                   + ", ".join(f"{i}:{c}" for i, c in sorted(cols.items())[:12]))

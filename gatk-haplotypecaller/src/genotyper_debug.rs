@@ -112,6 +112,28 @@ pub(crate) fn trimmed_span(contig: &str, start: u64, end: u64) {
     PENDING.with(|p| p.borrow_mut().push_str(&line));
 }
 
+/// gatk-rs-only: the trimmed haplotypes used for PairHMM (SIZE_AND_BASE_ORDER), compared with the
+/// Java harness `hap-trim-at-loc` trimmed set.
+pub(crate) fn trimmed_haplotypes(haps: &[crate::haplotype::Haplotype]) {
+    if !enabled() {
+        return;
+    }
+    let mut out = String::new();
+    for (i, h) in haps.iter().enumerate() {
+        let cigar = h
+            .cigar
+            .as_ref()
+            .map(|c| c.to_gatk_string())
+            .unwrap_or_else(|| ".".into());
+        out.push_str(&format!(
+            "rust-hap {i}: ref={} cigar={cigar} seq={}\n",
+            h.is_reference,
+            String::from_utf8_lossy(&h.bases)
+        ));
+    }
+    PENDING.with(|p| p.borrow_mut().push_str(&out));
+}
+
 /// Java `PairHMMLikelihoodCalculationEngine.computeReadLikelihoods` debug lines: each PairHMM
 /// read (no `length:`) and its processed base qualities (`Arrays.toString(byte[])`).
 pub(crate) fn pairhmm_read(idx: usize, r: &Record, quals: &[u8]) {

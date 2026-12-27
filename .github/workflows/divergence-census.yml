@@ -214,9 +214,22 @@ jobs:
               diff "${d}/java_rng.tsv" "${d}/rust_rng.tsv" | head -n 6 || true
               [[ -s "${d}/java_rng.tsv" ]] || { echo "java rng dump empty:"; tail -n 3 "${d}/java_rng.err"; }
             } >> fixtures/genotyper_debug.txt
+            rm -f "${d}/diff_regions.txt" "${d}/java_haptrim.txt"
             python3 scripts/parity/giab/genotyper_debug_compare.py --java "${d}/java.gtdebug.txt" \
-              --rust "${d}/rust.gtdebug.txt" --fixture "${fx}" >> fixtures/genotyper_debug.txt \
-              || echo "genotyper debug compare failed: ${fx}"
+              --rust "${d}/rust.gtdebug.txt" --fixture "${fx}" --diff-regions-out "${d}/diff_regions.txt" \
+              > /dev/null 2>&1 || true
+            # Java trimmed haplotype sets (harness hap-trim-at-loc) for regions whose per-haplotype
+            # scores differ, so the compare can tell a trim/haplotype difference from a PairHMM one.
+            if [[ -s "${d}/diff_regions.txt" ]]; then
+              head -n 3 "${d}/diff_regions.txt" | while read -r span; do
+                loc="${span##*:}"; loc="${loc%%-*}"
+                bash scripts/parity/run_hc_full_parity_java_dump.sh hap-trim-at-loc "${ref}" "${PWD}/${d}/reads.bam" \
+                  "${region}" "${loc}" 2>> "${d}/java_haptrim.err" >> "${d}/java_haptrim.txt" || true
+              done
+            fi
+            python3 scripts/parity/giab/genotyper_debug_compare.py --java "${d}/java.gtdebug.txt" \
+              --rust "${d}/rust.gtdebug.txt" --fixture "${fx}" --java-haps "${d}/java_haptrim.txt" \
+              >> fixtures/genotyper_debug.txt || echo "genotyper debug compare failed: ${fx}"
             if [[ "${STAGE_LADDER}" == "true" ]]; then
               bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
                 "${PWD}/target/release/examples/hc_full_parity_gate_dump" "${core}" >> fixtures/stage_ladder.tsv \

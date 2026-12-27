@@ -402,6 +402,7 @@ impl HaplotypeCallerEngine {
         );
         remove_read_stubs_after_trim(&mut region_for_genotyping);
         let mut assembly = untrimmed.trim_to(&region_for_genotyping)?;
+        crate::genotyper_debug::trimmed_haplotypes(&assembly.haplotypes);
         ensure_reference_haplotype(&mut assembly.haplotypes);
         if !args.given_alleles.is_empty() {
             merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
