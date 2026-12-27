@@ -89,11 +89,9 @@ pub mod runtime_config;
 pub mod semantic_trace;
 pub mod seq_graph;
 /// Forensic-only compact/lazy k-best (6R.136). Not used by production search.
-pub mod seq_kbest_compact_forensic;
 pub mod seq_kbest_haplotype;
 /// SeqGraph k-best resource policy. Unset env defaults to `unbounded_diagnostic`.
 /// `legacy_1024` remains selectable.
-pub mod seq_kbest_resource_policy;
 /// Arc-backed BAM records shared between the shard read cache and assembly regions.
 pub mod shared_bam;
 pub mod smith_waterman;

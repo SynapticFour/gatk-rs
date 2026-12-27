@@ -83,112 +83,11 @@ everywhere, VQSR, clinical use, and any 6R/7R site that the matrix does not
 list. The engineering record below is how many of those sites were
 investigated. It is not a second claim list.
 
-SeqGraph k-best: production default is `unbounded_diagnostic` when
-`GATK_RS_EXPERIMENTAL_KBEST_POLICY` is unset
-([`parity/KBEST_RESOURCE_POLICY.md`](parity/KBEST_RESOURCE_POLICY.md)).
-Sentences in the record below that still say the default is `legacy_1024`
-describe the tree at the time of that 6R investigation. They are superseded.
-
-## Fresh production VCF comparisons (2026-10-23)
-
-Checkout `fe9787f71ffd38190ff7ad51125a30369d8ebd2e`. Both runs are production
-`gatk-rs HaplotypeCaller` with the default `FastestAvailable` PairHMM and only
-`-R`, `-I`, `-O`, and `-L`. The reference for both is
-`parity/realworld/assets/hs37d5.simple.fa`. The fresh VCFs are local build
-output and are not in git. This is not a claim-matrix Yes row, not evidence
-on `main`, and not parity for every fixture, interval, or PairHMM backend.
-
-### chr20 tiny
-
-| Item | Value |
-|------|--------|
-| BAM | `parity/giab/runs/local-pairhmm-diff/HG001.20-29455000-29456500.bam` |
-| Interval | `20:29455000-29456500` |
-| Frozen Java VCF | `parity/reports/6r43/chr20_tiny/java.vcf` |
-| Fresh Rust VCF | `parity/build/chr20-tiny-fresh-fe9787f71ffd38190ff7ad51125a30369d8ebd2e/rust.vcf` |
-| SHA-256 | `a3337fa639388d7771a2fc35f93eff726b08d3dbab2b3a075ca4d18a824ad128` |
-
-Java 62 records, Rust 62, 62 shared `(CHROM, POS, REF, ALT)` keys, zero
-Java-only and zero Rust-only. GT, PL, AD, FORMAT DP, GQ, and QUAL match as
-exact tokens on all 62 records. AF, MLEAC, MLEAF, and ExcessHet match
-numerically. Every compared INFO value matches at Java's printed precision.
-Float token precision and FORMAT/INFO key order are formatting only.
-Previously observed missing alleles and BaseQRankSum/PL discrepancies are
-absent from this fresh output. The September
-`parity/reports/6r43/chr20_tiny/rust.vcf` is an older snapshot, not this
-checkout.
-
-### P12 real-world NA12878
-
-| Item | Value |
-|------|--------|
-| BAM | `parity/realworld/na12878_20k_b37/NA12878_20k.b37.bam` |
-| Rust interval | `2:92300000-92350000` |
-| Threads | `RAYON_NUM_THREADS=2` |
-| Frozen Java VCF | `parity/reports/p12_realworld_na12878_20k.java.vcf` |
-| Fresh Rust VCF | `parity/build/p12-fresh-fe9787f71ffd38190ff7ad51125a30369d8ebd2e/rust.vcf` |
-| SHA-256 | `8afc585a9f87420f23d545f2022169d851fd80388c4d243d549e5676a5e1fd37` |
-
-The frozen Java run used `--intervals 2:92000000-92400000` and has 98 records.
-Sixty-six of those lie inside `2:92300000-92350000`. Fresh Rust emits 66
-records. Those 66 in-window Java records and the 66 Rust records have
-identical allele keys: zero Java-only and zero Rust-only inside the Rust
-interval. GT, PL, AD, FORMAT DP, GQ, and QUAL match as exact tokens on all 66
-sites. AC, AN, MLEAC, and INFO DP match exactly. AF, MLEAF, ExcessHet, MQ, FS,
-SOR, and the rank-sum annotations that are present match at Java's printed
-precision.
-
-Fifty-two in-window sites have raw QD at least 35, so both sides jitter QD.
-Their printed QD tokens differ. That is a comparison-boundary and RNG-stream
-qualification, not a demonstrated QD algorithm defect, and it is not full QD
-parity for P12 under mismatched invocation boundaries. Java's stream had
-already consumed one draw on each of 32 earlier records, all before
-`92300000`. Rust started a new process on `2:92300000-92350000`, so its jitter
-sequence is the start of the stream. Those Rust values match the earlier Java
-QD sequence, not the Java QD at the same in-window sites. The other 14
-in-window QD values stay below the jitter threshold and match at Java's
-printed precision.
-
-Historical allele gaps listed in `parity/reports/p12_diff/p12_java_only.tsv`
-are absent from this fresh Rust output.
-
-### Closed on this checkout
-
-Closed on `fe9787f7`, without extending that closure to every other site:
-
-- shared RNG stream for QD (one `Random(47382911)` for reservoir downsampling and QualByDepth);
-- cross-contig mate coverage and PairHMM membership;
-- BaseQRankSum attached-read lookup semantics;
-- 7R.93 pre-trim annotation allele selection;
-- FisherStrand parity;
-- ReadPosRankSum edge handling;
-- 7R.25–7R.26 indel left-align write-back of the `normalize_alleles` bounds ([`parity/7R.26_NORMALIZE_ALLELES_PRODUCTION_FIX.md`](parity/7R.26_NORMALIZE_ALLELES_PRODUCTION_FIX.md)).
-
-### Holdouts still blocked
-
-W47 (`chr20_w47`, `20:47000000-47050000`) and W10 (`chr21_w10`,
-`21:10000000-10035000`) remain historical evidence gaps. The panel BAMs under
-`parity/giab/runs/hang-repro/` are absent. Stale Rust VCFs under
-`parity/reports/6r43/` are not failures of this checkout.
-
-## Engineering record (6R investigation log)
-
-The rest of this file is the running log of the mid-B and later 6R work.
-Preserve it as evidence. Do not read a paragraph titled “production
-unchanged” as permission to ship the divergent behavior, and do not read
-“converged” outside the region that paragraph names.
-
-# HaplotypeCaller parity (GATK 4.4)
-
-Pinned Java: GATK **4.4.0.0**, SHA [`2dbc025821bc5f686c423ff332a41e6cef892a77`](https://github.com/broadinstitute/gatk/commit/2dbc025821bc5f686c423ff332a41e6cef892a77).  
-See also [`GATK_PINNED.env`](GATK_PINNED.env) and root `GATK_PINNED_SHA`.
-
+SeqGraph k-best is the GATK `GraphBasedKBestHaplotypeFinder` with no extra caps: no frontier policy, no expansion or path-length limit. The only guard is the opt-in `GATK_RS_HC_RSS_ABORT_MIB`, which fails the run instead of returning a partial path list.
 Product claims still live only in [`CLAIM_MATRIX.md`](CLAIM_MATRIX.md). The
 sections that follow are the **engineering** record of how HaplotypeCaller
 algorithm contracts were investigated. The current reading of the gates is
-the top of this file. Where this log disagrees with
-[`parity/KBEST_RESOURCE_POLICY.md`](parity/KBEST_RESOURCE_POLICY.md) on the
-k-best default, the policy note wins.
+the top of this file. Sentences below about a k-best resource policy are historical; that policy was removed.
 
 ## Mid-B snapshot (2026-08-30 record, not a fresh rerun)
 
@@ -293,10 +192,7 @@ VCFs are not failures of checkout `fe9787f7`.
 Engineering discovery on `20:29455000-29456500` (target SNP `20:29456196 A/T`, HG001).
 **Not** a claim-matrix Yes row and **not** chr20 VCF allele-set closure.
 
-Diagnostic k-best uses `GATK_RS_EXPERIMENTAL_KBEST_POLICY=unbounded_diagnostic` so the
-Java top-128 haplotype population can be compared. Production SeqGraph k-best remains
-`legacy_1024`. Resource policy is experimental only:
-[`parity/KBEST_RESOURCE_POLICY.md`](parity/KBEST_RESOURCE_POLICY.md). Forensic
+(Historical: this investigation used the since-removed k-best resource policy.) Forensic
 `docs/parity/*_REPORT.md` files stay local (gitignored).
 
 Closed on this fixture, within the established Java-float / Rust-f64 residual:

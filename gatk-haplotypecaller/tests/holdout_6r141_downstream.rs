@@ -4,8 +4,7 @@
 //! Skipped unless `HOLDOUT_6R141=1`.
 //!
 //! ```text
-//! HOLDOUT_6R141=1 GATK_RS_EXPERIMENTAL_KBEST_POLICY=unbounded_diagnostic \
-//!   cargo test -p gatk-haplotypecaller --test holdout_6r141_downstream -- --nocapture --test-threads=1
+//! HOLDOUT_6R141=1 cargo test -p gatk-haplotypecaller --test holdout_6r141_downstream -- --nocapture --test-threads=1
 //! ```
 
 use gatk_core::reference::{parse_intervals_cli_string, ReferenceWindowCache, SequenceDictionary};
@@ -18,8 +17,7 @@ use gatk_haplotypecaller::read_threading_assembler::{
     build_threading_graph_for_seq_assembly, extract_haplotypes_from_seq_kbest_paths,
 };
 use gatk_haplotypecaller::seq_graph::{SeqGraph, SeqGraphCleanupStatus};
-use gatk_haplotypecaller::seq_kbest_haplotype::find_best_haplotypes_seq_graph_with_policy;
-use gatk_haplotypecaller::seq_kbest_resource_policy::SeqKbestResourcePolicy;
+use gatk_haplotypecaller::seq_kbest_haplotype::find_best_haplotypes_seq_graph;
 use gatk_haplotypecaller::{
     assemble_reads_with_finalized, call_disposition, flatten_assembly_regions,
     traverse_assembly_region_walker, AssemblyRegionCallDisposition, CallRegionArgs, GenomePosition,
@@ -490,14 +488,9 @@ fn holdout_6r141_downstream() {
         format!("nodes={}\tedges={}", seq.node_count(), seq.edge_count()),
     );
 
-    let report = find_best_haplotypes_seq_graph_with_policy(
-        &seq,
-        128,
-        SeqKbestResourcePolicy::UnboundedDiagnostic,
-    )
-    .expect("kbest");
-    let rust_kbest_set = unique_paths(&seq, &report.paths);
-    let rust_kbest_order: Vec<String> = report.paths.iter().map(|p| path_hash(&seq, p)).collect();
+    let paths = find_best_haplotypes_seq_graph(&seq, 128).expect("kbest");
+    let rust_kbest_set = unique_paths(&seq, &paths);
+    let rust_kbest_order: Vec<String> = paths.iter().map(|p| path_hash(&seq, p)).collect();
     let (k_common, k_java_only, k_rust_only) =
         compare("kbest_unique", &rust_kbest_set, &java_kbest.set);
     kv(
@@ -524,7 +517,7 @@ fn holdout_6r141_downstream() {
             }
         }
     }
-    for (i, p) in report.paths.iter().enumerate() {
+    for (i, p) in paths.iter().enumerate() {
         let h = path_hash(&seq, p);
         kv(
             "kbest",
@@ -553,7 +546,7 @@ fn holdout_6r141_downstream() {
     }
     let mut score_mismatch = 0usize;
     let mut isref_mismatch = 0usize;
-    for p in &report.paths {
+    for p in &paths {
         let h = path_hash(&seq, p);
         if let Some(&js) = java_kbest.scores.get(&h) {
             if !score_close(p.score, js) {
@@ -573,21 +566,13 @@ fn holdout_6r141_downstream() {
     assert_eq!(k_common, 128, "unbounded k-best unique set must match Java");
     assert_eq!(k_java_only, 0);
     assert_eq!(k_rust_only, 0);
-    assert!(!report.diagnostics.resource_limit_hit);
-    kv(
-        "kbest_oracle",
-        format!(
-            "COMMON={k_common}\tJAVA_ONLY={k_java_only}\tRUST_ONLY={k_rust_only}\tpeak_logical={}\tlimit_hit={}",
-            report.diagnostics.peak_logical_frontier, report.diagnostics.resource_limit_hit
-        ),
-    );
 
     let mut ref_hap = Haplotype::new(graph_ref.bases.as_slice(), true);
     let mut ref_cigar = Cigar::new();
     ref_cigar.push(ref_hap.bases.len(), CigarOperator::Match);
     ref_hap.cigar = Some(ref_cigar);
     let extracted = extract_haplotypes_from_seq_kbest_paths(
-        &report.paths,
+        &paths,
         &seq,
         25,
         &ref_hap,
@@ -603,10 +588,10 @@ fn holdout_6r141_downstream() {
         "extract_drops",
         format!(
             "paths={}\textracted_cols={}\textracted_unique={}\tdropped_cols={}",
-            report.paths.len(),
+            paths.len(),
             extracted.len(),
             rust_extract_set.len(),
-            report.paths.len().saturating_sub(extracted.len())
+            paths.len().saturating_sub(extracted.len())
         ),
     );
 

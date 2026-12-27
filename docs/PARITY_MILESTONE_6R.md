@@ -40,7 +40,7 @@ the evidence. They are not restated here.
 
 One correction against this milestone’s original closing line: production
 SeqGraph k-best is no longer `legacy_1024` when the policy variable is
-unset. See [`parity/KBEST_RESOURCE_POLICY.md`](parity/KBEST_RESOURCE_POLICY.md)
+unset. See `parity/KBEST_RESOURCE_POLICY.md` (removed)
 (7R.22). That change is not an additional Yes row.
 
 ## What this milestone left unknown

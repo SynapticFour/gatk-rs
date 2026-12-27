@@ -210,11 +210,7 @@ Practical controls that exist in the code:
 | `GATK_RS_HC_RSS_ABORT_MIB=<MiB>` | If set, k-best returns a memory error once process RSS reaches that threshold. Unset means off. Not a tuning recommendation. |
 | `-L` a bounded interval | The main way to keep a first run small |
 
-`GATK_RS_EXPERIMENTAL_KBEST_POLICY` changes SeqGraph frontier behavior.
-Leave it unset for the production default (`unbounded_diagnostic`).
-Do not set `legacy_1024` or `byte_budget` to “match GATK” unless you are
-doing the investigation described in
-[`parity/KBEST_RESOURCE_POLICY.md`](parity/KBEST_RESOURCE_POLICY.md).
+SeqGraph k-best is the GATK `GraphBasedKBestHaplotypeFinder` with no extra caps: no frontier policy, no expansion or path-length limit. The only guard is the opt-in `GATK_RS_HC_RSS_ABORT_MIB`, which fails the run instead of returning a partial path list.
 
 ## Failures
 

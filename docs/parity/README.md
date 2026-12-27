@@ -29,28 +29,7 @@ frozen comparison tables for those investigations.
 
 ## Current policy note inside this directory
 
-[`KBEST_RESOURCE_POLICY.md`](KBEST_RESOURCE_POLICY.md) and
-[`7R.22_JAVA_EQUIVALENT_KBEST_DEFAULT.md`](7R.22_JAVA_EQUIVALENT_KBEST_DEFAULT.md)
-are the current description of the SeqGraph k-best resource policy.
-When `GATK_RS_EXPERIMENTAL_KBEST_POLICY` is unset, the policy is
-`unbounded_diagnostic`. `legacy_1024` is selected only by setting that
-value explicitly. The claim matrix was not given a new Yes row for this
-default.
-
-7R.18 through 7R.21 recorded an unset variable as selecting `legacy_1024`.
-That was the observation when they were written. Those notes are not in
-this tree. The committed documents that supersede them are:
-
-- 7R.18, policy composition: [`KBEST_RESOURCE_POLICY.md`](KBEST_RESOURCE_POLICY.md)
-  separates completed-path K, the frontier policy, and the RSS guard.
-- 7R.19, the resource-abort contract, and 7R.20, the RSS abort error:
-  [`KBEST_RESOURCE_POLICY.md`](KBEST_RESOURCE_POLICY.md#rss-abort). Production
-  k-best returns `GatkError::memory` and does not return the partial path
-  vector as success.
-- 7R.21, the unbounded production counterfactual:
-  [`KBEST_RESOURCE_POLICY.md`](KBEST_RESOURCE_POLICY.md). Unset now selects
-  `unbounded_diagnostic`. The record of that default is
-  [`7R.22_JAVA_EQUIVALENT_KBEST_DEFAULT.md`](7R.22_JAVA_EQUIVALENT_KBEST_DEFAULT.md).
+SeqGraph k-best is the GATK `GraphBasedKBestHaplotypeFinder` with no extra caps: no frontier policy, no expansion or path-length limit. The only guard is the opt-in `GATK_RS_HC_RSS_ABORT_MIB`, which fails the run instead of returning a partial path list. The former resource policy (`legacy_1024`, `byte_budget`, `unbounded_diagnostic`) and its notes were removed.
 
 Older sentences in the 6R log that call `legacy_1024` the default are
 historical in the same way. Do not edit those notes to match the later

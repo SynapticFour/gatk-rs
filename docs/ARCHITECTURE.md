@@ -68,12 +68,7 @@ See [Concurrency](#concurrency-and-determinism).
 Completed-path **K** (`num_best_haplotypes_per_graph`, 128 on
 `CallRegionArgs::strict_java`) is not the frontier limit.
 
-When `GATK_RS_EXPERIMENTAL_KBEST_POLICY` is unset, the production policy is
-`unbounded_diagnostic`: the search does not refuse at a 1024-long frontier.
-`legacy_1024` is selected only by setting that variable. `byte_budget` is an
-experimental ceiling and needs `GATK_RS_EXPERIMENTAL_KBEST_MEMORY_BUDGET`.
-Neither env var is a public CLI flag or a claim-matrix Yes row.
-Detail: [`parity/KBEST_RESOURCE_POLICY.md`](parity/KBEST_RESOURCE_POLICY.md).
+SeqGraph k-best is the GATK `GraphBasedKBestHaplotypeFinder` with no extra caps: no frontier policy, no expansion or path-length limit. The only guard is the opt-in `GATK_RS_HC_RSS_ABORT_MIB`, which fails the run instead of returning a partial path list.
 
 Older 6R prose that still calls `legacy_1024` the production default is
 historical. The investigation log is the second half of [`PARITY.md`](PARITY.md).
