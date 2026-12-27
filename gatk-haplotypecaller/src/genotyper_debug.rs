@@ -112,6 +112,31 @@ pub(crate) fn trimmed_span(contig: &str, start: u64, end: u64) {
     PENDING.with(|p| p.borrow_mut().push_str(&line));
 }
 
+/// Drop lines left by a region that ended before its genotyper block began.
+pub(crate) fn reset_pending() {
+    if enabled() {
+        PENDING.with(|p| p.borrow_mut().clear());
+    }
+}
+
+/// gatk-rs-only: one in-region trim variant with its padding (Java harness `6R253 pad` analogue).
+pub(crate) fn trim_padding(
+    start: u64,
+    end: u64,
+    ref_allele: &str,
+    alt: &str,
+    is_indel: bool,
+    padding: u32,
+) {
+    if !enabled() {
+        return;
+    }
+    let line = format!(
+        "rust-trimpad: start={start} end={end} ref={ref_allele} alts={alt} isIndel={is_indel} padding={padding}\n"
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 /// gatk-rs-only: the trimmed haplotypes used for PairHMM (SIZE_AND_BASE_ORDER), compared with the
 /// Java harness `hap-trim-at-loc` trimmed set.
 pub(crate) fn trimmed_haplotypes(haps: &[crate::haplotype::Haplotype]) {

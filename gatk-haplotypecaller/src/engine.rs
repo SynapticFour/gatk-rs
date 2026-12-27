@@ -388,6 +388,7 @@ impl HaplotypeCallerEngine {
             &mut untrimmed.haplotypes,
             apply_pad_u,
         );
+        crate::genotyper_debug::reset_pending();
         let trim_result = trimmer.trim(region, &trim_variants, Some(&ref_ctx));
         if !trim_result.variation_present && !args.disable_optimizations {
             return Ok(RegionCall::NoVariation {

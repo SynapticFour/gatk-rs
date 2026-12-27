@@ -20,6 +20,7 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+RPAD_RE = re.compile(r"^rust-trimpad: start=(\d+) end=(\d+) ref=(\S+) alts=(\S+) isIndel=(\S+) padding=(\d+)")
 RHAP_RE = re.compile(r"^rust-hap \d+: ref=(\S+) cigar=(\S+) seq=(\S+)")
 TRIM_RE = re.compile(r"^Padded and trimmed the region to this span: (\S+)")
 PAIRHMM_RE = re.compile(
@@ -60,6 +61,10 @@ def parse(path):
                 order.append(span)
                 ev = None
                 in_matrix = False
+                continue
+            m = RPAD_RE.match(line)
+            if m and cur is not None:
+                cur.setdefault("pads", set()).add(m.groups()[:4] + (m.group(6),))
                 continue
             m = RHAP_RE.match(line)
             if m and cur is not None:
@@ -167,6 +172,7 @@ def main():
     r, ro = parse(a.rust)
     fx = a.fixture
     jh = None
+    jpads = {}
     if a.java_haps:
         jh = {}
         cur_span = None
@@ -177,6 +183,10 @@ def main():
                     if len(f) >= 3 and f[0] == "6R131" and f[1] == "region_active":
                         cur_span = f[2]
                         jh[cur_span] = []
+                    elif len(f) >= 3 and f[0] == "6R253" and f[1] == "pad" and cur_span:
+                        kv = dict(x.split("=", 1) for x in f[2:] if "=" in x)
+                        jpads.setdefault(cur_span, set()).add(
+                            (kv["start"], kv["end"], kv["ref"], kv["alts"], kv["padding"]))
                     elif len(f) >= 3 and f[0] == "6R131" and f[1] == "hap" and f[2] == "stage=trimmed" and cur_span:
                         kv = dict(x.split("=", 1) for x in f[2:] if "=" in x)
                         jh[cur_span].append((kv.get("seq", ""), kv.get("cigar", ""), kv.get("isRef") == "true"))
@@ -231,6 +241,15 @@ def main():
         )
         if jr.get("trim") != rr.get("trim"):
             print(f"{span}: trimmed padded span java {jr.get('trim')} rust {rr.get('trim')}")
+            if a.diff_regions_out:
+                with open(a.diff_regions_out, "a") as fh:
+                    fh.write(span + "\n")
+            if span in jpads:
+                rp = rr.get("pads", set())
+                for t in sorted(jpads[span] - rp, key=lambda x: int(x[0])):
+                    print(f"  trim variant java-only start={t[0]} end={t[1]} ref={t[2]} alt={t[3]} pad={t[4]}")
+                for t in sorted(rp - jpads[span], key=lambda x: int(x[0])):
+                    print(f"  trim variant rust-only start={t[0]} end={t[1]} ref={t[2]} alt={t[3]} pad={t[4]}")
         if not (jn ^ rn or moved or recig or evd or scd or nh_j != nh_r or anycol):
             print(f"{span}: same ({len(jn)} reads, {len(jr['events'])} events)")
             continue
