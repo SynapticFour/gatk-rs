@@ -442,15 +442,20 @@ impl HaplotypeCallerEngine {
             }
         }
         if crate::genotyper_debug::enabled() {
-            let mut idx: Vec<usize> = read_likelihoods
-                .iter()
-                .map(|l| l.read_index.get())
-                .collect();
-            idx.sort_unstable();
-            idx.dedup();
-            let reads: Vec<&rust_htslib::bam::Record> = idx
-                .iter()
-                .filter_map(|&i| region_for_genotyping.reads.get(i).map(|r| &**r))
+            let n_haps = assembly.haplotypes.len();
+            let mut by_read: std::collections::BTreeMap<usize, Vec<f64>> =
+                std::collections::BTreeMap::new();
+            for l in &read_likelihoods {
+                let row = by_read
+                    .entry(l.read_index.get())
+                    .or_insert_with(|| vec![f64::NEG_INFINITY; n_haps]);
+                if let Some(c) = row.get_mut(l.haplotype_index.get()) {
+                    *c = l.log10_likelihood;
+                }
+            }
+            let reads: Vec<(&rust_htslib::bam::Record, Vec<f64>)> = by_read
+                .into_iter()
+                .filter_map(|(i, row)| region_for_genotyping.reads.get(i).map(|r| (&**r, row)))
                 .collect();
             // Java prints the original region (`new SimpleInterval(region)`).
             crate::genotyper_debug::begin_region(

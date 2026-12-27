@@ -77,13 +77,13 @@ fn unclipped(rec: &Record) -> (i64, i64) {
 }
 
 /// Starts a region block with its realigned likelihood evidence.
-pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[&Record]) {
+pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[(&Record, Vec<f64>)]) {
     if !enabled() {
         return;
     }
     let mut s = format!("assemblyRegion: {contig}:{start}-{end}\n");
     s.push_str(&PENDING.with(|p| std::mem::take(&mut *p.borrow_mut())));
-    for (i, r) in reads.iter().enumerate() {
+    for (i, (r, scores)) in reads.iter().enumerate() {
         let (us, ue) = unclipped(r);
         s.push_str(&format!(
             "read {i}: {} cigar: {} mapQ: {} loc: [{}-{}] unclippedloc: [{us}-{ue}] length:{}\n",
@@ -94,8 +94,33 @@ pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[&Record]
             crate::read_unclip::alignment_end_1based(r),
             r.seq_len(),
         ));
+        // Java: one `,score` per haplotype of the (normalized, filtered) likelihood matrix.
+        for v in scores {
+            s.push_str(&format!(",{v}"));
+        }
+        s.push('\n');
     }
     BUF.with(|b| *b.borrow_mut() = Some(s));
+}
+
+/// Java `PairHMMLikelihoodCalculationEngine.computeReadLikelihoods` debug lines: each PairHMM
+/// read (no `length:`) and its processed base qualities (`Arrays.toString(byte[])`).
+pub(crate) fn pairhmm_read(idx: usize, r: &Record, quals: &[u8]) {
+    if !enabled() {
+        return;
+    }
+    let (us, ue) = unclipped(r);
+    let q: Vec<String> = quals.iter().map(|q| (*q as i8).to_string()).collect();
+    let line = format!(
+        "read {idx}: {} cigar: {} mapQ: {} loc: [{}-{}] unclippedloc: [{us}-{ue}]\n[{}]\n",
+        String::from_utf8_lossy(r.qname()),
+        r.cigar(),
+        r.mapq(),
+        r.pos() + 1,
+        crate::read_unclip::alignment_end_1based(r),
+        q.join(", ")
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
 }
 
 /// One genotyped event: the reads `retainEvidence` kept, with their allele likelihoods.

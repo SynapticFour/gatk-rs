@@ -20,6 +20,9 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+PAIRHMM_RE = re.compile(
+    r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\]$"
+)
 DISQ_RE = re.compile(r"^disqualified read: \d+ (\S+) with max likelihood (\S+) and threshold (\S+)")
 LL_RE = re.compile(r"^read-ll: (\S+) (\S+) (\S+)$")
 ROW_RE = re.compile(r"^(\S+)((?: (?:-?[0-9.]+(?:E-?\d+)?|NaN|-Infinity|-inf|inf))+)$")
@@ -30,6 +33,8 @@ def parse(path):
     raw_reads = {}  # span -> raw "read" lines (first 400)
     order = []
     cur = None
+    pending_q = None
+    pending_s = None
     ev = None
     in_matrix = False
     skip_alleles_line = False
@@ -40,12 +45,35 @@ def parse(path):
                 span = line.split(": ", 1)[1].strip()
                 if span in regions:
                     print(f"note: region {span} appears more than once in {path}")
-                cur = regions.setdefault(span, {"reads": {}, "events": {}, "disq": {}, "ll": {}})
+                cur = regions.setdefault(
+                    span, {"reads": {}, "events": {}, "disq": {}, "ll": {}, "pq": {}, "scores": {}}
+                )
+                pending_q = None
+                pending_s = None
                 order.append(span)
                 ev = None
                 in_matrix = False
                 continue
             if cur is None:
+                continue
+            if pending_q is not None and line.startswith("["):
+                cur["pq"][pending_q] = [int(x) for x in line.strip("[]\n ").split(", ") if x]
+                pending_q = None
+                continue
+            if pending_s is not None and line.startswith(","):
+                cur["scores"][pending_s] = [float(x) for x in line.strip().split(",")[1:]]
+                pending_s = None
+                continue
+            m = PAIRHMM_RE.match(line)
+            if m:
+                name = m.group(1)
+                key = name
+                k = 1
+                while key in cur["pq"]:
+                    k += 1
+                    key = f"{name}#{k}"
+                cur["pq"][key] = []
+                pending_q = key
                 continue
             m = DISQ_RE.match(line)
             if m:
@@ -65,6 +93,7 @@ def parse(path):
                     k += 1
                     key = f"{name}#{k}"
                 cur["reads"][key] = (cigar, int(s), int(e))
+                pending_s = key
                 in_matrix = False
                 continue
             m = EVENT_RE.match(line)
@@ -140,17 +169,39 @@ def main():
                 evd.append(f"{pos}: reads java {len(je)} rust {len(re_)} (only java {len(a_only)}, only rust {len(b_only)})"
                            + (f" e.g. java-only {sorted(a_only)[:2]}" if a_only else "")
                            + (f" rust-only {sorted(b_only)[:2]}" if b_only else ""))
-        if not (jn ^ rn or moved or recig or evd):
+        def qual_note(n):
+            jq, rq = jr["pq"].get(n), rr["pq"].get(n)
+            if jq is None or rq is None:
+                return f"quals java {'-' if jq is None else len(jq)} rust {'-' if rq is None else len(rq)}"
+            if jq == rq:
+                return f"quals equal ({len(jq)})"
+            if len(jq) != len(rq):
+                return f"quals length java {len(jq)} rust {len(rq)}"
+            i = next(i for i in range(len(jq)) if jq[i] != rq[i])
+            return f"quals differ at {i}: java {jq[i]} rust {rq[i]}"
+
+        scd = []
+        for n in sorted(jn & rn):
+            js, rs = jr["scores"].get(n), rr["scores"].get(n)
+            if js and rs and abs(max(js) - max(rs)) > 1e-2:
+                scd.append((abs(max(js) - max(rs)), n, max(js), max(rs)))
+        scd.sort(reverse=True)
+        nh_j = max((len(v) for v in jr["scores"].values()), default=0)
+        nh_r = max((len(v) for v in rr["scores"].values()), default=0)
+        if not (jn ^ rn or moved or recig or evd or scd or nh_j != nh_r):
             print(f"{span}: same ({len(jn)} reads, {len(jr['events'])} events)")
             continue
         print(f"{span}: reads java {len(jn)} rust {len(rn)}; only java {len(jn - rn)}, only rust {len(rn - jn)}, "
-              f"realigned position differs {len(moved)}, cigar differs {len(recig)}")
+              f"realigned position differs {len(moved)}, cigar differs {len(recig)}; "
+              f"haplotypes java {nh_j} rust {nh_r}; best-score differs {len(scd)}")
+        for d, n, jm, rm in scd[: a.max]:
+            print(f"  best score {n}: java {jm:.4f} rust {rm:.4f}; {qual_note(n)}")
         for n in sorted(jn - rn)[:a.max]:
             print(f"  java-only read {n} {jr['reads'][n]}")
         for n in sorted(rn - jn)[:a.max]:
             base = n.split("#")[0]
             print(f"  rust-only read {n} {rr['reads'][n]} java-disq(max,thr)={jr['disq'].get(base)} "
-                  f"rust(best,thr)={rr['ll'].get(base)}")
+                  f"rust(best,thr)={rr['ll'].get(base)}; {qual_note(n)}")
         for n in sorted(jn - rn)[:a.max]:
             base = n.split("#")[0]
             if base in rr["disq"]:

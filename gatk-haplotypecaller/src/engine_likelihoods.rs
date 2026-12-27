@@ -47,6 +47,17 @@ pub(super) fn compute_region_read_likelihoods(
     finalized.retain(|r| unclipped_read_length(r) >= GATK_MINIMUM_READ_LENGTH_AFTER_TRIMMING);
     super::note_forensic_6r307_records("pairhmm_input", &finalized);
     let active_span = Some((region.start.get(), region.end.get()));
+    if crate::genotyper_debug::enabled() {
+        for (i, r) in finalized.iter().enumerate() {
+            let mut q = r.qual().to_vec();
+            crate::likelihood_engine::prepare_read_quals_for_pairhmm_inplace(
+                &mut q,
+                r.mapq(),
+                config,
+            );
+            crate::genotyper_debug::pairhmm_read(i, r, &q);
+        }
+    }
     let out = score_pairhmm_from_records_java_mate_contig(
         &finalized,
         haplotypes,
