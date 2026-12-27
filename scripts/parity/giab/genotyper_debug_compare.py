@@ -20,6 +20,7 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+TRIM_RE = re.compile(r"^Padded and trimmed the region to this span: (\S+)")
 PAIRHMM_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\]$"
 )
@@ -33,6 +34,7 @@ def parse(path):
     raw_reads = {}  # span -> raw "read" lines (first 400)
     order = []
     cur = None
+    last_trim = None
     pending_q = None
     pending_s = None
     ev = None
@@ -50,9 +52,20 @@ def parse(path):
                 )
                 pending_q = None
                 pending_s = None
+                # Java prints the trim line before the region header; gatk-rs inside it.
+                if path_is_java and last_trim:
+                    cur["trim"] = last_trim
+                last_trim = None
                 order.append(span)
                 ev = None
                 in_matrix = False
+                continue
+            m = TRIM_RE.match(line)
+            if m:
+                if path_is_java:
+                    last_trim = m.group(1)
+                elif cur is not None:
+                    cur["trim"] = m.group(1)
                 continue
             if cur is None:
                 continue
@@ -188,14 +201,41 @@ def main():
         scd.sort(reverse=True)
         nh_j = max((len(v) for v in jr["scores"].values()), default=0)
         nh_r = max((len(v) for v in rr["scores"].values()), default=0)
-        if not (jn ^ rn or moved or recig or evd or scd or nh_j != nh_r):
+        anycol = any(
+            jr["scores"].get(n) and rr["scores"].get(n) and len(jr["scores"][n]) == len(rr["scores"][n])
+            and any(abs(x - y) > 1e-3 for x, y in zip(jr["scores"][n], rr["scores"][n]))
+            for n in jn & rn
+        )
+        if jr.get("trim") != rr.get("trim"):
+            print(f"{span}: trimmed padded span java {jr.get('trim')} rust {rr.get('trim')}")
+        if not (jn ^ rn or moved or recig or evd or scd or nh_j != nh_r or anycol):
             print(f"{span}: same ({len(jn)} reads, {len(jr['events'])} events)")
             continue
         print(f"{span}: reads java {len(jn)} rust {len(rn)}; only java {len(jn - rn)}, only rust {len(rn - jn)}, "
               f"realigned position differs {len(moved)}, cigar differs {len(recig)}; "
               f"haplotypes java {nh_j} rust {nh_r}; best-score differs {len(scd)}")
+        def vec_note(n):
+            js, rs = jr["scores"].get(n), rr["scores"].get(n)
+            if not js or not rs or len(js) != len(rs):
+                return ""
+            idx = [i for i in range(len(js)) if abs(js[i] - rs[i]) > 1e-3]
+            ex = ", ".join(f"h{i}: {js[i]:.3f}/{rs[i]:.3f}" for i in idx[:4])
+            return f"; per-haplotype differs at {len(idx)}/{len(js)} ({ex})"
+
+        # Haplotype columns whose score differs for any shared read (both sides use
+        # SIZE_AND_BASE_ORDER, so column i is the same haplotype when the sets agree).
+        cols = {}
+        for n in jn & rn:
+            js, rs = jr["scores"].get(n), rr["scores"].get(n)
+            if js and rs and len(js) == len(rs):
+                for i in range(len(js)):
+                    if abs(js[i] - rs[i]) > 1e-3:
+                        cols[i] = cols.get(i, 0) + 1
+        if cols:
+            print(f"  haplotype columns with differing scores (col:reads): "
+                  + ", ".join(f"{i}:{c}" for i, c in sorted(cols.items())[:12]))
         for d, n, jm, rm in scd[: a.max]:
-            print(f"  best score {n}: java {jm:.4f} rust {rm:.4f}; {qual_note(n)}")
+            print(f"  best score {n}: java {jm:.4f} rust {rm:.4f}; {qual_note(n)}{vec_note(n)}")
         for n in sorted(jn - rn)[:a.max]:
             print(f"  java-only read {n} {jr['reads'][n]}")
         for n in sorted(rn - jn)[:a.max]:

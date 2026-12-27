@@ -395,6 +395,11 @@ impl HaplotypeCallerEngine {
             });
         }
         let mut region_for_genotyping = AssemblyRegionTrimmer::apply_trim(region, &trim_result);
+        crate::genotyper_debug::trimmed_span(
+            &region_for_genotyping.contig,
+            region_for_genotyping.extended_start.get(),
+            region_for_genotyping.extended_end.get(),
+        );
         remove_read_stubs_after_trim(&mut region_for_genotyping);
         let mut assembly = untrimmed.trim_to(&region_for_genotyping)?;
         ensure_reference_haplotype(&mut assembly.haplotypes);

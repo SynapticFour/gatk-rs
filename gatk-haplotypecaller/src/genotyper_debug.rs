@@ -103,6 +103,15 @@ pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[(&Record
     BUF.with(|b| *b.borrow_mut() = Some(s));
 }
 
+/// Java `AssemblyRegionTrimmer.trim` debug line (the padded span reads and haplotypes are trimmed to).
+pub(crate) fn trimmed_span(contig: &str, start: u64, end: u64) {
+    if !enabled() {
+        return;
+    }
+    let line = format!("Padded and trimmed the region to this span: {contig}:{start}-{end}\n");
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 /// Java `PairHMMLikelihoodCalculationEngine.computeReadLikelihoods` debug lines: each PairHMM
 /// read (no `length:`) and its processed base qualities (`Arrays.toString(byte[])`).
 pub(crate) fn pairhmm_read(idx: usize, r: &Record, quals: &[u8]) {
