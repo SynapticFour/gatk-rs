@@ -26,6 +26,32 @@ fn sink() -> Option<&'static Mutex<std::fs::File>> {
 
 thread_local! {
     static BUF: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Lines produced before the region block starts (PairHMM read disqualification).
+    static PENDING: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Java `AlleleLikelihoods.filterPoorlyModeledEvidence` debug line for a dropped read, plus a
+/// gatk-rs-only `read-ll:` line for every scored read (best log10 likelihood and threshold).
+pub(crate) fn read_disqualification(
+    name: &[u8],
+    idx: usize,
+    best: f64,
+    threshold: f64,
+    kept: bool,
+) {
+    if !enabled() {
+        return;
+    }
+    let name = String::from_utf8_lossy(name);
+    PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        if !kept {
+            p.push_str(&format!(
+                "disqualified read: {idx} {name} with max likelihood {best} and threshold {threshold}\n"
+            ));
+        }
+        p.push_str(&format!("read-ll: {name} {best} {threshold}\n"));
+    });
 }
 
 pub(crate) fn enabled() -> bool {
@@ -51,12 +77,13 @@ fn unclipped(rec: &Record) -> (i64, i64) {
 }
 
 /// Starts a region block with its realigned likelihood evidence.
-pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[&Record]) {
+pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[(&Record, Vec<f64>)]) {
     if !enabled() {
         return;
     }
     let mut s = format!("assemblyRegion: {contig}:{start}-{end}\n");
-    for (i, r) in reads.iter().enumerate() {
+    s.push_str(&PENDING.with(|p| std::mem::take(&mut *p.borrow_mut())));
+    for (i, (r, scores)) in reads.iter().enumerate() {
         let (us, ue) = unclipped(r);
         s.push_str(&format!(
             "read {i}: {} cigar: {} mapQ: {} loc: [{}-{}] unclippedloc: [{us}-{ue}] length:{}\n",
@@ -67,8 +94,89 @@ pub(crate) fn begin_region(contig: &str, start: u64, end: u64, reads: &[&Record]
             crate::read_unclip::alignment_end_1based(r),
             r.seq_len(),
         ));
+        // Java: one `,score` per haplotype of the (normalized, filtered) likelihood matrix.
+        for v in scores {
+            s.push_str(&format!(",{v}"));
+        }
+        s.push('\n');
     }
     BUF.with(|b| *b.borrow_mut() = Some(s));
+}
+
+/// Java `AssemblyRegionTrimmer.trim` debug line (the padded span reads and haplotypes are trimmed to).
+pub(crate) fn trimmed_span(contig: &str, start: u64, end: u64) {
+    if !enabled() {
+        return;
+    }
+    let line = format!("Padded and trimmed the region to this span: {contig}:{start}-{end}\n");
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
+/// Drop lines left by a region that ended before its genotyper block began.
+pub(crate) fn reset_pending() {
+    if enabled() {
+        PENDING.with(|p| p.borrow_mut().clear());
+    }
+}
+
+/// gatk-rs-only: one in-region trim variant with its padding (Java harness `6R253 pad` analogue).
+pub(crate) fn trim_padding(
+    start: u64,
+    end: u64,
+    ref_allele: &str,
+    alt: &str,
+    is_indel: bool,
+    padding: u32,
+) {
+    if !enabled() {
+        return;
+    }
+    let line = format!(
+        "rust-trimpad: start={start} end={end} ref={ref_allele} alts={alt} isIndel={is_indel} padding={padding}\n"
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
+/// gatk-rs-only: the trimmed haplotypes used for PairHMM (SIZE_AND_BASE_ORDER), compared with the
+/// Java harness `hap-trim-at-loc` trimmed set.
+pub(crate) fn trimmed_haplotypes(haps: &[crate::haplotype::Haplotype]) {
+    if !enabled() {
+        return;
+    }
+    let mut out = String::new();
+    for (i, h) in haps.iter().enumerate() {
+        let cigar = h
+            .cigar
+            .as_ref()
+            .map(|c| c.to_gatk_string())
+            .unwrap_or_else(|| ".".into());
+        out.push_str(&format!(
+            "rust-hap {i}: ref={} cigar={cigar} seq={}\n",
+            h.is_reference,
+            String::from_utf8_lossy(&h.bases)
+        ));
+    }
+    PENDING.with(|p| p.borrow_mut().push_str(&out));
+}
+
+/// Java `PairHMMLikelihoodCalculationEngine.computeReadLikelihoods` debug lines: each PairHMM
+/// read (no `length:`) and its processed base qualities (`Arrays.toString(byte[])`).
+pub(crate) fn pairhmm_read(idx: usize, r: &Record, quals: &[u8]) {
+    if !enabled() {
+        return;
+    }
+    let (us, ue) = unclipped(r);
+    let q: Vec<String> = quals.iter().map(|q| (*q as i8).to_string()).collect();
+    let line = format!(
+        "read {idx}: {} cigar: {} mapQ: {} loc: [{}-{}] unclippedloc: [{us}-{ue}]\n[{}]\n",
+        String::from_utf8_lossy(r.qname()),
+        r.cigar(),
+        r.mapq(),
+        r.pos() + 1,
+        crate::read_unclip::alignment_end_1based(r),
+        q.join(", ")
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
 }
 
 /// One genotyped event: the reads `retainEvidence` kept, with their allele likelihoods.

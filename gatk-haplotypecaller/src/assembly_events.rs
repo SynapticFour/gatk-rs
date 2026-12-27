@@ -86,8 +86,8 @@ pub fn refresh_alt_haplotype_indel_cigars(
         }
         let sequence_len_differs = h.bases.len() != ref_bytes.len();
         match &h.cigar {
-            Some(c) if c.elements.iter().any(|e| e.operator.is_indel()) => continue,
-            Some(_) if !sequence_len_differs => continue,
+            // GATK keeps the `findBestPaths` SOFTCLIP cigar as is (soft clips included).
+            Some(_) => continue,
             None if !sequence_len_differs => {
                 let mut c = crate::cigar::Cigar::new();
                 c.push(h.bases.len(), crate::cigar::CigarOperator::Match);

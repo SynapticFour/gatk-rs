@@ -20,8 +20,9 @@ struct PathState {
     last: usize,
     score: f64,
     is_reference: bool,
-    /// Edge count as a cheap heap tie-break (full bases sort happens at the end).
     edge_count: usize,
+    /// GATK `KBestHaplotype.getBases` (path vertex sequences), the queue tie-break.
+    bases: Vec<u8>,
 }
 
 impl PathState {
@@ -33,7 +34,15 @@ impl PathState {
             score: 0.0,
             is_reference: false,
             edge_count: 0,
+            bases: Vec::new(),
         }
+    }
+
+    /// Search seed at `start` carrying its vertex sequence (GATK `new KBestHaplotype(source, graph)`).
+    fn seeded(graph: &SeqGraph, start: usize) -> Self {
+        let mut p = Self::new(start);
+        p.bases = graph.path_bases_bytes(start, &[]);
+        p
     }
 
     fn extend(&self, graph: &SeqGraph, to: usize, edge_support: u32, total_outgoing: u32) -> Self {
@@ -49,6 +58,13 @@ impl PathState {
             score: self.score + penalty,
             is_reference: self.is_reference && graph.edge_is_ref(self.last, to),
             edge_count: self.edge_count + 1,
+            bases: {
+                let add = graph.path_bases_bytes(to, &[]);
+                let mut b = Vec::with_capacity(self.bases.len() + add.len());
+                b.extend_from_slice(&self.bases);
+                b.extend_from_slice(&add);
+                b
+            },
         }
     }
 }
@@ -61,7 +77,10 @@ struct HeapItem {
 
 impl Ord for HeapItem {
     fn cmp(&self, other: &Self) -> Ordering {
-        cmp_graph_kbest_score(self.score, other.score).then_with(|| other.tie.cmp(&self.tie))
+        // GATK `K_BEST_HAPLOTYPE_COMPARATOR`: score reversed, then `BASES_COMPARATOR.reversed()`;
+        // the max-heap pops the highest score, then the greatest bases.
+        cmp_graph_kbest_score(self.score, other.score)
+            .then_with(|| self.path.bases.cmp(&other.path.bases))
     }
 }
 
@@ -73,7 +92,7 @@ impl PartialOrd for HeapItem {
 
 impl PartialEq for HeapItem {
     fn eq(&self, other: &Self) -> bool {
-        cmp_graph_kbest_score(self.score, other.score).is_eq() && self.tie == other.tie
+        self.cmp(other).is_eq()
     }
 }
 
@@ -276,7 +295,7 @@ pub fn find_best_haplotypes_seq_graph_with_policy(
     heap.push(HeapItem {
         score: 0.0,
         tie: 0,
-        path: PathState::new(source),
+        path: PathState::seeded(graph, source),
     });
 
     let mut vertex_counts = vec![0usize; graph.node_count()];
@@ -817,7 +836,7 @@ pub fn find_best_haplotypes_seq_graph_forensic(
     heap.push(HeapItem {
         score: 0.0,
         tie: 0,
-        path: PathState::new(source),
+        path: PathState::seeded(graph, source),
     });
 
     let mut vertex_counts = vec![0usize; graph.node_count()];
@@ -1158,9 +1177,7 @@ mod tests {
         );
     }
 
-    /// Heap tie during search is still `edge_count`, not Java `getBases`.
-    /// Both diamond arms have 2 edges, so k=1 winner is not pinned to Java's bases order.
-    /// This test only records that exactly one equal-score arm is returned (K truncation).
+    /// Java queue tie-break (`getBases` reversed): with k=1 the lexicographically larger arm wins.
     #[test]
     fn seq_kbest_equal_score_k1_returns_exactly_one_arm() {
         let seq = diamond_equal_support();
@@ -1169,6 +1186,10 @@ mod tests {
         let has_c = path_has_kmer(&seq, &paths[0], b"AAC");
         let has_g = path_has_kmer(&seq, &paths[0], b"AAG");
         assert!(has_c ^ has_g, "k=1 must pick exactly one equal-score arm");
+        assert!(
+            has_g,
+            "Java BASES_COMPARATOR.reversed(): the AAG arm sorts first"
+        );
     }
 
     #[test]
@@ -1203,21 +1224,24 @@ mod tests {
     }
 
     #[test]
-    fn seq_kbest_heap_equal_score_prefers_fewer_edges() {
-        let few = HeapItem {
+    fn seq_kbest_heap_equal_score_prefers_greater_bases() {
+        let mut g = PathState::new(0);
+        g.bases = b"AAG".to_vec();
+        let mut c = PathState::new(0);
+        c.bases = b"AACT".to_vec();
+        let hg = HeapItem {
             score: -0.5,
-            tie: 2,
-            path: PathState::new(0),
+            tie: 0,
+            path: g,
         };
-        let many = HeapItem {
+        let hc = HeapItem {
             score: -0.5,
-            tie: 3,
-            path: PathState::new(0),
+            tie: 0,
+            path: c,
         };
-        assert_eq!(cmp_graph_kbest_score(-0.5, -0.5), Ordering::Equal);
         assert!(
-            few > many,
-            "existing SeqGraph heap tie: fewer edges is Greater (polled first)"
+            hg > hc,
+            "Java BASES_COMPARATOR.reversed(): greater bases polled first"
         );
     }
 

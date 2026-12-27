@@ -202,6 +202,14 @@ impl AssemblyRegionTrimmer {
                     }
                 }
             }
+            crate::genotyper_debug::trim_padding(
+                v.start,
+                v.end,
+                &v.ref_allele,
+                &v.alt_allele,
+                v.is_indel,
+                padding,
+            );
             min_start = min_start.min(v.start.saturating_sub(padding as u64).max(1));
             // GATK 4.4 `AssemblyRegionTrimmer.trim` (SHA 2dbc0258):
             // `maxEnd = Math.max(maxEnd, vc.getEnd() + padding)` — pad the farthest

@@ -388,6 +388,7 @@ impl HaplotypeCallerEngine {
             &mut untrimmed.haplotypes,
             apply_pad_u,
         );
+        crate::genotyper_debug::reset_pending();
         let trim_result = trimmer.trim(region, &trim_variants, Some(&ref_ctx));
         if !trim_result.variation_present && !args.disable_optimizations {
             return Ok(RegionCall::NoVariation {
@@ -395,8 +396,14 @@ impl HaplotypeCallerEngine {
             });
         }
         let mut region_for_genotyping = AssemblyRegionTrimmer::apply_trim(region, &trim_result);
+        crate::genotyper_debug::trimmed_span(
+            &region_for_genotyping.contig,
+            region_for_genotyping.extended_start.get(),
+            region_for_genotyping.extended_end.get(),
+        );
         remove_read_stubs_after_trim(&mut region_for_genotyping);
         let mut assembly = untrimmed.trim_to(&region_for_genotyping)?;
+        crate::genotyper_debug::trimmed_haplotypes(&assembly.haplotypes);
         ensure_reference_haplotype(&mut assembly.haplotypes);
         if !args.given_alleles.is_empty() {
             merge_given_alleles_into_assembly(&args.given_alleles, &mut assembly)?;
@@ -442,15 +449,20 @@ impl HaplotypeCallerEngine {
             }
         }
         if crate::genotyper_debug::enabled() {
-            let mut idx: Vec<usize> = read_likelihoods
-                .iter()
-                .map(|l| l.read_index.get())
-                .collect();
-            idx.sort_unstable();
-            idx.dedup();
-            let reads: Vec<&rust_htslib::bam::Record> = idx
-                .iter()
-                .filter_map(|&i| region_for_genotyping.reads.get(i).map(|r| &**r))
+            let n_haps = assembly.haplotypes.len();
+            let mut by_read: std::collections::BTreeMap<usize, Vec<f64>> =
+                std::collections::BTreeMap::new();
+            for l in &read_likelihoods {
+                let row = by_read
+                    .entry(l.read_index.get())
+                    .or_insert_with(|| vec![f64::NEG_INFINITY; n_haps]);
+                if let Some(c) = row.get_mut(l.haplotype_index.get()) {
+                    *c = l.log10_likelihood;
+                }
+            }
+            let reads: Vec<(&rust_htslib::bam::Record, Vec<f64>)> = by_read
+                .into_iter()
+                .filter_map(|(i, row)| region_for_genotyping.reads.get(i).map(|r| (&**r, row)))
                 .collect();
             // Java prints the original region (`new SimpleInterval(region)`).
             crate::genotyper_debug::begin_region(
@@ -698,6 +710,13 @@ fn filter_poorly_modeled_region_read_likelihoods<
             best_ll,
             threshold,
             java_equiv_keep,
+            retain,
+        );
+        crate::genotyper_debug::read_disqualification(
+            rec.qname(),
+            read_idx,
+            best_ll,
+            threshold,
             retain,
         );
         if retain {
