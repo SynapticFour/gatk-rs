@@ -84,6 +84,35 @@ pub fn alignment_start_from_haplotype_sw(
 /// - reference length != the reference haplotype's -> SW failure: GATK recomputes with the
 ///   INDEL strategy only to decide between dropping the path (INDEL length matches) and
 ///   throwing; the INDEL CIGAR itself is never used. Rust drops in both cases.
+/// Why [`calculate_haplotype_cigar_find_best_paths`] dropped a path (debug accounting).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindBestPathsDrop {
+    SwNone,
+    Short,
+    RefLengthMismatch,
+}
+
+/// [`calculate_haplotype_cigar_find_best_paths`] with the drop reason.
+pub fn calculate_haplotype_cigar_find_best_paths_reason(
+    ref_seq: &[u8],
+    alt_seq: &[u8],
+    ref_cigar_length: usize,
+    min_reference_length: usize,
+    parameters: &SwParameters,
+) -> Result<Cigar, FindBestPathsDrop> {
+    let soft =
+        calculate_haplotype_cigar_sw(ref_seq, alt_seq, parameters, SwOverhangStrategy::SoftClip)
+            .ok_or(FindBestPathsDrop::SwNone)?;
+    let ref_len = soft.cigar.reference_length();
+    if soft.cigar.elements.is_empty() || ref_len < min_reference_length {
+        return Err(FindBestPathsDrop::Short);
+    }
+    if ref_len != ref_cigar_length {
+        return Err(FindBestPathsDrop::RefLengthMismatch);
+    }
+    Ok(soft.cigar)
+}
+
 pub fn calculate_haplotype_cigar_find_best_paths(
     ref_seq: &[u8],
     alt_seq: &[u8],

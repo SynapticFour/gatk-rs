@@ -20,6 +20,7 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+REXT_RE = re.compile(r"^rust-extract: (.*)$")
 RPAD_RE = re.compile(r"^rust-trimpad: start=(\d+) end=(\d+) ref=(\S+) alts=(\S+) isIndel=(\S+) padding=(\d+)")
 RHAP_RE = re.compile(r"^rust-hap \d+: ref=(\S+) cigar=(\S+) seq=(\S+)")
 TRIM_RE = re.compile(r"^Padded and trimmed the region to this span: (\S+)")
@@ -61,6 +62,10 @@ def parse(path):
                 order.append(span)
                 ev = None
                 in_matrix = False
+                continue
+            m = REXT_RE.match(line)
+            if m and cur is not None:
+                cur.setdefault("extract", []).append(dict(x.split("=") for x in m.group(1).split()))
                 continue
             m = RPAD_RE.match(line)
             if m and cur is not None:
@@ -314,6 +319,12 @@ def main():
             print(f"  cigar {n}: java {jr['reads'][n][0]} rust {rr['reads'][n][0]}")
         for e in evd[: a.max * 2]:
             print(f"  event {e}")
+    # gatk-rs findBestPaths drops (Java drops nothing in a graph where the harness probe
+    # reports extracted == kbest paths): non-dup drops point at the SW cigar step.
+    for span, reg in r.items():
+        for e in reg.get("extract", []):
+            if any(int(e.get(k, 0)) for k in ("sw_none", "short", "reflen_mismatch")):
+                print(f"{span}: rust findBestPaths drops " + " ".join(f"{k}={v}" for k, v in e.items()))
     return 0
 
 

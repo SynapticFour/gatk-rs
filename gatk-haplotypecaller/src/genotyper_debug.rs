@@ -119,6 +119,25 @@ pub(crate) fn reset_pending() {
     }
 }
 
+/// gatk-rs-only: `findBestPaths` outcome per graph (why k-best paths did not become haplotypes).
+pub(crate) fn extract_summary(
+    kmer: usize,
+    paths: usize,
+    dup: usize,
+    sw_none: usize,
+    short: usize,
+    ref_len: usize,
+    kept: usize,
+) {
+    if !enabled() {
+        return;
+    }
+    let line = format!(
+        "rust-extract: kmer={kmer} paths={paths} dup={dup} sw_none={sw_none} short={short} reflen_mismatch={ref_len} kept={kept}\n"
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 /// gatk-rs-only: one in-region trim variant with its padding (Java harness `6R253 pad` analogue).
 pub(crate) fn trim_padding(
     start: u64,

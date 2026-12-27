@@ -873,10 +873,12 @@ pub fn extract_haplotypes_from_seq_kbest_paths(
     let ref_bytes = &ref_haplotype.bases;
     let mut out = Vec::new();
     let mut seen = HapSeqSet::new();
+    let (mut dup, mut sw_none, mut short, mut ref_len_mismatch) = (0usize, 0usize, 0usize, 0usize);
 
     for path in paths {
         let bases = graph.path_bases_bytes(path.start, &path.edges);
         if seen.contains(&out, &bases, path.is_reference) {
+            dup += 1;
             continue;
         }
         // GATK `KBestHaplotype.haplotype` — `isReference` from path edges only, not base equality.
@@ -886,19 +888,40 @@ pub fn extract_haplotypes_from_seq_kbest_paths(
 
         // GATK `findBestPaths`: SOFTCLIP CIGAR or drop; every kept haplotype gets the
         // reference haplotype's `alignmentStartHapwrtRef` (`activeRegionStart`).
-        let Some(cigar) = crate::haplotype_cigar::calculate_haplotype_cigar_find_best_paths(
+        let cigar = match crate::haplotype_cigar::calculate_haplotype_cigar_find_best_paths_reason(
             ref_bytes,
             &h.bases,
             ref_cigar_length,
             MIN_HAPLOTYPE_REFERENCE_LENGTH,
             sw,
-        ) else {
-            continue;
+        ) {
+            Ok(c) => c,
+            Err(crate::haplotype_cigar::FindBestPathsDrop::SwNone) => {
+                sw_none += 1;
+                continue;
+            }
+            Err(crate::haplotype_cigar::FindBestPathsDrop::Short) => {
+                short += 1;
+                continue;
+            }
+            Err(crate::haplotype_cigar::FindBestPathsDrop::RefLengthMismatch) => {
+                ref_len_mismatch += 1;
+                continue;
+            }
         };
         h.cigar = Some(cigar);
         h.alignment_start_hap_wrt_ref = ref_haplotype.alignment_start_hap_wrt_ref;
         seen.insert(&mut out, h);
     }
+    crate::genotyper_debug::extract_summary(
+        kmer_size,
+        paths.len(),
+        dup,
+        sw_none,
+        short,
+        ref_len_mismatch,
+        out.len(),
+    );
     Ok(out)
 }
 

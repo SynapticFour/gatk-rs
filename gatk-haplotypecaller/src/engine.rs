@@ -330,6 +330,7 @@ impl HaplotypeCallerEngine {
         let mut assemble_args = args.assemble.clone();
         assemble_args.given_alleles = args.given_alleles.clone();
         assemble_args.pileup_detection = args.pileup_detection;
+        crate::genotyper_debug::reset_pending();
         let Some(assembled) =
             call_region_assemble(region, dictionary, &mut ref_cache, &assemble_args)?
         else {
@@ -388,7 +389,6 @@ impl HaplotypeCallerEngine {
             &mut untrimmed.haplotypes,
             apply_pad_u,
         );
-        crate::genotyper_debug::reset_pending();
         let trim_result = trimmer.trim(region, &trim_variants, Some(&ref_ctx));
         if !trim_result.variation_present && !args.disable_optimizations {
             return Ok(RegionCall::NoVariation {
