@@ -316,13 +316,28 @@ fn assemble_from_ref_and_reads_seq_graph(
                        haplotypes: &mut Vec<Haplotype>,
                        seen: &mut HapSeqSet|
      -> GatkResult<bool> {
+        debug_kmer_graph_steps(reference, reads, kmer, args)?;
         CORE_GATK_NULL.with(|c| c.set(false));
+        core_reason("");
         match try_build_seq_graph_kmer(reference, reads, kmer, args, allow_lc, allow_nu)? {
             Some((seq, _status, k)) => {
+                let before = haplotypes.len();
                 ingest_seq_graph(seq, k, variation_kmers, haplotypes, seen, &ref_hap)?;
+                crate::genotyper_debug::kmer_attempt(
+                    kmer,
+                    allow_lc,
+                    allow_nu,
+                    &format!("variation new_haps={}", haplotypes.len() - before),
+                );
                 Ok(true)
             }
             None => {
+                crate::genotyper_debug::kmer_attempt(
+                    kmer,
+                    allow_lc,
+                    allow_nu,
+                    CORE_REASON.with(|c| c.get()),
+                );
                 let gatk_null = CORE_GATK_NULL.with(|c| c.get());
                 if !gatk_null {
                     last_just_ref = Some(just_reference_result(kmer, reference));
@@ -469,12 +484,15 @@ fn try_build_seq_graph_kmer(
     // GATK `assembleKmerGraphsAndHaplotypeCall`: only graphs with ASSEMBLED_SOME_VARIATION enter `nonRefSeqGraphs`.
     let status = seq.cleanup_seq_graph();
     if status == SeqGraphCleanupStatus::JustAssembledReference {
+        core_reason("seq_just_assembled_reference");
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
     // Do not pass graphs with lost ref endpoints to `findBestPaths` (Java `sanityCheckGraph`).
     // GATK `assembleKmerGraphsAndHaplotypeCall`: admit graphs with ASSEMBLED_SOME_VARIATION only
     // (Java does not require KBest path bytes != reference before `nonRefSeqGraphs.add`).
     if seq.reference_source_vertex().is_none() || seq.reference_sink_vertex().is_none() {
+        core_reason("seq_no_ref_endpoints");
         return Ok(None);
     }
     crate::runtime_config::rss_trace_checkpoint(
@@ -873,10 +891,12 @@ pub fn extract_haplotypes_from_seq_kbest_paths(
     let ref_bytes = &ref_haplotype.bases;
     let mut out = Vec::new();
     let mut seen = HapSeqSet::new();
+    let (mut dup, mut sw_none, mut short, mut ref_len_mismatch) = (0usize, 0usize, 0usize, 0usize);
 
     for path in paths {
         let bases = graph.path_bases_bytes(path.start, &path.edges);
         if seen.contains(&out, &bases, path.is_reference) {
+            dup += 1;
             continue;
         }
         // GATK `KBestHaplotype.haplotype` — `isReference` from path edges only, not base equality.
@@ -886,19 +906,40 @@ pub fn extract_haplotypes_from_seq_kbest_paths(
 
         // GATK `findBestPaths`: SOFTCLIP CIGAR or drop; every kept haplotype gets the
         // reference haplotype's `alignmentStartHapwrtRef` (`activeRegionStart`).
-        let Some(cigar) = crate::haplotype_cigar::calculate_haplotype_cigar_find_best_paths(
+        let cigar = match crate::haplotype_cigar::calculate_haplotype_cigar_find_best_paths_reason(
             ref_bytes,
             &h.bases,
             ref_cigar_length,
             MIN_HAPLOTYPE_REFERENCE_LENGTH,
             sw,
-        ) else {
-            continue;
+        ) {
+            Ok(c) => c,
+            Err(crate::haplotype_cigar::FindBestPathsDrop::SwNone) => {
+                sw_none += 1;
+                continue;
+            }
+            Err(crate::haplotype_cigar::FindBestPathsDrop::Short) => {
+                short += 1;
+                continue;
+            }
+            Err(crate::haplotype_cigar::FindBestPathsDrop::RefLengthMismatch) => {
+                ref_len_mismatch += 1;
+                continue;
+            }
         };
         h.cigar = Some(cigar);
         h.alignment_start_hap_wrt_ref = ref_haplotype.alignment_start_hap_wrt_ref;
         seen.insert(&mut out, h);
     }
+    crate::genotyper_debug::extract_summary(
+        kmer_size,
+        paths.len(),
+        dup,
+        sw_none,
+        short,
+        ref_len_mismatch,
+        out.len(),
+    );
     Ok(out)
 }
 
@@ -1044,6 +1085,57 @@ thread_local! {
     /// where GATK would still return a result (ref shorter than k: FAILED; missing ref
     /// endpoints; Rust's size cap). GATK's k-mer expansion depends on this difference.
     static CORE_GATK_NULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Why [`build_threading_graph_core`] returned `None` (genotyper debug only).
+    static CORE_REASON: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+fn core_reason(r: &'static str) {
+    CORE_REASON.with(|c| c.set(r));
+}
+
+/// Genotyper debug: GATK `createGraph` steps for one k-mer, all evaluated (Java harness
+/// `production-kmer-graphs` analogue): non-unique ref, threaded / pruned graph size,
+/// `hasCycles`, `isLowQualityGraph`.
+fn debug_kmer_graph_steps(
+    reference: &AssemblyRead,
+    reads: &[AssemblyRead],
+    kmer_size: usize,
+    args: &ReadThreadingAssemblerArgs,
+) -> GatkResult<()> {
+    if !crate::genotyper_debug::enabled() {
+        return Ok(());
+    }
+    if reference.bases.len() < kmer_size {
+        crate::genotyper_debug::kmer_graph_steps(kmer_size, "outer=ref_shorter_than_kmer");
+        return Ok(());
+    }
+    let non_unique = reference_has_non_unique_kmers(reference, kmer_size);
+    let params = AssemblyGraphParams {
+        kmer_size: crate::bio_ids::KmerSize::try_from_usize(kmer_size)?,
+        min_base_quality: args.min_base_quality,
+        min_edge_weight: 1,
+        dangling_path_max_nodes: 0,
+        max_haplotypes: args.num_best_haplotypes_per_graph,
+        max_haplotype_bases: 4096,
+        start_threading_only_at_existing_vertex: !args.recover_dangling_branches,
+    };
+    let (mut graph, summary) =
+        assembly_graph_from_ref_and_reads_threading_with_summary(reference, reads, &params)?;
+    let built = format!("{}/{}", graph.node_count(), graph.edge_count());
+    let mut pruning = AssemblyGraphPruningParams::gatk_haplotype_caller_defaults();
+    pruning.min_prune_factor = args.min_prune_factor;
+    pruning.use_adaptive_pruning = args.use_adaptive_pruning;
+    graph.apply_pruning(&pruning);
+    let line = format!(
+        "nonunique={non_unique}\tbuilt={built}\tpruned={}/{}\tcycles={}\tlowq={}\treads={}",
+        graph.node_count(),
+        graph.edge_count(),
+        graph.has_cycle(),
+        summary.is_low_complexity,
+        reads.len()
+    );
+    crate::genotyper_debug::kmer_graph_steps(kmer_size, &line);
+    Ok(())
 }
 
 fn build_threading_graph_core(
@@ -1056,6 +1148,7 @@ fn build_threading_graph_core(
     abort_cyclic_before_dangling: bool,
 ) -> GatkResult<Option<AssemblyGraph>> {
     if reference.bases.len() < kmer_size {
+        core_reason("ref_shorter_than_kmer");
         CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
@@ -1074,6 +1167,7 @@ fn build_threading_graph_core(
         && !args.allow_non_unique_kmers_in_ref
         && reference_has_non_unique_kmers(reference, kmer_size)
     {
+        core_reason("non_unique_ref_kmers");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1094,6 +1188,7 @@ fn build_threading_graph_core(
         ),
     );
     if !allow_low_complexity && !args.allow_low_complexity_graphs && summary.is_low_complexity {
+        core_reason("low_quality_graph");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1127,6 +1222,7 @@ fn build_threading_graph_core(
             "rt_build_abort_cyclic_before_dangling",
             &format!("kmer={kmer_size}"),
         );
+        core_reason("cycles_after_prune");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1156,6 +1252,7 @@ fn build_threading_graph_core(
     }
 
     if args.recover_all_dangling_branches && graph.has_cycle() {
+        core_reason("cycles_after_dangling");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1166,6 +1263,7 @@ fn build_threading_graph_core(
 
     if args.remove_paths_not_connected_to_ref {
         if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+            core_reason("rt_no_ref_endpoints");
             CORE_GATK_NULL.with(|c| c.set(false));
             return Ok(None);
         }
@@ -1173,6 +1271,7 @@ fn build_threading_graph_core(
     }
 
     if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+        core_reason("rt_no_ref_endpoints_after_remove");
         CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }

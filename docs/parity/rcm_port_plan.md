@@ -61,6 +61,7 @@ Measurements (`giab-genomewide.yml emit=gvcf`, HG001 ci-subset):
 | 51986253088 | + Java multi-interval BAM query (no dedupe) | 16,488,397 / 16,493,595 (**99.968 %**); java-only 1,087, rust-only 1,546, field diffs 2,565 |
 | 52117829909 | + SeqGraph k-best tie-break by path bases (GATK comparator) | 16,488,440 / 16,493,591 (**99.969 %**); java-only 1,079, rust-only 1,542, field diffs 2,530 |
 | 52149792346 | + SeqGraph k-best without resource policy/caps | 16,488,726 / 16,493,540 (**99.971 %**); java-only 1,003, rust-only 1,491, field diffs 2,320 |
+| 52274473168 | + read-threading non-unique k-mers as GATK (whole read, scan from 0) | 16,490,260 / 16,492,659 (**99.985 %**); java-only 170, rust-only 610, field diffs 1,619 |
 
 VCF on the same branch (51944790773, + finalizeRegion `ReadCoordinateComparator` order):
 197,751 / 200,971 (98.398 %, was 98.35 %); java-only 114 (was 144), rust-only 81 (was 86);

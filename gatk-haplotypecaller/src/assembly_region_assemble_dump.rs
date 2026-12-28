@@ -128,6 +128,14 @@ pub fn dump_assembly_region_haplotypes_tsv(
     for h in &mut haplotypes {
         h.score = 0.0;
     }
+    // Which graphs (kmer sizes) the haplotypes came from (`Haplotype.getKmerSize`).
+    let mut hist: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for h in haplotypes.iter().filter(|h| !h.is_reference) {
+        *hist.entry(h.kmer_size).or_default() += 1;
+    }
+    let hist_s: Vec<String> = hist.iter().map(|(k, c)| format!("{k}:{c}")).collect();
+    writeln!(out, "hap_kmers\t{}", hist_s.join(","))
+        .map_err(|e| GatkError::generic(format!("write tsv: {e}")))?;
     write_haplotype_rows_with_ref_recovery(&haplotypes, ref_bases, &reference.bases, out)
 }
 

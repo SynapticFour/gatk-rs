@@ -334,6 +334,9 @@ public final class HcFullParityGateDump {
             case "hap-trim-at-loc":
                 hapTrimAtLoc(rest);
                 break;
+            case "production-kmer-graphs":
+                productionKmerGraphs(rest);
+                break;
             case "eventmap-haps-at-loc":
                 eventmapHapsAtLoc(rest);
                 break;
@@ -2513,6 +2516,118 @@ public final class HcFullParityGateDump {
      * 6R.131: untrimmed vs trimmed haplotype sequence hashes at one loc.
      * Args: ref bam interval loc [padding].
      */
+    /**
+     * Production `ReadThreadingAssembler.createGraph` steps per active region and k-mer, on the
+     * finalized region reads and the production reference haplotype (`getAssemblyRegionReference`,
+     * padding 0): non-unique ref k-mers, vertices/edges after threading and after
+     * `LowWeightChainPruner`, `hasCycles`, `isLowQualityGraph`.
+     * Args: ref bam interval [padding].
+     */
+    private static void productionKmerGraphs(final String[] args) throws Exception {
+        final String refPath = args[0];
+        final String bamPath = args[1];
+        final String intervalCli = args[2];
+        final int padding = args.length > 3 ? Integer.parseInt(args[3]) : 100;
+        try (HcContext ctx = new HcContext(refPath, bamPath, padding);
+                CachingIndexedFastaSequenceFile refReader =
+                        new CachingIndexedFastaSequenceFile(Paths.get(refPath))) {
+            final HaplotypeCallerArgumentCollection hcArgs = hcArgsFromContext(ctx);
+            final SampleList samplesList = sampleListFromHeader(ctx.header);
+            final List<SimpleInterval> intervals =
+                    parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
+            for (final List<Locatable> contigIntervals : groupByContig(intervals)) {
+                final List<SimpleInterval> contigSimple =
+                        contigIntervals.stream()
+                                .map(SimpleInterval::new)
+                                .collect(Collectors.toList());
+                final MultiIntervalLocalReadShard shard =
+                        new MultiIntervalLocalReadShard(contigSimple, padding, ctx.readsSource);
+                configureHcProductionReadShard(shard, ctx);
+                final AssemblyRegionIterator iter =
+                        new AssemblyRegionIterator(
+                                shard,
+                                ctx.header,
+                                ctx.reference,
+                                null,
+                                ctx.engine,
+                                ctx.asmArgs,
+                                false);
+                while (iter.hasNext()) {
+                    final AssemblyRegion r = iter.next();
+                    if (!r.isActive()) {
+                        continue;
+                    }
+                    AssemblyBasedCallerUtils.finalizeRegion(
+                            r,
+                            hcArgs.assemblerArgs.errorCorrectReads,
+                            hcArgs.dontUseSoftClippedBases,
+                            (byte) (hcArgs.minBaseQualityScore - 1),
+                            ctx.header,
+                            samplesList,
+                            !hcArgs.doNotCorrectOverlappingBaseQualities,
+                            hcArgs.softClipLowQualityEnds,
+                            hcArgs.overrideSoftclipFragmentCheck,
+                            hcArgs.fbargs,
+                            true);
+                    final SimpleInterval paddedLoc =
+                            AssemblyBasedCallerUtils.getPaddedReferenceLoc(
+                                    r, AssemblyBasedCallerUtils.REFERENCE_PADDING_FOR_ASSEMBLY, refReader);
+                    final Haplotype refHap =
+                            AssemblyBasedCallerUtils.createReferenceHaplotype(r, paddedLoc, refReader);
+                    final byte[] refBases = refHap.getBases();
+                    final List<Integer> kmers = new ArrayList<>(hcArgs.assemblerArgs.kmerSizes);
+                    for (int k = Collections.max(kmers) + 10, i = 0; i < 6; i++, k += 10) {
+                        kmers.add(k);
+                    }
+                    for (final int k : kmers) {
+                        final StringBuilder sb = new StringBuilder();
+                        sb.append("pk\t").append(r.getContig()).append(':').append(r.getStart())
+                                .append('-').append(r.getEnd()).append("\tk=").append(k);
+                        if (refBases.length < k) {
+                            System.out.println(sb.append("\touter=ref_shorter_than_kmer"));
+                            continue;
+                        }
+                        final boolean nonUnique = referenceHasNonUniqueKmers(refBases, k);
+                        sb.append("\tnonunique=").append(nonUnique);
+                        // Package-private in GATK 4.4: the 5-arg constructor and addRead.
+                        final java.lang.reflect.Constructor<ReadThreadingGraph> ctor =
+                                ReadThreadingGraph.class.getDeclaredConstructor(
+                                        int.class, boolean.class, byte.class, int.class, int.class);
+                        ctor.setAccessible(true);
+                        final ReadThreadingGraph g =
+                                ctor.newInstance(
+                                        k,
+                                        false,
+                                        (byte) 10,
+                                        hcArgs.assemblerArgs.numPruningSamples,
+                                        hcArgs.assemblerArgs.minMatchingBasesToDanglingEndRecovery);
+                        g.setThreadingStartOnlyAtExistingVertex(false);
+                        g.addSequence("ref", refBases, 1, true);
+                        final java.lang.reflect.Method addRead =
+                                AbstractReadThreadingGraph.class.getDeclaredMethod(
+                                        "addRead", GATKRead.class, htsjdk.samtools.SAMFileHeader.class);
+                        addRead.setAccessible(true);
+                        for (final GATKRead read : r.getReads()) {
+                            addRead.invoke(g, read, ctx.header);
+                        }
+                        g.buildGraphIfNecessary();
+                        sb.append("\tbuilt=").append(g.vertexSet().size()).append('/')
+                                .append(g.edgeSet().size());
+                        new LowWeightChainPruner<MultiDeBruijnVertex, MultiSampleEdge>(
+                                        hcArgs.assemblerArgs.minPruneFactor)
+                                .pruneLowWeightChains(g);
+                        sb.append("\tpruned=").append(g.vertexSet().size()).append('/')
+                                .append(g.edgeSet().size());
+                        sb.append("\tcycles=").append(g.hasCycles());
+                        sb.append("\tlowq=").append(g.isLowQualityGraph());
+                        sb.append("\treads=").append(r.getReads().size());
+                        System.out.println(sb);
+                    }
+                }
+            }
+        }
+    }
+
     private static void hapTrimAtLoc(final String[] args) throws Exception {
         if (args.length < 4) {
             usage();
@@ -5923,6 +6038,17 @@ public final class HcFullParityGateDump {
         System.out.println("is_active\ttrue");
         System.out.println("status\t" + status);
         System.out.println("kmer_size\t0");
+        final java.util.TreeMap<Integer, Integer> hist = new java.util.TreeMap<>();
+        for (final Haplotype h : ars.getHaplotypeList()) {
+            if (!h.isReference()) {
+                hist.merge(h.getKmerSize(), 1, Integer::sum);
+            }
+        }
+        System.out.println(
+                "hap_kmers\t"
+                        + hist.entrySet().stream()
+                                .map(e -> e.getKey() + ":" + e.getValue())
+                                .collect(Collectors.joining(",")));
         System.out.println("rank\tsequence\tscore\tis_reference\tcigar");
         final List<Haplotype> haps = new ArrayList<>(ars.getHaplotypeList());
         haps.sort(
@@ -7296,12 +7422,38 @@ public final class HcFullParityGateDump {
                                                         seqGraph.getReferenceSinkVertex())
                                                 .findBestHaplotypes(128));
                         kbestPaths = paths.size();
-                        extractedHaps = paths.size();
+                        // GATK `ReadThreadingAssembler.findBestPaths`: dedup by Haplotype
+                        // equality, SOFTCLIP cigar, drop short / non-spanning alignments.
+                        final SmithWatermanAligner probeAligner =
+                                SmithWatermanAligner.getAligner(
+                                        SmithWatermanAligner.Implementation.JAVA);
+                        final Set<Haplotype> kept = new LinkedHashSet<>();
                         for (final KBestHaplotype<SeqVertex, BaseEdge> p : paths) {
-                            if (!p.isReference()) {
+                            final Haplotype h = p.haplotype();
+                            if (kept.contains(h)) {
+                                continue;
+                            }
+                            final htsjdk.samtools.Cigar cigar =
+                                    CigarUtils.calculateCigar(
+                                            material.refBases,
+                                            h.getBases(),
+                                            probeAligner,
+                                            org.broadinstitute.hellbender.utils.smithwaterman
+                                                    .SmithWatermanAlignmentConstants
+                                                    .NEW_SW_PARAMETERS,
+                                            org.broadinstitute.gatk.nativebindings.smithwaterman
+                                                    .SWOverhangStrategy.SOFTCLIP);
+                            if (cigar == null
+                                    || cigar.getReferenceLength() < 30
+                                    || cigar.getReferenceLength() != material.refBases.length) {
+                                continue;
+                            }
+                            kept.add(h);
+                            if (!h.isReference()) {
                                 nonRefHaps++;
                             }
                         }
+                        extractedHaps = kept.size();
                         if (!paths.isEmpty()) {
                             pathBasesLen = paths.get(0).getBases().length;
                             pathEqRef =

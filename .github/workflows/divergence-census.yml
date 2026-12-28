@@ -227,8 +227,13 @@ jobs:
                   "${region}" "${loc}" 2>> "${d}/java_haptrim.err" >> "${d}/java_haptrim.txt" || true
               done
             fi
+            # Production createGraph steps per active region and k-mer (Java harness).
+            bash scripts/parity/run_hc_full_parity_java_dump.sh production-kmer-graphs "${ref}" \
+              "${PWD}/${d}/reads.bam" "${region}" 2>> "${d}/java_pk.err" > "${d}/java_pk.txt" || \
+              { echo "production-kmer-graphs failed: ${fx}"; tail -n 20 "${d}/java_pk.err"; }
             python3 scripts/parity/giab/genotyper_debug_compare.py --java "${d}/java.gtdebug.txt" \
               --rust "${d}/rust.gtdebug.txt" --fixture "${fx}" --java-haps "${d}/java_haptrim.txt" \
+              --java-pk "${d}/java_pk.txt" \
               >> fixtures/genotyper_debug.txt || echo "genotyper debug compare failed: ${fx}"
             if [[ "${STAGE_LADDER}" == "true" ]]; then
               bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \

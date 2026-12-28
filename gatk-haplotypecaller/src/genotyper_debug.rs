@@ -119,6 +119,44 @@ pub(crate) fn reset_pending() {
     }
 }
 
+/// `createGraph` steps for one k-mer (compared with the Java harness `pk` lines).
+pub(crate) fn kmer_graph_steps(kmer: usize, fields: &str) {
+    if !enabled() {
+        return;
+    }
+    let line = format!("rust-pk: k={kmer}\t{fields}\n");
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
+/// gatk-rs-only: one `ReadThreadingAssembler.assemble` k-mer attempt and its outcome.
+pub(crate) fn kmer_attempt(kmer: usize, allow_lc: bool, allow_nu: bool, outcome: &str) {
+    if !enabled() {
+        return;
+    }
+    let line =
+        format!("rust-kmer: k={kmer} allow_lc={allow_lc} allow_nu={allow_nu} outcome={outcome}\n");
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
+/// gatk-rs-only: `findBestPaths` outcome per graph (why k-best paths did not become haplotypes).
+pub(crate) fn extract_summary(
+    kmer: usize,
+    paths: usize,
+    dup: usize,
+    sw_none: usize,
+    short: usize,
+    ref_len: usize,
+    kept: usize,
+) {
+    if !enabled() {
+        return;
+    }
+    let line = format!(
+        "rust-extract: kmer={kmer} paths={paths} dup={dup} sw_none={sw_none} short={short} reflen_mismatch={ref_len} kept={kept}\n"
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 /// gatk-rs-only: one in-region trim variant with its padding (Java harness `6R253 pad` analogue).
 pub(crate) fn trim_padding(
     start: u64,
