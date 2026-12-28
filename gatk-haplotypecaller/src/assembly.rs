@@ -281,6 +281,11 @@ impl AssemblyGraph {
         &self.nodes
     }
 
+    /// GATK `kmerToVertexMap.size()`.
+    pub(crate) fn kmer_index_len(&self) -> usize {
+        self.kmer_to_id.len()
+    }
+
     pub(crate) fn vertex_id_for_kmer(&self, kmer: &[u8]) -> Option<usize> {
         self.kmer_to_id.get(kmer).copied()
     }
@@ -642,7 +647,9 @@ impl AssemblyGraph {
         let old_ref_edges = std::mem::take(&mut self.ref_edges);
         let mut new_nodes = Vec::with_capacity(old_nodes.len().saturating_sub(remove.len()));
         let mut remap = HashMap::with_capacity(new_nodes.capacity());
-        self.kmer_to_id.clear();
+        // GATK `AbstractReadThreadingGraph.removeVertex` drops the removed vertex's k-mer from
+        // `kmerToVertexMap`; surviving entries stay as they were (non-unique k-mers never enter).
+        let old_index = std::mem::take(&mut self.kmer_to_id);
         let old_unindexed = std::mem::take(&mut self.unindexed);
         for n in old_nodes {
             if !remove.contains(&n.id) {
@@ -650,16 +657,17 @@ impl AssemblyGraph {
                 remap.insert(n.id, new_id);
                 if old_unindexed.contains(&n.id) {
                     self.unindexed.insert(new_id);
-                } else {
-                    // One Arc bump for the index; move the existing Arc into the node.
-                    self.kmer_to_id
-                        .insert(std::sync::Arc::clone(&n.kmer), new_id);
                 }
                 new_nodes.push(KmerNode {
                     id: new_id,
                     kmer: n.kmer,
                     support: n.support,
                 });
+            }
+        }
+        for (kmer, old_id) in old_index {
+            if let Some(&nid) = remap.get(&old_id) {
+                self.kmer_to_id.insert(kmer, nid);
             }
         }
         self.edges.clear();

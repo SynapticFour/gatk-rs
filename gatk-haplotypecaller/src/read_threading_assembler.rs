@@ -1127,11 +1127,13 @@ fn debug_kmer_graph_steps(
     pruning.use_adaptive_pruning = args.use_adaptive_pruning;
     graph.apply_pruning(&pruning);
     let line = format!(
-        "nonunique={non_unique}\tbuilt={built}\tpruned={}/{}\tcycles={}\tlowq={}\treads={}",
+        "nonunique={non_unique}\tbuilt={built}\tpruned={}/{}\tcycles={}\tlowq={}\tnu={}\tkv={}\treads={}",
         graph.node_count(),
         graph.edge_count(),
         graph.has_cycle(),
-        summary.is_low_complexity,
+        summary.non_unique_kmer_count * 4 > graph.kmer_index_len(),
+        summary.non_unique_kmer_count,
+        graph.kmer_index_len(),
         reads.len()
     );
     crate::genotyper_debug::kmer_graph_steps(kmer_size, &line);
@@ -1187,15 +1189,6 @@ fn build_threading_graph_core(
             summary.is_low_complexity
         ),
     );
-    if !allow_low_complexity && !args.allow_low_complexity_graphs && summary.is_low_complexity {
-        core_reason("low_quality_graph");
-        CORE_GATK_NULL.with(|c| c.set(true));
-        return Ok(None);
-    }
-    crate::runtime_config::rss_trace_checkpoint(
-        "rt_build_after_complexity_gate",
-        &format!("kmer={kmer_size}"),
-    );
 
     let mut pruning = AssemblyGraphPruningParams::gatk_haplotype_caller_defaults();
     pruning.min_prune_factor = args.min_prune_factor;
@@ -1223,6 +1216,18 @@ fn build_threading_graph_core(
             &format!("kmer={kmer_size}"),
         );
         core_reason("cycles_after_prune");
+        CORE_GATK_NULL.with(|c| c.set(true));
+        return Ok(None);
+    }
+
+    // GATK `isLowQualityGraph` after pruning and the cycle check:
+    // `nonUniqueKmers.size() * 4 > kmerToVertexMap.size()`, where pruning removed the
+    // pruned vertices' k-mers from `kmerToVertexMap`.
+    if !allow_low_complexity
+        && !args.allow_low_complexity_graphs
+        && summary.non_unique_kmer_count * 4 > graph.kmer_index_len()
+    {
+        core_reason("low_quality_graph");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }

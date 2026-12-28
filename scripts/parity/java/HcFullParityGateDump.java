@@ -2620,6 +2620,14 @@ public final class HcFullParityGateDump {
                                 .append(g.edgeSet().size());
                         sb.append("\tcycles=").append(g.hasCycles());
                         sb.append("\tlowq=").append(g.isLowQualityGraph());
+                        final java.lang.reflect.Field nuF =
+                                ReadThreadingGraph.class.getDeclaredField("nonUniqueKmers");
+                        nuF.setAccessible(true);
+                        final java.lang.reflect.Field kvF =
+                                AbstractReadThreadingGraph.class.getDeclaredField("kmerToVertexMap");
+                        kvF.setAccessible(true);
+                        sb.append("\tnu=").append(((java.util.Set<?>) nuF.get(g)).size())
+                                .append("\tkv=").append(((java.util.Map<?, ?>) kvF.get(g)).size());
                         sb.append("\treads=").append(r.getReads().size());
                         System.out.println(sb);
                     }
