@@ -2589,8 +2589,13 @@ public final class HcFullParityGateDump {
                         }
                         final boolean nonUnique = referenceHasNonUniqueKmers(refBases, k);
                         sb.append("\tnonunique=").append(nonUnique);
+                        // Package-private in GATK 4.4: the 5-arg constructor and addRead.
+                        final java.lang.reflect.Constructor<ReadThreadingGraph> ctor =
+                                ReadThreadingGraph.class.getDeclaredConstructor(
+                                        int.class, boolean.class, byte.class, int.class, int.class);
+                        ctor.setAccessible(true);
                         final ReadThreadingGraph g =
-                                new ReadThreadingGraph(
+                                ctor.newInstance(
                                         k,
                                         false,
                                         (byte) 10,
@@ -2598,8 +2603,12 @@ public final class HcFullParityGateDump {
                                         hcArgs.assemblerArgs.minMatchingBasesToDanglingEndRecovery);
                         g.setThreadingStartOnlyAtExistingVertex(false);
                         g.addSequence("ref", refBases, 1, true);
+                        final java.lang.reflect.Method addRead =
+                                AbstractReadThreadingGraph.class.getDeclaredMethod(
+                                        "addRead", GATKRead.class, htsjdk.samtools.SAMFileHeader.class);
+                        addRead.setAccessible(true);
                         for (final GATKRead read : r.getReads()) {
-                            g.addRead(read, ctx.header);
+                            addRead.invoke(g, read, ctx.header);
                         }
                         g.buildGraphIfNecessary();
                         sb.append("\tbuilt=").append(g.vertexSet().size()).append('/')
