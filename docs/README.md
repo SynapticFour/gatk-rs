@@ -74,9 +74,7 @@ Notes under `parity/` are 6R/7R investigation records and k-best policy. They ar
 | [parity/6R.46_TRIM.md](parity/6R.46_TRIM.md) | 6R.46 — haplotype trim vs `p12_snp_cluster` |
 | [parity/6R.47_EVENTMAP.md](parity/6R.47_EVENTMAP.md) | 6R.47 — EventMap: no 40 bp CIGAR allele cap |
 | [parity/6R.48_QD_RNG.md](parity/6R.48_QD_RNG.md) | 6R.48 — QualByDepth RNG stream (process-global Java `Random`) |
-| [parity/7R.22_JAVA_EQUIVALENT_KBEST_DEFAULT.md](parity/7R.22_JAVA_EQUIVALENT_KBEST_DEFAULT.md) | 7R.22 — Java-equivalent unbounded K-best is the production default |
 | [parity/7R.26_NORMALIZE_ALLELES_PRODUCTION_FIX.md](parity/7R.26_NORMALIZE_ALLELES_PRODUCTION_FIX.md) | 7R.26 — Production fix for normalize_alleles caller ownership |
-| [parity/KBEST_RESOURCE_POLICY.md](parity/KBEST_RESOURCE_POLICY.md) | SeqGraph k-best resource policy (6R.140, production default 7R.22) |
 | [parity/README.md](parity/README.md) | Index of the parity investigation archive. Not a Yes row. |
 | [parity/6R.141_KBEST_ORACLE.tsv](parity/6R.141_KBEST_ORACLE.tsv) | Recorded oracle table. Not a current-main Yes row by itself. |
 | [parity/6R.146_FILTER_ORACLE.tsv](parity/6R.146_FILTER_ORACLE.tsv) | Recorded oracle table. Not a current-main Yes row by itself. |
