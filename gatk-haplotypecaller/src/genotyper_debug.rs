@@ -119,6 +119,16 @@ pub(crate) fn reset_pending() {
     }
 }
 
+/// gatk-rs-only: one `ReadThreadingAssembler.assemble` k-mer attempt and its outcome.
+pub(crate) fn kmer_attempt(kmer: usize, allow_lc: bool, allow_nu: bool, outcome: &str) {
+    if !enabled() {
+        return;
+    }
+    let line =
+        format!("rust-kmer: k={kmer} allow_lc={allow_lc} allow_nu={allow_nu} outcome={outcome}\n");
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 /// gatk-rs-only: `findBestPaths` outcome per graph (why k-best paths did not become haplotypes).
 pub(crate) fn extract_summary(
     kmer: usize,

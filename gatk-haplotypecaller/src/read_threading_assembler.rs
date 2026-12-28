@@ -317,12 +317,26 @@ fn assemble_from_ref_and_reads_seq_graph(
                        seen: &mut HapSeqSet|
      -> GatkResult<bool> {
         CORE_GATK_NULL.with(|c| c.set(false));
+        core_reason("");
         match try_build_seq_graph_kmer(reference, reads, kmer, args, allow_lc, allow_nu)? {
             Some((seq, _status, k)) => {
+                let before = haplotypes.len();
                 ingest_seq_graph(seq, k, variation_kmers, haplotypes, seen, &ref_hap)?;
+                crate::genotyper_debug::kmer_attempt(
+                    kmer,
+                    allow_lc,
+                    allow_nu,
+                    &format!("variation new_haps={}", haplotypes.len() - before),
+                );
                 Ok(true)
             }
             None => {
+                crate::genotyper_debug::kmer_attempt(
+                    kmer,
+                    allow_lc,
+                    allow_nu,
+                    CORE_REASON.with(|c| c.get()),
+                );
                 let gatk_null = CORE_GATK_NULL.with(|c| c.get());
                 if !gatk_null {
                     last_just_ref = Some(just_reference_result(kmer, reference));
@@ -469,12 +483,15 @@ fn try_build_seq_graph_kmer(
     // GATK `assembleKmerGraphsAndHaplotypeCall`: only graphs with ASSEMBLED_SOME_VARIATION enter `nonRefSeqGraphs`.
     let status = seq.cleanup_seq_graph();
     if status == SeqGraphCleanupStatus::JustAssembledReference {
+        core_reason("seq_just_assembled_reference");
+        CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
     // Do not pass graphs with lost ref endpoints to `findBestPaths` (Java `sanityCheckGraph`).
     // GATK `assembleKmerGraphsAndHaplotypeCall`: admit graphs with ASSEMBLED_SOME_VARIATION only
     // (Java does not require KBest path bytes != reference before `nonRefSeqGraphs.add`).
     if seq.reference_source_vertex().is_none() || seq.reference_sink_vertex().is_none() {
+        core_reason("seq_no_ref_endpoints");
         return Ok(None);
     }
     crate::runtime_config::rss_trace_checkpoint(
@@ -1067,6 +1084,12 @@ thread_local! {
     /// where GATK would still return a result (ref shorter than k: FAILED; missing ref
     /// endpoints; Rust's size cap). GATK's k-mer expansion depends on this difference.
     static CORE_GATK_NULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Why [`build_threading_graph_core`] returned `None` (genotyper debug only).
+    static CORE_REASON: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+fn core_reason(r: &'static str) {
+    CORE_REASON.with(|c| c.set(r));
 }
 
 fn build_threading_graph_core(
@@ -1079,6 +1102,7 @@ fn build_threading_graph_core(
     abort_cyclic_before_dangling: bool,
 ) -> GatkResult<Option<AssemblyGraph>> {
     if reference.bases.len() < kmer_size {
+        core_reason("ref_shorter_than_kmer");
         CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }
@@ -1097,6 +1121,7 @@ fn build_threading_graph_core(
         && !args.allow_non_unique_kmers_in_ref
         && reference_has_non_unique_kmers(reference, kmer_size)
     {
+        core_reason("non_unique_ref_kmers");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1117,6 +1142,7 @@ fn build_threading_graph_core(
         ),
     );
     if !allow_low_complexity && !args.allow_low_complexity_graphs && summary.is_low_complexity {
+        core_reason("low_quality_graph");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1150,6 +1176,7 @@ fn build_threading_graph_core(
             "rt_build_abort_cyclic_before_dangling",
             &format!("kmer={kmer_size}"),
         );
+        core_reason("cycles_after_prune");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1179,6 +1206,7 @@ fn build_threading_graph_core(
     }
 
     if args.recover_all_dangling_branches && graph.has_cycle() {
+        core_reason("cycles_after_dangling");
         CORE_GATK_NULL.with(|c| c.set(true));
         return Ok(None);
     }
@@ -1189,6 +1217,7 @@ fn build_threading_graph_core(
 
     if args.remove_paths_not_connected_to_ref {
         if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+            core_reason("rt_no_ref_endpoints");
             CORE_GATK_NULL.with(|c| c.set(false));
             return Ok(None);
         }
@@ -1196,6 +1225,7 @@ fn build_threading_graph_core(
     }
 
     if graph.reference_source_vertex().is_none() || graph.reference_sink_vertex().is_none() {
+        core_reason("rt_no_ref_endpoints_after_remove");
         CORE_GATK_NULL.with(|c| c.set(false));
         return Ok(None);
     }

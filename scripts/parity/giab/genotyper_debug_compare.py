@@ -20,6 +20,7 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+RKMER_RE = re.compile(r"^rust-kmer: (.*)$")
 REXT_RE = re.compile(r"^rust-extract: (.*)$")
 RPAD_RE = re.compile(r"^rust-trimpad: start=(\d+) end=(\d+) ref=(\S+) alts=(\S+) isIndel=(\S+) padding=(\d+)")
 RHAP_RE = re.compile(r"^rust-hap \d+: ref=(\S+) cigar=(\S+) seq=(\S+)")
@@ -62,6 +63,10 @@ def parse(path):
                 order.append(span)
                 ev = None
                 in_matrix = False
+                continue
+            m = RKMER_RE.match(line)
+            if m and cur is not None:
+                cur.setdefault("kmers", []).append(m.group(1))
                 continue
             m = REXT_RE.match(line)
             if m and cur is not None:
@@ -244,6 +249,8 @@ def main():
             and any(abs(x - y) > 1e-3 for x, y in zip(jr["scores"][n], rr["scores"][n]))
             for n in jn & rn
         )
+        if rr.get("kmers"):
+            print(f"  rust assembly k-mers: " + " | ".join(rr["kmers"]))
         if jr.get("trim") != rr.get("trim"):
             print(f"{span}: trimmed padded span java {jr.get('trim')} rust {rr.get('trim')}")
             if a.diff_regions_out:
