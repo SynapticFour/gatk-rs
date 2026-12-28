@@ -649,10 +649,16 @@ impl AssemblyGraph {
         let mut remap = HashMap::with_capacity(new_nodes.capacity());
         // GATK `AbstractReadThreadingGraph.removeVertex` drops the removed vertex's k-mer from
         // `kmerToVertexMap`; surviving entries stay as they were (non-unique k-mers never enter).
+        // The key is removed by k-mer, so removing an unindexed duplicate (e.g. a second vertex
+        // for the reference-source k-mer) also drops the indexed entry of its twin.
         let old_index = std::mem::take(&mut self.kmer_to_id);
         let old_unindexed = std::mem::take(&mut self.unindexed);
+        let mut removed_kmers: std::collections::HashSet<std::sync::Arc<[u8]>> =
+            std::collections::HashSet::new();
         for n in old_nodes {
-            if !remove.contains(&n.id) {
+            if remove.contains(&n.id) {
+                removed_kmers.insert(n.kmer);
+            } else {
                 let new_id = new_nodes.len();
                 remap.insert(n.id, new_id);
                 if old_unindexed.contains(&n.id) {
@@ -666,6 +672,9 @@ impl AssemblyGraph {
             }
         }
         for (kmer, old_id) in old_index {
+            if removed_kmers.contains(&kmer) {
+                continue;
+            }
             if let Some(&nid) = remap.get(&old_id) {
                 self.kmer_to_id.insert(kmer, nid);
             }
