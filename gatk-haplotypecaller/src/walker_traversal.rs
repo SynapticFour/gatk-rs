@@ -337,6 +337,38 @@ pub fn for_each_assembly_region_interleaved(
         } else {
             Vec::new()
         };
+        if std::env::var_os("GATK_RS_DOWNSAMPLE_TRACE").is_some() {
+            // Shard read stream as the downsampler sees it: starts with >= 40 reads.
+            eprintln!(
+                "dsshard\t{}\t{:?}\treads={}\tgroups={}",
+                shard.contig,
+                shard.padded_spans,
+                records.len(),
+                groups.len()
+            );
+            let mut i = 0;
+            while i < records.len() {
+                let mut j = i + 1;
+                while j < records.len()
+                    && crate::read_downsample::compare_read_coordinates_java(
+                        &records[i],
+                        &records[j],
+                        &header,
+                    ) == 0
+                {
+                    j += 1;
+                }
+                if j - i >= 40 {
+                    eprintln!(
+                        "dsstart\t{}\t{}\t{}",
+                        shard.contig,
+                        records[i].pos() + 1,
+                        j - i
+                    );
+                }
+                i = j;
+            }
+        }
         let geometry = (!groups.is_empty()).then(|| ShardDrawGeometry::from_records(&records));
         let rng0 = with_process_qd_rng(|rng| rng.clone());
         let mut selection = selection_without_qd(&rng0, &groups, cap);
