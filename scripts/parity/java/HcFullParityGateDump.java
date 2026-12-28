@@ -7296,12 +7296,38 @@ public final class HcFullParityGateDump {
                                                         seqGraph.getReferenceSinkVertex())
                                                 .findBestHaplotypes(128));
                         kbestPaths = paths.size();
-                        extractedHaps = paths.size();
+                        // GATK `ReadThreadingAssembler.findBestPaths`: dedup by Haplotype
+                        // equality, SOFTCLIP cigar, drop short / non-spanning alignments.
+                        final SmithWatermanAligner probeAligner =
+                                SmithWatermanAligner.getAligner(
+                                        SmithWatermanAligner.Implementation.JAVA);
+                        final Set<Haplotype> kept = new LinkedHashSet<>();
                         for (final KBestHaplotype<SeqVertex, BaseEdge> p : paths) {
-                            if (!p.isReference()) {
+                            final Haplotype h = p.haplotype();
+                            if (kept.contains(h)) {
+                                continue;
+                            }
+                            final htsjdk.samtools.Cigar cigar =
+                                    CigarUtils.calculateCigar(
+                                            material.refBases,
+                                            h.getBases(),
+                                            probeAligner,
+                                            org.broadinstitute.hellbender.utils.smithwaterman
+                                                    .SmithWatermanAlignmentConstants
+                                                    .NEW_SW_PARAMETERS,
+                                            org.broadinstitute.gatk.nativebindings.smithwaterman
+                                                    .SWOverhangStrategy.SOFTCLIP);
+                            if (cigar == null
+                                    || cigar.getReferenceLength() < 30
+                                    || cigar.getReferenceLength() != material.refBases.length) {
+                                continue;
+                            }
+                            kept.add(h);
+                            if (!h.isReference()) {
                                 nonRefHaps++;
                             }
                         }
+                        extractedHaps = kept.size();
                         if (!paths.isEmpty()) {
                             pathBasesLen = paths.get(0).getBases().length;
                             pathEqRef =
