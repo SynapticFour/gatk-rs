@@ -27,7 +27,7 @@ const INCREASE_COUNTS_BACKWARDS: bool = true;
 
 #[derive(Debug, Clone)]
 struct SequenceForKmers {
-    /// One shared allocation for the usable segment (no pending double-copy).
+    /// The whole read (shared by its pieces); the piece is `start..stop` (GATK `SequenceForKmers`).
     bases: Arc<[u8]>,
     start: usize,
     stop: usize,
@@ -168,6 +168,9 @@ impl ReadThreadingGraphBuilder {
         let mut out = Vec::new();
         let mut last_good: Option<usize> = None;
         let bytes = read.bases.as_slice();
+        // GATK `addRead`: every piece keeps the whole read sequence with `start`/`stop` offsets
+        // (`determineNonUniqueKmers` scans from index 0, not from the piece start).
+        let mut whole: Option<Arc<[u8]>> = None;
         for end in 0..=bytes.len() {
             let unusable = end == bytes.len()
                 || read.base_quals[end] < min_qual
@@ -176,10 +179,11 @@ impl ReadThreadingGraphBuilder {
                 if let Some(start) = last_good {
                     let len = end - start;
                     if len >= kmer_size {
+                        let bases = whole.get_or_insert_with(|| Arc::from(bytes)).clone();
                         out.push(SequenceForKmers {
-                            bases: Arc::from(&bytes[start..end]),
-                            start: 0,
-                            stop: len,
+                            bases,
+                            start,
+                            stop: end,
                             count: 1,
                             is_ref: false,
                         });
@@ -207,8 +211,12 @@ impl ReadThreadingGraphBuilder {
         for seq in self.pending.values().flatten() {
             let mut seen: HashSet<KmerKey> = HashSet::new();
             let mut roll = RollingKmer::new(k);
-            let stop = seq.stop.saturating_sub(k);
-            for i in seq.start..=stop {
+            if seq.stop < k {
+                continue;
+            }
+            let stop = seq.stop - k;
+            // GATK `ReadThreadingGraph.determineNonUniqueKmers`: `for (int i = 0; i <= stop - k; i++)`.
+            for i in 0..=stop {
                 // Rolling packed ACGT keys allocate nothing; ambiguous windows allocate once.
                 let key = roll.key_at(&seq.bases, i);
                 if !seen.insert(key.clone()) {
