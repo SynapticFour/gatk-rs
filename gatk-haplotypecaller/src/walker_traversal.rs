@@ -400,10 +400,20 @@ pub fn for_each_assembly_region_interleaved(
                     (Some(g), Some(p)) => g.boundary_for_poll_locus(p),
                     _ => None,
                 };
-                boundaries.insert(region_index, boundary);
+                // GATK `AssemblyRegionIterator.next()` returns region N only after
+                // `loadNextAssemblyRegion()` has loaded region N+1, so the reads pulled (and
+                // downsampled) before `callRegion(N)` reach the poll locus of region N+1.
+                if region_index > first_index {
+                    boundaries.insert(region_index - 1, boundary);
+                }
                 sink.region(region_index, &mut region)?;
                 iter.commit_previous_region_reads(std::mem::take(&mut region.reads));
                 region_index += 1;
+            }
+            // The last region's `next()` found no further region: the locus iterator and the
+            // reads under it were drained before its `callRegion`.
+            if region_index > first_index {
+                boundaries.insert(region_index - 1, None);
             }
             let qd_pairs = sink.shard_qd_draws()?;
             let draws: Vec<RegionDraws> = qd_pairs
