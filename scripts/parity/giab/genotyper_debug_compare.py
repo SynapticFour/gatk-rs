@@ -20,6 +20,7 @@ READ_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\] length:\d+"
 )
 EVENT_RE = re.compile(r"^Event at: .*?@ (\S+?):(\d+)(?:-\d+)? .*?alleles=\[([^\]]*)\].*with (\d+) reads and (\d+) disqualified")
+RPK_RE = re.compile(r"^rust-pk: k=(\d+)\t(.*)$")
 RKMER_RE = re.compile(r"^rust-kmer: (.*)$")
 REXT_RE = re.compile(r"^rust-extract: (.*)$")
 RPAD_RE = re.compile(r"^rust-trimpad: start=(\d+) end=(\d+) ref=(\S+) alts=(\S+) isIndel=(\S+) padding=(\d+)")
@@ -63,6 +64,10 @@ def parse(path):
                 order.append(span)
                 ev = None
                 in_matrix = False
+                continue
+            m = RPK_RE.match(line)
+            if m and cur is not None:
+                cur.setdefault("pk", {})[int(m.group(1))] = m.group(2).strip()
                 continue
             m = RKMER_RE.match(line)
             if m and cur is not None:
@@ -174,6 +179,7 @@ def main():
     ap.add_argument("--fixture", default="")
     ap.add_argument("--max", type=int, default=6)
     ap.add_argument("--diff-regions-out", help="append region spans whose per-haplotype scores differ")
+    ap.add_argument("--java-pk", help="Java harness production-kmer-graphs output")
     ap.add_argument("--java-haps", help="Java harness hap-trim-at-loc output (trimmed sets)")
     a = ap.parse_args()
     path_is_java = True
@@ -183,6 +189,17 @@ def main():
     fx = a.fixture
     jh = None
     jpads = {}
+    jpk = {}
+    if a.java_pk:
+        try:
+            with open(a.java_pk) as fh:
+                for line in fh:
+                    f = line.rstrip("\n").split("\t")
+                    if len(f) >= 3 and f[0] == "pk":
+                        k = int(f[2].split("=")[1])
+                        jpk.setdefault(f[1], {})[k] = "\t".join(f[3:])
+        except OSError:
+            pass
     if a.java_haps:
         jh = {}
         cur_span = None
@@ -251,6 +268,12 @@ def main():
         )
         if rr.get("kmers"):
             print(f"  rust assembly k-mers: " + " | ".join(rr["kmers"]))
+        if span in jpk and rr.get("pk"):
+            for k in sorted(set(jpk[span]) & set(rr["pk"])):
+                jv, rv = jpk[span][k], rr["pk"][k]
+                # Java prints every step; gatk-rs stops at the same steps only in debug order.
+                if jv.replace("\treads=", "\t#") .split("\t#")[0] != rv.split("\treads=")[0]:
+                    print(f"  createGraph k={k}: java {jv} | rust {rv}")
         if jr.get("trim") != rr.get("trim"):
             print(f"{span}: trimmed padded span java {jr.get('trim')} rust {rr.get('trim')}")
             if a.diff_regions_out:

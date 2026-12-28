@@ -316,6 +316,7 @@ fn assemble_from_ref_and_reads_seq_graph(
                        haplotypes: &mut Vec<Haplotype>,
                        seen: &mut HapSeqSet|
      -> GatkResult<bool> {
+        debug_kmer_graph_steps(reference, reads, kmer, args)?;
         CORE_GATK_NULL.with(|c| c.set(false));
         core_reason("");
         match try_build_seq_graph_kmer(reference, reads, kmer, args, allow_lc, allow_nu)? {
@@ -1090,6 +1091,51 @@ thread_local! {
 
 fn core_reason(r: &'static str) {
     CORE_REASON.with(|c| c.set(r));
+}
+
+/// Genotyper debug: GATK `createGraph` steps for one k-mer, all evaluated (Java harness
+/// `production-kmer-graphs` analogue): non-unique ref, threaded / pruned graph size,
+/// `hasCycles`, `isLowQualityGraph`.
+fn debug_kmer_graph_steps(
+    reference: &AssemblyRead,
+    reads: &[AssemblyRead],
+    kmer_size: usize,
+    args: &ReadThreadingAssemblerArgs,
+) -> GatkResult<()> {
+    if !crate::genotyper_debug::enabled() {
+        return Ok(());
+    }
+    if reference.bases.len() < kmer_size {
+        crate::genotyper_debug::kmer_graph_steps(kmer_size, "outer=ref_shorter_than_kmer");
+        return Ok(());
+    }
+    let non_unique = reference_has_non_unique_kmers(reference, kmer_size);
+    let params = AssemblyGraphParams {
+        kmer_size: crate::bio_ids::KmerSize::try_from_usize(kmer_size)?,
+        min_base_quality: args.min_base_quality,
+        min_edge_weight: 1,
+        dangling_path_max_nodes: 0,
+        max_haplotypes: args.num_best_haplotypes_per_graph,
+        max_haplotype_bases: 4096,
+        start_threading_only_at_existing_vertex: !args.recover_dangling_branches,
+    };
+    let (mut graph, summary) =
+        assembly_graph_from_ref_and_reads_threading_with_summary(reference, reads, &params)?;
+    let built = format!("{}/{}", graph.node_count(), graph.edge_count());
+    let mut pruning = AssemblyGraphPruningParams::gatk_haplotype_caller_defaults();
+    pruning.min_prune_factor = args.min_prune_factor;
+    pruning.use_adaptive_pruning = args.use_adaptive_pruning;
+    graph.apply_pruning(&pruning);
+    let line = format!(
+        "nonunique={non_unique}\tbuilt={built}\tpruned={}/{}\tcycles={}\tlowq={}\treads={}",
+        graph.node_count(),
+        graph.edge_count(),
+        graph.has_cycle(),
+        summary.is_low_complexity,
+        reads.len()
+    );
+    crate::genotyper_debug::kmer_graph_steps(kmer_size, &line);
+    Ok(())
 }
 
 fn build_threading_graph_core(

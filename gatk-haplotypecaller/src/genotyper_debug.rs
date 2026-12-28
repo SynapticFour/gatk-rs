@@ -119,6 +119,15 @@ pub(crate) fn reset_pending() {
     }
 }
 
+/// `createGraph` steps for one k-mer (compared with the Java harness `pk` lines).
+pub(crate) fn kmer_graph_steps(kmer: usize, fields: &str) {
+    if !enabled() {
+        return;
+    }
+    let line = format!("rust-pk: k={kmer}\t{fields}\n");
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 /// gatk-rs-only: one `ReadThreadingAssembler.assemble` k-mer attempt and its outcome.
 pub(crate) fn kmer_attempt(kmer: usize, allow_lc: bool, allow_nu: bool, outcome: &str) {
     if !enabled() {

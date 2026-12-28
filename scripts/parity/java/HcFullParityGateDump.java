@@ -334,6 +334,9 @@ public final class HcFullParityGateDump {
             case "hap-trim-at-loc":
                 hapTrimAtLoc(rest);
                 break;
+            case "production-kmer-graphs":
+                productionKmerGraphs(rest);
+                break;
             case "eventmap-haps-at-loc":
                 eventmapHapsAtLoc(rest);
                 break;
@@ -2513,6 +2516,109 @@ public final class HcFullParityGateDump {
      * 6R.131: untrimmed vs trimmed haplotype sequence hashes at one loc.
      * Args: ref bam interval loc [padding].
      */
+    /**
+     * Production `ReadThreadingAssembler.createGraph` steps per active region and k-mer, on the
+     * finalized region reads and the production reference haplotype (`getAssemblyRegionReference`,
+     * padding 0): non-unique ref k-mers, vertices/edges after threading and after
+     * `LowWeightChainPruner`, `hasCycles`, `isLowQualityGraph`.
+     * Args: ref bam interval [padding].
+     */
+    private static void productionKmerGraphs(final String[] args) throws Exception {
+        final String refPath = args[0];
+        final String bamPath = args[1];
+        final String intervalCli = args[2];
+        final int padding = args.length > 3 ? Integer.parseInt(args[3]) : 100;
+        try (HcContext ctx = new HcContext(refPath, bamPath, padding);
+                CachingIndexedFastaSequenceFile refReader =
+                        new CachingIndexedFastaSequenceFile(Paths.get(refPath))) {
+            final HaplotypeCallerArgumentCollection hcArgs = hcArgsFromContext(ctx);
+            final SampleList samplesList = sampleListFromHeader(ctx.header);
+            final List<SimpleInterval> intervals =
+                    parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
+            for (final List<Locatable> contigIntervals : groupByContig(intervals)) {
+                final List<SimpleInterval> contigSimple =
+                        contigIntervals.stream()
+                                .map(SimpleInterval::new)
+                                .collect(Collectors.toList());
+                final MultiIntervalLocalReadShard shard =
+                        new MultiIntervalLocalReadShard(contigSimple, padding, ctx.readsSource);
+                configureHcProductionReadShard(shard, ctx);
+                final AssemblyRegionIterator iter =
+                        new AssemblyRegionIterator(
+                                shard,
+                                ctx.header,
+                                ctx.reference,
+                                null,
+                                ctx.engine,
+                                ctx.asmArgs,
+                                false);
+                while (iter.hasNext()) {
+                    final AssemblyRegion r = iter.next();
+                    if (!r.isActive()) {
+                        continue;
+                    }
+                    AssemblyBasedCallerUtils.finalizeRegion(
+                            r,
+                            hcArgs.assemblerArgs.errorCorrectReads,
+                            hcArgs.dontUseSoftClippedBases,
+                            (byte) (hcArgs.minBaseQualityScore - 1),
+                            ctx.header,
+                            samplesList,
+                            !hcArgs.doNotCorrectOverlappingBaseQualities,
+                            hcArgs.softClipLowQualityEnds,
+                            hcArgs.overrideSoftclipFragmentCheck,
+                            hcArgs.fbargs,
+                            true);
+                    final SimpleInterval paddedLoc =
+                            AssemblyBasedCallerUtils.getPaddedReferenceLoc(
+                                    r, AssemblyBasedCallerUtils.REFERENCE_PADDING_FOR_ASSEMBLY, refReader);
+                    final Haplotype refHap =
+                            AssemblyBasedCallerUtils.createReferenceHaplotype(r, paddedLoc, refReader);
+                    final byte[] refBases = refHap.getBases();
+                    final List<Integer> kmers = new ArrayList<>(hcArgs.assemblerArgs.kmerSizes);
+                    for (int k = Collections.max(kmers) + 10, i = 0; i < 6; i++, k += 10) {
+                        kmers.add(k);
+                    }
+                    for (final int k : kmers) {
+                        final StringBuilder sb = new StringBuilder();
+                        sb.append("pk\t").append(r.getContig()).append(':').append(r.getStart())
+                                .append('-').append(r.getEnd()).append("\tk=").append(k);
+                        if (refBases.length < k) {
+                            System.out.println(sb.append("\touter=ref_shorter_than_kmer"));
+                            continue;
+                        }
+                        final boolean nonUnique = referenceHasNonUniqueKmers(refBases, k);
+                        sb.append("\tnonunique=").append(nonUnique);
+                        final ReadThreadingGraph g =
+                                new ReadThreadingGraph(
+                                        k,
+                                        false,
+                                        (byte) 10,
+                                        hcArgs.assemblerArgs.numPruningSamples,
+                                        hcArgs.assemblerArgs.minMatchingBasesToDanglingEndRecovery);
+                        g.setThreadingStartOnlyAtExistingVertex(false);
+                        g.addSequence("ref", refBases, 1, true);
+                        for (final GATKRead read : r.getReads()) {
+                            g.addRead(read, ctx.header);
+                        }
+                        g.buildGraphIfNecessary();
+                        sb.append("\tbuilt=").append(g.vertexSet().size()).append('/')
+                                .append(g.edgeSet().size());
+                        new LowWeightChainPruner<MultiDeBruijnVertex, MultiSampleEdge>(
+                                        hcArgs.assemblerArgs.minPruneFactor)
+                                .pruneLowWeightChains(g);
+                        sb.append("\tpruned=").append(g.vertexSet().size()).append('/')
+                                .append(g.edgeSet().size());
+                        sb.append("\tcycles=").append(g.hasCycles());
+                        sb.append("\tlowq=").append(g.isLowQualityGraph());
+                        sb.append("\treads=").append(r.getReads().size());
+                        System.out.println(sb);
+                    }
+                }
+            }
+        }
+    }
+
     private static void hapTrimAtLoc(final String[] args) throws Exception {
         if (args.length < 4) {
             usage();
