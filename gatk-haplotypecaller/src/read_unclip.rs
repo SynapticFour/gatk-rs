@@ -616,11 +616,9 @@ pub fn alignment_end_1based(rec: &bam::Record) -> i32 {
             ref_len += cigar_len(c) as i32;
         }
     }
-    if ref_len > 0 {
-        pos1 + ref_len - 1
-    } else {
-        pos1
-    }
+    // htsjdk `SAMRecord.getAlignmentEnd`: start + reference length - 1, so a read without
+    // reference bases (e.g. all-insertion after clipping) ends one before its start.
+    pos1 + ref_len - 1
 }
 
 /// GATK `ReadUtils.getAdaptorBoundary` (1-based reference coordinate).
