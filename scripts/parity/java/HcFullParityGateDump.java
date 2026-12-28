@@ -5923,6 +5923,17 @@ public final class HcFullParityGateDump {
         System.out.println("is_active\ttrue");
         System.out.println("status\t" + status);
         System.out.println("kmer_size\t0");
+        final java.util.TreeMap<Integer, Integer> hist = new java.util.TreeMap<>();
+        for (final Haplotype h : ars.getHaplotypeList()) {
+            if (!h.isReference()) {
+                hist.merge(h.getKmerSize(), 1, Integer::sum);
+            }
+        }
+        System.out.println(
+                "hap_kmers\t"
+                        + hist.entrySet().stream()
+                                .map(e -> e.getKey() + ":" + e.getValue())
+                                .collect(Collectors.joining(",")));
         System.out.println("rank\tsequence\tscore\tis_reference\tcigar");
         final List<Haplotype> haps = new ArrayList<>(ars.getHaplotypeList());
         haps.sort(
