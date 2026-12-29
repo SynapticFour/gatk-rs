@@ -4,7 +4,7 @@
   "union_records": 200891
  },
  "ci-subset-HG001-gvcf": {
-  "min_identical_records": 16490674,
+  "min_identical_records": 16490984,
   "union_records": 16492052
  }
 }
