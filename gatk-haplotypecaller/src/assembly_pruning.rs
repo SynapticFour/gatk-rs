@@ -50,15 +50,15 @@ fn extend_chain(graph: &AssemblyGraph, start: ChainEdge) -> LinearChain {
     let mut edges = vec![start];
     let first = start.from;
     let mut last = start.to;
+    // GATK `ChainPruner.findChain`: the chain ends at a vertex with != 1 out edge, > 1 in edge,
+    // or that is the chain's first vertex. The edge that closes a cycle back to the first
+    // vertex therefore belongs to the chain (it is pruned only together with the whole chain).
     loop {
         let outs = graph.outgoing_nodes(last);
-        if outs.len() != 1 {
+        if outs.len() != 1 || graph.incoming_count(last) > 1 || last == first {
             break;
         }
         let next_to = outs[0];
-        if graph.incoming_count(last) > 1 || next_to == first {
-            break;
-        }
         let Some(support) = graph.edge_pruning_support(last, next_to) else {
             break;
         };
@@ -396,4 +396,33 @@ pub fn apply_gatk_pruning(graph: &mut AssemblyGraph, params: &AssemblyGraphPruni
     };
     remove_chains(graph, &to_remove);
     before.saturating_sub(graph.edge_count()) as u32
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+
+    #[test]
+    fn closing_cycle_edge_stays_in_its_chain() {
+        // S -> A (5), A -> B (5), B -> C (1), C -> A (1). Java chains: [S->A] (A has in-degree 2)
+        // and [A->B, B->C, C->A] (ends back at A). The second chain has a heavy edge, so with
+        // prune factor 2 nothing is removed and the cycle survives.
+        let mut g = AssemblyGraph::new(3).unwrap();
+        let s = g.ensure_node(b"TTT");
+        let a = g.ensure_node(b"TTA");
+        let b = g.ensure_node(b"TAC");
+        let c = g.ensure_node(b"ACT");
+        g.add_edge_support(s, a, 5);
+        g.add_edge_support(a, b, 5);
+        g.add_edge_support(b, c, 1);
+        g.add_edge_support(c, a, 1);
+        let chains = find_all_chains(&g);
+        let shapes: Vec<Vec<(usize, usize)>> = chains
+            .iter()
+            .map(|c| c.edges.iter().map(|e| (e.from, e.to)).collect())
+            .collect();
+        assert_eq!(shapes, vec![vec![(s, a)], vec![(a, b), (b, c), (c, a)]]);
+        let to_remove = low_weight_chains_to_remove(&chains, &g, 2);
+        assert!(to_remove.is_empty());
+    }
 }
