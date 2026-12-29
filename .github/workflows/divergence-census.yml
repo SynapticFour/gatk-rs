@@ -21,7 +21,7 @@ on:
         required: true
         default: "HG001"
       fixtures_per_group:
-        description: "Repro fixtures per group (0 = census only). Groups: ad_only, ad_and_missing, java_only, rust_only, gt, shifted, mixed_calls"
+        description: "Repro fixtures per group (0 = census only). Groups: ad_only, ad_and_missing, java_only, rust_only, gt, shifted, pl_only, rprs_only, mixed_calls"
         required: true
         default: "0"
       pad_bp:

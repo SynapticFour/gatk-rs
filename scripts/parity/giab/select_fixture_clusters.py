@@ -26,6 +26,8 @@ GROUPS = (
     ("rust_only", lambda c: c == {"rust_only"}, "call only Rust makes"),
     ("gt", lambda c: "gt" in c and c <= {"gt", "ad"}, "same allele, different genotype"),
     ("shifted", lambda c: c == {"shifted"}, "same event, other position or representation"),
+    ("pl_only", lambda c: c == {"pl"}, "same call, different PL"),
+    ("rprs_only", lambda c: c == {"info_ReadPosRankSum"}, "same call, different ReadPosRankSum"),
     # Clusters that mix a missing/extra call with other classes fall through the exact groups.
     ("mixed_calls", lambda c: bool(c & {"java_only", "rust_only"}) and len(c) > 1
      and c != {"ad", "java_only"}, "missing or extra calls together with other differences"),
