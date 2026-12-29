@@ -141,6 +141,11 @@ def parse(path):
             if m:
                 # Several events can share a start (e.g. a SNP and a deletion): key by alleles.
                 alleles = m.group(3).replace("*", "")
+                if not path_is_java:
+                    # htsjdk VariantContext.toString prints ParsingUtils.sortList(alleles): REF
+                    # first, then by base string; gatk-rs prints the merged (genotyping) order.
+                    al = [x.strip() for x in alleles.split(",")]
+                    alleles = ", ".join(al[:1] + sorted(al[1:]))
                 key = f"{m.group(2)} [{alleles}]"
                 k = 1
                 while key in cur["events"]:
@@ -255,18 +260,6 @@ def main():
                 evd.append(f"{pos}: reads java {len(je)} rust {len(re_)} (only java {len(a_only)}, only rust {len(b_only)})"
                            + (f" e.g. java-only {sorted(a_only)[:2]}" if a_only else "")
                            + (f" rust-only {sorted(b_only)[:2]}" if b_only else ""))
-        # Raw `Event at` + `haplotype alleles key` lines where the merged allele order differs.
-        shown = 0
-        for pos in sorted(set(jr.get("evraw", {})) & set(rr.get("evraw", {})), key=int):
-            jl, rl = jr["evraw"][pos], rr["evraw"][pos]
-            al = lambda ls: [EVENT_RE.match(x).group(3).replace("*", "") for x in ls if EVENT_RE.match(x)]
-            if al(jl) != al(rl) and shown < 3:
-                shown += 1
-                ja, ra = jr.get("amap", {}).get(pos, {}), rr.get("amap", {}).get(pos, {})
-                fj = {k: (min(v) if v else None, len(v)) for k, v in ja.items()}
-                fr = {k: (min(v) if v else None, len(v)) for k, v in ra.items()}
-                evd.append(f"{pos} header java: {jl[0][:160]}")
-                evd.append(f"{pos} (first hap, n haps) java {fj} | rust {fr} | maps equal {ja == ra}")
         for pos in sorted(set(jr.get("amap", {})) & set(rr.get("amap", {})), key=int):
             ja, ra = jr["amap"][pos], rr["amap"][pos]
             if ja and ra and ja != ra:
