@@ -260,10 +260,13 @@ def main():
         for pos in sorted(set(jr.get("evraw", {})) & set(rr.get("evraw", {})), key=int):
             jl, rl = jr["evraw"][pos], rr["evraw"][pos]
             al = lambda ls: [EVENT_RE.match(x).group(3).replace("*", "") for x in ls if EVENT_RE.match(x)]
-            if al(jl) != al(rl) and shown < 2:
+            if al(jl) != al(rl) and shown < 3:
                 shown += 1
-                evd.append(f"{pos} raw java: " + " | ".join(jl[:12]))
-                evd.append(f"{pos} raw rust: " + " | ".join(rl[:12]))
+                ja, ra = jr.get("amap", {}).get(pos, {}), rr.get("amap", {}).get(pos, {})
+                fj = {k: (min(v) if v else None, len(v)) for k, v in ja.items()}
+                fr = {k: (min(v) if v else None, len(v)) for k, v in ra.items()}
+                evd.append(f"{pos} header java: {jl[0][:160]}")
+                evd.append(f"{pos} (first hap, n haps) java {fj} | rust {fr} | maps equal {ja == ra}")
         for pos in sorted(set(jr.get("amap", {})) & set(rr.get("amap", {})), key=int):
             ja, ra = jr["amap"][pos], rr["amap"][pos]
             if ja and ra and ja != ra:
