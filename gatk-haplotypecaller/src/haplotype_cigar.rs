@@ -494,8 +494,11 @@ struct CigarPairTransform {
 }
 
 fn cigar_pair_transform(op12: CigarOperator, op23: CigarOperator) -> CigarPairTransform {
-    use CigarOperator::{Deletion, Insertion, Match};
-    match (op12, op23) {
+    use CigarOperator::{Deletion, Insertion, Match, SoftClip};
+    // GATK `CigarPairTransform.getCigarSet`: `I` stands for {I, S} (and `M` for {M, =, X}), so a
+    // soft-clipped overhang of the read->haplotype alignment becomes an insertion on the reference.
+    let as_set = |op: CigarOperator| if op == SoftClip { Insertion } else { op };
+    match (as_set(op12), as_set(op23)) {
         (Match, Match) => CigarPairTransform {
             op13: Some(Match),
             advance12: 1,
@@ -974,6 +977,26 @@ fn next_base_on_left_is_same(sequences: &[&[u8]], bounds: &[IndexRange]) -> bool
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn apply_cigar_to_cigar_treats_soft_clip_as_insertion() {
+        // GATK getCigarSet(I) = {I, S}: read->hap 11M1S over hap->ref 12M gives 11M1I, keeping
+        // every read base (dropping the S would leave a cigar one base short of the read).
+        let mut read_to_hap = Cigar::new();
+        read_to_hap.push(11, CigarOperator::Match);
+        read_to_hap.push(1, CigarOperator::SoftClip);
+        let mut hap_to_ref = Cigar::new();
+        hap_to_ref.push(12, CigarOperator::Match);
+        let out = apply_cigar_to_cigar(&read_to_hap, &hap_to_ref);
+        assert_eq!(out.read_length(), 12);
+        assert_eq!(
+            out.elements
+                .iter()
+                .map(|e| (e.length, e.operator))
+                .collect::<Vec<_>>(),
+            vec![(11, CigarOperator::Match), (1, CigarOperator::Insertion)]
+        );
+    }
+
     use super::*;
     use crate::smith_waterman::SwParameters;
 
