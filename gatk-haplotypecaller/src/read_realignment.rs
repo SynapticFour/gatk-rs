@@ -37,6 +37,9 @@ pub fn haplotype_alignment_tiebreak_priority(h: &Haplotype) -> f64 {
 /// GATK order: after `filterAlleles`, before genotyping; `changeEvidence` swaps read objects only.
 pub fn realign_reads_to_best_haplotype<S: crate::shared_bam::BamRecordSlot>(
     reads: &mut [S],
+    // `false` for reads removed by `filterNonPassingReads`: Java keeps them out of the
+    // likelihood engine and realignment and adds them back unchanged for the annotations.
+    realign: &[bool],
     haplotypes: &[Haplotype],
     read_likelihoods: &[RegionReadLikelihood],
     padded_reference_start_1based: u64,
@@ -108,6 +111,9 @@ pub fn realign_reads_to_best_haplotype<S: crate::shared_bam::BamRecordSlot>(
     // (Java still aligns each read; scores are identical for equal sequences).
     let mut sw_cache: HashMap<(usize, Vec<u8>), SmithWatermanAlignment> = HashMap::new();
     for (ri, slot) in reads.iter_mut().enumerate() {
+        if !realign.get(ri).copied().unwrap_or(true) {
+            continue;
+        }
         let rec = slot.make_mut();
         if rec.is_unmapped() {
             continue;

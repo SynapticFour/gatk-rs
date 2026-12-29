@@ -416,6 +416,13 @@ impl HaplotypeCallerEngine {
         }
         let mut read_likelihoods = Vec::new();
         if args.compute_read_likelihoods {
+            // Reads that passed `filterNonPassingReads` (QNAME+FLAG; the scored list below also
+            // carries the filtered ones as zero rows for the annotations).
+            let passing: std::collections::HashSet<(Vec<u8>, u16)> = region_for_genotyping
+                .reads
+                .iter()
+                .map(|r| (r.qname().to_vec(), r.flags()))
+                .collect();
             crate::smith_waterman::release_sw_tls_scratch();
             let (ll, scored) = compute_region_read_likelihoods(
                 &region_for_genotyping,
@@ -428,8 +435,14 @@ impl HaplotypeCallerEngine {
             if !scored.is_empty() {
                 region_for_genotyping.reads = scored;
             }
+            let realign: Vec<bool> = region_for_genotyping
+                .reads
+                .iter()
+                .map(|r| passing.contains(&(r.qname().to_vec(), r.flags())))
+                .collect();
             let (_realigned, best_hap_per_read) = realign_reads_to_best_haplotype(
                 region_for_genotyping.reads.as_mut_slice(),
+                &realign,
                 &assembly.haplotypes,
                 &read_likelihoods,
                 assembly.padded_reference_start_1based(),
