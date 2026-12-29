@@ -723,7 +723,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 .iter()
                 .map(|(r, row)| (input.reads[*r].qname(), row.as_slice()))
                 .collect();
-            crate::genotyper_debug::event(input.contig, loc, &merged.alleles, &dbg);
+            crate::genotyper_debug::event(input.contig, loc, &merged.alleles, &mapper, &dbg);
         }
         let mut merged_alleles = merged.alleles.clone();
         if erc {

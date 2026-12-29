@@ -30,6 +30,7 @@ PAIRHMM_RE = re.compile(
     r"^read \d+: (\S+) cigar: (\S+) mapQ: (\d+) loc: \[(-?\d+)-(-?\d+)\] unclippedloc: \[[^\]]*\]$"
 )
 DISQ_RE = re.compile(r"^disqualified read: \d+ (\S+) with max likelihood (\S+) and threshold (\S+)")
+AMAP_RE = re.compile(r"^Allele: (\S+) Haps: (.*)$")
 LL_RE = re.compile(r"^read-ll: (\S+) (\S+) (\S+)$")
 ROW_RE = re.compile(r"^(\S+)((?: (?:-?[0-9.]+(?:E-?\d+)?|NaN|-Infinity|-inf|inf))+)$")
 
@@ -43,6 +44,7 @@ def parse(path):
     pending_q = None
     pending_s = None
     ev = None
+    amap = {}
     in_matrix = False
     skip_alleles_line = False
     with open(path, errors="replace") as fh:
@@ -144,7 +146,14 @@ def parse(path):
                     k += 1
                     key = f"{m.group(2)} [{alleles}]#{k}"
                 ev = cur["events"].setdefault(key, {})
+                amap = cur.setdefault("amap", {}).setdefault(m.group(2), {})
                 in_matrix = False
+                continue
+            m = AMAP_RE.match(line)
+            if m and cur is not None and not in_matrix:
+                # `haplotype alleles key`: merged allele -> likelihood columns of its haplotypes.
+                haps = frozenset(int(x) for x in m.group(2).replace(" ", "").split(",") if x)
+                amap[m.group(1).replace("*", "")] = haps
                 continue
             if line.startswith("Read-allele matrix:"):
                 in_matrix = True
@@ -242,6 +251,13 @@ def main():
                 evd.append(f"{pos}: reads java {len(je)} rust {len(re_)} (only java {len(a_only)}, only rust {len(b_only)})"
                            + (f" e.g. java-only {sorted(a_only)[:2]}" if a_only else "")
                            + (f" rust-only {sorted(b_only)[:2]}" if b_only else ""))
+        for pos in sorted(set(jr.get("amap", {})) & set(rr.get("amap", {})), key=int):
+            ja, ra = jr["amap"][pos], rr["amap"][pos]
+            if ja and ra and ja != ra:
+                for al in sorted(set(ja) | set(ra)):
+                    if ja.get(al) != ra.get(al):
+                        evd.append(f"{pos} allele {al[:40]}: haps java {sorted(ja.get(al, []))[:12]} "
+                                   f"rust {sorted(ra.get(al, []))[:12]}")
         def qual_note(n):
             jq, rq = jr["pq"].get(n), rr["pq"].get(n)
             if jq is None or rq is None:
