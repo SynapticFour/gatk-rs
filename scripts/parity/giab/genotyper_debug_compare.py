@@ -45,6 +45,7 @@ def parse(path):
     pending_s = None
     ev = None
     amap = {}
+    evraw = []
     in_matrix = False
     skip_alleles_line = False
     with open(path, errors="replace") as fh:
@@ -147,6 +148,8 @@ def parse(path):
                     key = f"{m.group(2)} [{alleles}]#{k}"
                 ev = cur["events"].setdefault(key, {})
                 amap = cur.setdefault("amap", {}).setdefault(m.group(2), {})
+                evraw = cur.setdefault("evraw", {}).setdefault(m.group(2), [])
+                evraw.append(line.rstrip()[:400])
                 in_matrix = False
                 continue
             m = AMAP_RE.match(line)
@@ -154,6 +157,7 @@ def parse(path):
                 # `haplotype alleles key`: merged allele -> likelihood columns of its haplotypes.
                 haps = frozenset(int(x) for x in m.group(2).replace(" ", "").split(",") if x)
                 amap[m.group(1).replace("*", "")] = haps
+                evraw.append(line.rstrip()[:400])
                 continue
             if line.startswith("Read-allele matrix:"):
                 in_matrix = True
@@ -251,6 +255,15 @@ def main():
                 evd.append(f"{pos}: reads java {len(je)} rust {len(re_)} (only java {len(a_only)}, only rust {len(b_only)})"
                            + (f" e.g. java-only {sorted(a_only)[:2]}" if a_only else "")
                            + (f" rust-only {sorted(b_only)[:2]}" if b_only else ""))
+        # Raw `Event at` + `haplotype alleles key` lines where the merged allele order differs.
+        shown = 0
+        for pos in sorted(set(jr.get("evraw", {})) & set(rr.get("evraw", {})), key=int):
+            jl, rl = jr["evraw"][pos], rr["evraw"][pos]
+            al = lambda ls: [EVENT_RE.match(x).group(3).replace("*", "") for x in ls if EVENT_RE.match(x)]
+            if al(jl) != al(rl) and shown < 2:
+                shown += 1
+                evd.append(f"{pos} raw java: " + " | ".join(jl[:12]))
+                evd.append(f"{pos} raw rust: " + " | ".join(rl[:12]))
         for pos in sorted(set(jr.get("amap", {})) & set(rr.get("amap", {})), key=int):
             ja, ra = jr["amap"][pos], rr["amap"][pos]
             if ja and ra and ja != ra:
