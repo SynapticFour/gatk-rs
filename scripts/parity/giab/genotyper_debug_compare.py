@@ -308,7 +308,9 @@ def main():
                 for i in range(len(js)):
                     if abs(js[i] - rs[i]) > 1e-3:
                         cols[i] = cols.get(i, 0) + 1
-        if (cols or scd) and a.diff_regions_out:
+        # A realigned cigar that differs while scores agree points at the hap->ref cigar of the
+        # best haplotype, so those regions get the trimmed-haplotype comparison too.
+        if (cols or scd or recig) and a.diff_regions_out:
             with open(a.diff_regions_out, "a") as fh:
                 fh.write(span + "\n")
         if jh is not None and span in jh:
@@ -323,6 +325,15 @@ def main():
                 for seq, cig, isref in mine:
                     if seq not in other:
                         print(f"    {tag} hap len {len(seq)} ref={isref} cigar={cig} seq={seq}")
+            rcig = {x[0]: x[1] for x in rs_set}
+            ncig = 0
+            for seq, cig, isref in js_set:
+                if seq in rcig and rcig[seq] != cig:
+                    ncig += 1
+                    if ncig <= a.max:
+                        print(f"    hap cigar differs (len {len(seq)} ref={isref}): java {cig} rust {rcig[seq]}")
+            if ncig:
+                print(f"    hap cigars differ for {ncig} shared haplotypes")
             if set(jseqs) == set(rseqs) and jseqs != rseqs:
                 for i, (x, y) in enumerate(zip(jseqs, rseqs)):
                     if x != y:
