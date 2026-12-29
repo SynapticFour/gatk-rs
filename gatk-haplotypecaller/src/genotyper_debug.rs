@@ -218,7 +218,13 @@ pub(crate) fn pairhmm_read(idx: usize, r: &Record, quals: &[u8]) {
 }
 
 /// One genotyped event: the reads `retainEvidence` kept, with their allele likelihoods.
-pub(crate) fn event(contig: &str, pos: u64, alleles: &[String], rows: &[(&[u8], &[f64])]) {
+pub(crate) fn event(
+    contig: &str,
+    pos: u64,
+    alleles: &[String],
+    haps_per_allele: &[Vec<usize>],
+    rows: &[(&[u8], &[f64])],
+) {
     BUF.with(|b| {
         if let Some(s) = b.borrow_mut().as_mut() {
             s.push_str(&format!(
@@ -226,6 +232,12 @@ pub(crate) fn event(contig: &str, pos: u64, alleles: &[String], rows: &[(&[u8], 
                 alleles.join(", "),
                 rows.len()
             ));
+            // Java `haplotype alleles key`: allele -> likelihood columns of its haplotypes.
+            s.push_str("haplotype alleles key:\n");
+            for (a, haps) in alleles.iter().zip(haps_per_allele) {
+                let h: Vec<String> = haps.iter().map(|h| h.to_string()).collect();
+                s.push_str(&format!("Allele: {a} Haps: {}\n", h.join(", ")));
+            }
             s.push_str("Read-allele matrix:\n");
             for (name, vals) in rows {
                 s.push_str(&String::from_utf8_lossy(name));

@@ -399,6 +399,37 @@ fn log10_normalized_posteriors(gls: &[f64], log10_af: &[f64], gts: &[(usize, usi
 }
 
 /// `AlleleFrequencyCalculator.calculate` (one diploid sample).
+/// `AlleleSubsettingUtils.calculateMostLikelyAlleles(vc, ploidy=2, numAltAllelesToKeep, false)`
+/// for one sample: merged-allele indices to keep (REF, the best proper alts by likelihood sum,
+/// and `<NON_REF>`), in their original order.
+fn calculate_most_likely_alleles(gls: &[f64], alleles: &[String], keep: usize) -> Vec<usize> {
+    let n = alleles.len();
+    let non_ref = alleles.iter().position(|a| a == NON_REF);
+    let proper_alts = n - if non_ref.is_some() { 2 } else { 1 };
+    if keep >= proper_alts {
+        return (0..n).collect();
+    }
+    // calculateLikelihoodSums: GL difference between the best genotype (searched from index 0)
+    // and hom-ref, added to every alt allele of that genotype.
+    let gts = diploid_genotypes(n);
+    let best = max_element_index(gls);
+    let diff = (gls[best] - gls[0]).abs();
+    let mut sums = vec![0.0f64; n];
+    let (a, b) = gts[best];
+    for (allele, sum) in sums.iter_mut().enumerate().skip(1) {
+        if a == allele || b == allele {
+            *sum += diff;
+        }
+    }
+    // filterToMaxNumberOfAltAllelesBasedOnScores: stable sort by sum, descending.
+    let mut alts: Vec<usize> = (1..n).filter(|&i| Some(i) != non_ref).collect();
+    alts.sort_by(|&x, &y| sums[y].partial_cmp(&sums[x]).expect("no NaN"));
+    let kept: std::collections::HashSet<usize> = alts.into_iter().take(keep).collect();
+    (0..n)
+        .filter(|&i| i == 0 || Some(i) == non_ref || kept.contains(&i))
+        .collect()
+}
+
 fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
     let n = alleles.len();
     let gts = diploid_genotypes(n);
@@ -723,7 +754,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 .iter()
                 .map(|(r, row)| (input.reads[*r].qname(), row.as_slice()))
                 .collect();
-            crate::genotyper_debug::event(input.contig, loc, &merged.alleles, &dbg);
+            crate::genotyper_debug::event(input.contig, loc, &merged.alleles, &mapper, &dbg);
         }
         let mut merged_alleles = merged.alleles.clone();
         if erc {
@@ -757,12 +788,40 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         // Genotypes carry PLs only: every later step reads -PL/10.
         let pl_gls: Vec<f64> = pls.iter().map(|&p| p as f64 / -10.0).collect();
 
-        // calculateGenotypes
-        if n_alleles - 1 > MAX_ALTERNATE_ALLELES {
-            // `calculateMostLikelyAlleles` path; HC caps alleles upstream, so not reached.
-            continue;
+        // calculateGenotypes: `maxAltAlleles < vc.getAlternateAlleles().size()` (NON_REF counts)
+        // reduces the VC to the most likely alleles before the AF calculation.
+        let af_keep: Vec<usize> = if n_alleles - 1 > MAX_ALTERNATE_ALLELES {
+            calculate_most_likely_alleles(&pl_gls, &merged_alleles, MAX_ALTERNATE_ALLELES)
+        } else {
+            (0..n_alleles).collect()
+        };
+        let af_gls: Vec<f64> = if af_keep.len() == n_alleles {
+            pl_gls.clone()
+        } else {
+            // `subsetAlleles`: subsetted, rescaled likelihoods stored as PLs (`gb.PL(double[])`).
+            let kept_gts = diploid_genotypes(af_keep.len());
+            let mut sub: Vec<f64> = kept_gts
+                .iter()
+                .map(|&(a, b)| pl_gls[diploid_index(af_keep[a], af_keep[b])])
+                .collect();
+            let mx = sub.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            for v in &mut sub {
+                *v -= mx;
+            }
+            gls_to_pls(&sub).iter().map(|&p| p as f64 / -10.0).collect()
+        };
+        let af_alleles: Vec<String> = af_keep.iter().map(|&i| merged_alleles[i].clone()).collect();
+        let af_reduced = af_calculate(&af_gls, &af_alleles);
+        // Back to merged-allele indices; alleles dropped by the reduction are not genotyped.
+        let mut af = AfResult {
+            log10_p_no_variant: af_reduced.log10_p_no_variant,
+            mle_counts: vec![0; n_alleles],
+            log10_p_absent: vec![0.0; n_alleles],
+        };
+        for (k, &a) in af_keep.iter().enumerate() {
+            af.mle_counts[a] = af_reduced.mle_counts[k];
+            af.log10_p_absent[a] = af_reduced.log10_p_absent[k];
         }
-        let af = af_calculate(&pl_gls, &merged_alleles);
         let covered_by_del = UPSTREAM_DELETIONS.with(|u| {
             u.borrow()
                 .iter()
@@ -773,7 +832,8 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         let threshold = -stand_call_conf / 10.0; // QualityUtils.qualToErrorProbLog10
         let mut out_alts: Vec<usize> = Vec::new();
         let mut monomorphic = true;
-        for a in 1..n_alleles {
+        // `afCalculationResult.getAllelesUsedInGenotyping()`.
+        for &a in &af_keep[1..] {
             let plausible = af.log10_p_absent[a] + AF_EPSILON < threshold;
             let spurious = merged_alleles[a] == SPAN_DEL && !covered_by_del;
             monomorphic &= !(plausible && !spurious);
@@ -1137,6 +1197,34 @@ pub fn to_genotyped_site_calls(contig: &str, calls: Vec<GatkCall>) -> Vec<Genoty
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn most_likely_alleles_keeps_best_genotype_alts_in_original_order() {
+        // 8 alts; the best genotype is 3/5, so alleles 3 and 5 get the GL difference and win;
+        // the rest tie at 0 and keep their original order (stable sort), filling up to 6.
+        let alleles: Vec<String> = (0..9).map(|i| format!("A{i}")).collect();
+        let gts = diploid_genotypes(9);
+        let mut gls = vec![-50.0f64; gts.len()];
+        gls[0] = -30.0;
+        gls[diploid_index(3, 5)] = 0.0;
+        let keep = calculate_most_likely_alleles(&gls, &alleles, 6);
+        assert_eq!(keep, vec![0, 1, 2, 3, 4, 5, 6]);
+        let mut gls2 = gls.clone();
+        gls2[diploid_index(3, 5)] = -50.0;
+        gls2[diploid_index(7, 8)] = 0.0;
+        assert_eq!(
+            calculate_most_likely_alleles(&gls2, &alleles, 6),
+            vec![0, 1, 2, 3, 4, 7, 8]
+        );
+        // NON_REF is kept and not counted as a proper alt.
+        let mut with_nr = alleles[..7].to_vec();
+        with_nr.push(NON_REF.to_string());
+        let gls3 = vec![0.0f64; diploid_genotypes(8).len()];
+        assert_eq!(
+            calculate_most_likely_alleles(&gls3, &with_nr, 6),
+            (0..8).collect::<Vec<_>>()
+        );
+    }
+
     use super::*;
 
     #[test]
