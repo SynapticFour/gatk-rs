@@ -25,13 +25,14 @@ out="${d}/ladder"
 mkdir -p "${out}"
 
 # Pipeline order: read filters/transforms/downsampling, per-locus pileup depth, per-locus
-# ref-vs-any genotype likelihoods, per-locus activity (raw, then band-pass smoothed), active regions, reads per region, reads after region finalize (clipping/trimming),
+# ref-vs-any genotype likelihoods, per-locus activity (raw, its HQ soft-clip mean that widens HIGH_QUALITY_SOFT_CLIPS states, then band-pass smoothed), active regions, reads per region, reads after region finalize (clipping/trimming),
 # per-read haplotype likelihoods, then the region's called VCF records (genotyping, annotation).
 stages=(
   "read-shard-pipeline|bam"
   "locus-pileup|ref bam interval"
   "genotype-likelihoods|ref bam interval"
   "raw-activity|ref bam interval"
+  "soft-clip-mean|ref bam interval"
   "smoothed-activity|ref bam interval"
   "assembly-regions|ref bam interval"
   "assembly-region-reads|ref bam interval"
