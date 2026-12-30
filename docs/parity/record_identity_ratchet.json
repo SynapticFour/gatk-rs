@@ -1,6 +1,6 @@
 {
  "ci-subset-HG001": {
-  "min_identical_records": 200838,
+  "min_identical_records": 200872,
   "union_records": 200891
  },
  "ci-subset-HG001-gvcf": {

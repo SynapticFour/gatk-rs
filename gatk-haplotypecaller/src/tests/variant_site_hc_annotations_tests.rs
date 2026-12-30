@@ -1651,3 +1651,14 @@ fn read_pos_and_baseq_use_the_annotation_alignment_only() {
         "BaseQ returns the attached quality when the attached alignment covers the coordinate"
     );
 }
+
+#[test]
+fn read_pos_rank_sum_uses_the_untrimmed_call_end() {
+    // T>TGGGA emitted after trimming TGGGA>TGGGAGGGA: Java's `vc.getEnd()` is the pre-trim end.
+    let alts = vec!["TGGGAGGGA".to_string()];
+    assert_eq!(annotated_call_end_1based(100, "T", None), 100);
+    assert_eq!(
+        annotated_call_end_1based(100, "T", Some(("TGGGA", alts.as_slice()))),
+        104
+    );
+}
