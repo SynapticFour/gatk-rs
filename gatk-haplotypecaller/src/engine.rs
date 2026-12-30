@@ -415,6 +415,8 @@ impl HaplotypeCallerEngine {
             });
         }
         let mut read_likelihoods = Vec::new();
+        // Per scored read: passed `filterNonPassingReads` (genotyping evidence).
+        let mut passing_mask: Vec<bool> = Vec::new();
         if args.compute_read_likelihoods {
             // Reads that passed `filterNonPassingReads` (QNAME+FLAG; the scored list below also
             // carries the filtered ones as zero rows for the annotations).
@@ -440,6 +442,7 @@ impl HaplotypeCallerEngine {
                 .iter()
                 .map(|r| passing.contains(&(r.qname().to_vec(), r.flags())))
                 .collect();
+            passing_mask.clone_from(&realign);
             let (_realigned, best_hap_per_read) = realign_reads_to_best_haplotype(
                 region_for_genotyping.reads.as_mut_slice(),
                 &realign,
@@ -500,6 +503,7 @@ impl HaplotypeCallerEngine {
                         max_mnp_distance: assembly.max_mnp_distance(),
                         config: &args.genotyping,
                         emit_reference_confidence: args.emit_reference_confidence,
+                        passing: &passing_mask,
                     },
                 );
             crate::hc_genotyping_engine::gatk_genotyping::to_genotyped_site_calls(
