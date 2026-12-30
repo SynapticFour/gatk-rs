@@ -63,6 +63,7 @@ def main():
     ap.add_argument("--fixture", default="")
     ap.add_argument("--sites", default="", help="only these contig:pos sites")
     ap.add_argument("--max-reads", type=int, default=12)
+    ap.add_argument("--max-sites", type=int, default=10, help="sites printed per fixture")
     ap.add_argument("--all", action="store_true",
                     help="also list sites whose differences never reach a rank-sum list")
     a = ap.parse_args()
@@ -91,12 +92,15 @@ def main():
             lines.append((not reaches, f"    {'*' if reaches else ' '} {key[0]}/{key[1]}: {what}"))
         if not java.get(site) or not rust.get(site):
             side = "java" if site in java else "rust"
-            print(f"{tag}{site}: only in {side} dump ({len(j) or len(r)} reads)")
             n_diff_sites += 1
+            if n_diff_sites <= a.max_sites:
+                print(f"{tag}{site}: only in {side} dump ({len(j) or len(r)} reads)")
             continue
         reach = sum(1 for nr, _ in lines if not nr)
         if lines and (reach or a.all):
             n_diff_sites += 1
+            if n_diff_sites > a.max_sites:
+                continue
             print(f"{tag}{site}: {len(lines)} read(s) differ, {reach} reach a rank-sum list "
                   f"(java {len(j)} reads, rust {len(r)} reads)")
             for _, l in sorted(lines)[: a.max_reads]:
