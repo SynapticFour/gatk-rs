@@ -18,7 +18,10 @@ pub enum PairHmmImpl {
     SimdF32,
     /// Architecture C: rolling-row f32 wavefront (opt-in; not yet in FastestAvailable).
     Wavefront,
-    /// Resolve at score time: SIMD if available, else Logless, else Log10.
+    /// Intel GKL semantics (float, double retry below 1e-28) — Java `FASTEST_AVAILABLE` on AVX.
+    Gkl,
+    /// Resolve at score time like Java `FASTEST_AVAILABLE`: GKL on x86 with AVX, else SIMD f64,
+    /// else Logless.
     /// Production default — beats Java wall time on dense GIAB when NEON/AVX is present.
     FastestAvailable,
 }
@@ -34,6 +37,8 @@ pub enum PairHmmBackend {
     PackedF32Retry,
     /// Row-wavefront f32 + f64 retry ([`super::wavefront`]).
     WavefrontF32,
+    /// Scalar Intel GKL port ([`crate::pairhmm_gkl`]).
+    GklScalar,
 }
 
 impl PairHmmImpl {
@@ -44,6 +49,7 @@ impl PairHmmImpl {
             Self::Simd => "SIMD",
             Self::SimdF32 => "SIMD_F32",
             Self::Wavefront => "WAVEFRONT",
+            Self::Gkl => "GKL",
             Self::FastestAvailable => "FASTEST_AVAILABLE",
         }
     }
@@ -59,6 +65,7 @@ impl PairHmmBackend {
             Self::NeonF64 => "NEON_F64",
             Self::PackedF32Retry => "PACKED_F32_RETRY",
             Self::WavefrontF32 => "WAVEFRONT_F32",
+            Self::GklScalar => "GKL_SCALAR",
         }
     }
 }
@@ -72,9 +79,10 @@ pub fn parse_pair_hmm_impl(s: &str) -> GatkResult<PairHmmImpl> {
         "AVX" | "SIMD" => Ok(PairHmmImpl::Simd),
         "SIMD_F32" | "AVX_F32" => Ok(PairHmmImpl::SimdF32),
         "WAVEFRONT" | "GKL_STYLE" | "ROW_WAVEFRONT" => Ok(PairHmmImpl::Wavefront),
+        "GKL" | "INTEL" => Ok(PairHmmImpl::Gkl),
         "FASTEST_AVAILABLE" | "FASTEST" => Ok(PairHmmImpl::FastestAvailable),
         _ => Err(GatkError::argument(format!(
-            "unknown --pair-hmm value '{s}' (expected LOG10_PAIRHMM|LOGLESS_HMM|AVX|SIMD|SIMD_F32|WAVEFRONT|FASTEST_AVAILABLE)"
+            "unknown --pair-hmm value '{s}' (expected LOG10_PAIRHMM|LOGLESS_HMM|AVX|SIMD|SIMD_F32|WAVEFRONT|GKL|FASTEST_AVAILABLE)"
         ))),
     }
 }
@@ -87,10 +95,16 @@ pub fn resolve_pair_hmm_impl(imp: PairHmmImpl) -> PairHmmBackend {
         PairHmmImpl::SimdF32 => PairHmmBackend::PackedF32Retry,
         PairHmmImpl::Wavefront => PairHmmBackend::WavefrontF32,
         PairHmmImpl::Simd => best_simd_backend(),
+        PairHmmImpl::Gkl => PairHmmBackend::GklScalar,
         PairHmmImpl::FastestAvailable => {
-            // Until GIAB sign-off, callers should still pass Log10 as production default.
-            // When FastestAvailable is explicitly requested, prefer SIMD → Logless.
-            // Wavefront is opt-in only (not part of FastestAvailable yet).
+            // Java `PairHMM.Implementation.FASTEST_AVAILABLE` loads the Intel GKL kernel when
+            // the CPU has AVX (float, double retry) and falls back to double otherwise.
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            {
+                if is_x86_feature_detected!("avx") {
+                    return PairHmmBackend::GklScalar;
+                }
+            }
             let simd = best_simd_backend();
             if matches!(
                 simd,
@@ -165,6 +179,14 @@ pub fn score_read_haps_logless(
             deletion_gop,
             overall_gcp,
         ),
+        PairHmmBackend::GklScalar => Ok(crate::pairhmm_gkl::score_haps_gkl(
+            read_bases,
+            read_quals,
+            haplotypes,
+            insertion_gop,
+            deletion_gop,
+            overall_gcp,
+        )),
         PairHmmBackend::PackedF32Retry => score_haps_logless_packed_f32(
             read_bases,
             read_quals,
