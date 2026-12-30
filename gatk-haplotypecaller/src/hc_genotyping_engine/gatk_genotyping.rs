@@ -643,6 +643,33 @@ pub struct GatkGenotypingInput<'a> {
     /// `emitReferenceConfidence` (GVCF): `<NON_REF>` joins every call, all alleles are kept
     /// (`forceKeepAllele`), and `standardConfidenceForCalling` is -0.0.
     pub emit_reference_confidence: bool,
+    /// Per read index: passed `filterNonPassingReads` (genotyping evidence). Empty means all.
+    pub passing: &'a [bool],
+}
+
+/// `GenotypeLikelihoodCalculator.getReadRawReadLikelihoodsByGenotypeIndex` for ploidy 2:
+/// per read `log10(2) + L(a)` for a homozygote and `approximateLog10SumLog10(L(a), L(b))` for a
+/// heterozygote, summed over reads in order, minus `reads * log10(2)`.
+fn diploid_genotype_log10_likelihoods(
+    rows: &[(usize, Vec<f64>)],
+    gts: &[(usize, usize)],
+) -> Vec<f64> {
+    let log10_2 = 2f64.log10();
+    let mut gl = vec![0.0f64; gts.len()];
+    for (_, row) in rows {
+        for (gi, &(a, b)) in gts.iter().enumerate() {
+            gl[gi] += if a == b {
+                row[a] + log10_2
+            } else {
+                crate::activity_scoring::approximate_log10_sum_log10_pair(row[a], row[b])
+            };
+        }
+    }
+    let denom = rows.len() as f64 * log10_2;
+    for g in &mut gl {
+        *g -= denom;
+    }
+    gl
 }
 
 pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<GatkCall> {
@@ -748,6 +775,11 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 .collect();
             rows.push((r, row));
         }
+        // Reads removed by `filterNonPassingReads` are not genotyping evidence: Java adds them
+        // to the annotation likelihoods afterwards (`addEvidence(filtered, 0)`, appended).
+        let (mut rows, mut filtered_rows): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|(r, _)| input.passing.get(*r).copied().unwrap_or(true));
 
         if crate::genotyper_debug::enabled() {
             let dbg: Vec<(&[u8], &[f64])> = rows
@@ -763,27 +795,16 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 let v = non_ref_likelihood(row);
                 row.push(v);
             }
+            for (_, row) in filtered_rows.iter_mut() {
+                row.push(0.0);
+            }
             merged_alleles.push(NON_REF.to_string());
         }
         let n_alleles = merged_alleles.len();
 
         // calculateGLsForThisEvent
         let gts = diploid_genotypes(n_alleles);
-        let log10_2 = 2f64.log10();
-        let mut gl = vec![0.0f64; gts.len()];
-        for (_, row) in &rows {
-            for (gi, &(a, b)) in gts.iter().enumerate() {
-                gl[gi] += if a == b {
-                    row[a] + log10_2
-                } else {
-                    log10_sum_log10(&[row[a], row[b]])
-                };
-            }
-        }
-        let denom = rows.len() as f64 * log10_2;
-        for g in &mut gl {
-            *g -= denom;
-        }
+        let gl = diploid_genotype_log10_likelihoods(&rows, &gts);
         let pls = gls_to_pls(&gl);
         // Genotypes carry PLs only: every later step reads -PL/10.
         let pl_gls: Vec<f64> = pls.iter().map(|&p| p as f64 / -10.0).collect();
@@ -900,10 +921,17 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         };
         let sub_pls = gls_to_pls(&sub);
 
+        // Annotation evidence: genotyping reads, then the filtered reads with zero likelihoods.
+        let annotation_rows: Vec<(usize, Vec<f64>)> = rows
+            .iter()
+            .cloned()
+            .chain(filtered_rows.iter().cloned())
+            .collect();
+
         // AD (`DepthPerAlleleBySample`): informative best allele among the output alleles.
         let mut ad = vec![0i32; out_idx.len()];
-        let mut retained_likelihoods = Vec::with_capacity(rows.len() * n_haps);
-        for (r, row) in &rows {
+        let mut retained_likelihoods = Vec::with_capacity(annotation_rows.len() * n_haps);
+        for (r, row) in &annotation_rows {
             let vals: Vec<f64> = out_idx.iter().map(|&i| row[i]).collect();
             let best = max_element_index(&vals);
             let second = vals
@@ -928,14 +956,14 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         }
 
         // Annotation likelihoods (`prepareReadAlleleLikelihoodsForAnnotation`): the genotyping
-        // matrix over all merged alleles. Reads removed by `filterNonPassingReads` are already
-        // rows of that matrix with zero likelihoods (`addEvidence(filtered, 0)`), so they count
-        // for Coverage / MQ and are uninformative for everything else.
-        let mut decisions = Vec::with_capacity(rows.len());
+        // matrix over all merged alleles plus the reads removed by `filterNonPassingReads` with
+        // zero likelihoods (`addEvidence(filtered, 0)`), so those count for Coverage / MQ and are
+        // uninformative for everything else.
+        let mut decisions = Vec::with_capacity(annotation_rows.len());
         let mut mq_sum: u64 = 0;
         let mut mq_n: u64 = 0;
         let mut sb = [0i32; 4];
-        for (r, row) in &rows {
+        for (r, row) in &annotation_rows {
             let best = max_element_index(row);
             let second = row
                 .iter()
@@ -961,7 +989,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
                 mq_n += 1;
             }
         }
-        let info_dp = rows.len() as i32;
+        let info_dp = annotation_rows.len() as i32;
         let mq = (mq_n > 0).then(|| (mq_sum as f64 / mq_n as f64).sqrt());
 
         let alleles = if out_alleles.len() == n_alleles {
@@ -970,7 +998,7 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             reverse_trim_alleles(&out_alleles)
         };
         if crate::ad_read_dump::enabled() {
-            dump_ad_reads(input, loc, &alleles, &out_idx, &rows);
+            dump_ad_reads(input, loc, &alleles, &out_idx, &annotation_rows);
         }
         calls.push(GatkCall {
             start_1based: loc,
@@ -1362,6 +1390,30 @@ mod phase_tests {
         assert_eq!(p[0].id, "10_A_G");
         assert_eq!((p[0].gt, p[1].gt, p[2].gt), ("0|1", "0|1", "1|0"));
         assert!(p.iter().all(|x| x.set == 10));
+    }
+
+    #[test]
+    fn heterozygote_gl_uses_the_jacobian_table_like_java() {
+        let rows = vec![
+            (0usize, vec![-1.23456_f64, -1.0]),
+            (1usize, vec![-0.5, -3.1]),
+        ];
+        let gts = super::diploid_genotypes(2);
+        let gl = super::diploid_genotype_log10_likelihoods(&rows, &gts);
+        let l2 = 2f64.log10();
+        let het = crate::activity_scoring::approximate_log10_sum_log10_pair(-1.23456, -1.0)
+            + crate::activity_scoring::approximate_log10_sum_log10_pair(-0.5, -3.1)
+            - 2.0 * l2;
+        let het_index = gts.iter().position(|&(a, b)| a != b).unwrap();
+        assert_eq!(gl[het_index], het);
+        let exact = super::log10_sum_log10(&[-1.23456, -1.0])
+            + super::log10_sum_log10(&[-0.5, -3.1])
+            - 2.0 * l2;
+        assert_ne!(
+            gl[het_index], exact,
+            "Java does not use the exact log-sum here"
+        );
+        assert_eq!(gl[0], (-1.23456 + l2) + (-0.5 + l2) - 2.0 * l2);
     }
 
     #[test]
