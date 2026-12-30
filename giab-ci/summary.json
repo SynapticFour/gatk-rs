@@ -1,10 +1,10 @@
 {
   "run_dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci",
-  "scope": "HOLDOUT: chr1:150-170 Mb, chr17:40-60 Mb and chr22:16 Mb-end, never used for parity tuning.\n",
+  "scope": "CI-SUBSET (default \u201cgenome-wide\u201d in this repo): FULL chr20 + FULL chr21 + one 50kb probe on each other autosome. Not all bases of chr1\u201319/22.\n",
   "samples": [
     {
       "sample": "HG001",
-      "mode": "holdout",
+      "mode": "ci-subset",
       "equiv_exit": 0,
       "gate_passed": true,
       "java_perf": {
@@ -18,11 +18,11 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-12-30T15:39:08.866146751+00:00",
+          "created_utc": "2026-12-30T17:35:04.940283721+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
-          "bam": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/hc/HG001.holdout.bam",
+          "bam": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/hc/HG001.ci-subset.bam",
           "truth_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/truth/HG001_GRCh37_1_22_v4.2.1_benchmark.vcf.gz",
           "confident_regions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/confident.scoped.bed",
           "interval": null,
@@ -42,20 +42,20 @@
             "query_label": "java",
             "stratum": "*",
             "snp": {
-              "precision": 0.979758,
-              "recall": 0.990461,
-              "f1": 0.985081,
-              "truth_tp": 81095,
-              "truth_fn": 781,
-              "query_fp": 1676
+              "precision": 0.965161,
+              "recall": 0.995442,
+              "f1": 0.980067,
+              "truth_tp": 115082,
+              "truth_fn": 527,
+              "query_fp": 4155
             },
             "indel": {
-              "precision": 0.981197,
-              "recall": 0.980342,
-              "f1": 0.98077,
-              "truth_tp": 12318,
-              "truth_fn": 247,
-              "query_fp": 245
+              "precision": 0.973582,
+              "recall": 0.987128,
+              "f1": 0.980308,
+              "truth_tp": 16948,
+              "truth_fn": 221,
+              "query_fp": 475
             },
             "all": null
           }
@@ -65,20 +65,20 @@
             "query_label": "rust",
             "stratum": "*",
             "snp": {
-              "precision": 0.979758,
-              "recall": 0.990461,
-              "f1": 0.985081,
-              "truth_tp": 81095,
-              "truth_fn": 781,
-              "query_fp": 1676
+              "precision": 0.965161,
+              "recall": 0.995442,
+              "f1": 0.980067,
+              "truth_tp": 115082,
+              "truth_fn": 527,
+              "query_fp": 4155
             },
             "indel": {
-              "precision": 0.981197,
-              "recall": 0.980342,
-              "f1": 0.98077,
-              "truth_tp": 12318,
-              "truth_fn": 247,
-              "query_fp": 245
+              "precision": 0.973582,
+              "recall": 0.987128,
+              "f1": 0.980308,
+              "truth_tp": 16948,
+              "truth_fn": 221,
+              "query_fp": 475
             },
             "all": null
           }
@@ -87,8 +87,8 @@
           {
             "stratum": "*",
             "class": "SNP",
-            "java_f1": 0.985081,
-            "rust_f1": 0.985081,
+            "java_f1": 0.980067,
+            "rust_f1": 0.980067,
             "delta": 0.0,
             "abs_delta": 0.0,
             "within_threshold": true
@@ -96,21 +96,21 @@
           {
             "stratum": "*",
             "class": "INDEL",
-            "java_f1": 0.98077,
-            "rust_f1": 0.98077,
+            "java_f1": 0.980308,
+            "rust_f1": 0.980308,
             "delta": 0.0,
             "abs_delta": 0.0,
             "within_threshold": true
           }
         ],
         "direct_compare": {
-          "java_sites": 130543,
-          "rust_sites": 130543,
+          "java_sites": 203108,
+          "rust_sites": 203109,
           "identical_sites": 0,
           "allele_match_gt_mismatch": 0,
-          "format_mismatch_same_gt": 130543,
+          "format_mismatch_same_gt": 203108,
           "java_only": 0,
-          "rust_only": 0
+          "rust_only": 1
         },
         "gate_passed": true,
         "max_abs_delta": 0.0,
