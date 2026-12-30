@@ -24,6 +24,7 @@ RPK_RE = re.compile(r"^rust-pk: k=(\d+)\t(.*)$")
 RKMER_RE = re.compile(r"^rust-kmer: (.*)$")
 REXT_RE = re.compile(r"^rust-extract: (.*)$")
 RPAD_RE = re.compile(r"^rust-trimpad: start=(\d+) end=(\d+) ref=(\S+) alts=(\S+) isIndel=(\S+) padding=(\d+)")
+RREALIGN_RE = re.compile(r"^rust-realign (\S+) (best=.*)$")
 RHAP_RE = re.compile(r"^rust-hap \d+: ref=(\S+) cigar=(\S+) seq=(\S+)")
 TRIM_RE = re.compile(r"^Padded and trimmed the region to this span: (\S+)")
 PAIRHMM_RE = re.compile(
@@ -83,6 +84,10 @@ def parse(path):
             m = RPAD_RE.match(line)
             if m and cur is not None:
                 cur.setdefault("pads", set()).add(m.groups()[:4] + (m.group(6),))
+                continue
+            m = RREALIGN_RE.match(line)
+            if m and cur is not None:
+                cur.setdefault("realign", {})[m.group(1)] = m.group(2)[:300]
                 continue
             m = RHAP_RE.match(line)
             if m and cur is not None:
@@ -380,6 +385,8 @@ def main():
             if base in rr["disq"]:
                 print(f"  java-kept read {n} rust-disq(best,thr)={rr['disq'][base]}")
         for n in sorted(moved)[:a.max]:
+            if n in rr.get("realign", {}):
+                print(f"    rust realign {n}: {rr['realign'][n]}")
             print(f"  moved {n}: java {jr['reads'][n]} rust {rr['reads'][n]}")
         for n in sorted(recig)[:a.max]:
             print(f"  cigar {n}: java {jr['reads'][n][0]} rust {rr['reads'][n][0]}")

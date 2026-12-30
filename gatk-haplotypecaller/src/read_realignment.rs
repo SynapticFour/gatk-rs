@@ -125,6 +125,16 @@ pub fn realign_reads_to_best_haplotype<S: crate::shared_bam::BamRecordSlot>(
         };
         let best_hi = best_haplotype_index_from_ll_row(row, &priorities);
         best_per_read[ri] = best_hi;
+        if crate::genotyper_debug::enabled() && !row.is_empty() {
+            let top = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let tied: Vec<String> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, &v)| top - v < LOG_10_INFORMATIVE_THRESHOLD)
+                .map(|(h, &v)| format!("{h}:{v:.4}:{}", priorities[h]))
+                .collect();
+            crate::genotyper_debug::realign_choice(rec.qname(), best_hi, &tied);
+        }
         if create_read_aligned_to_ref_cached(
             rec,
             &haplotypes[best_hi],
