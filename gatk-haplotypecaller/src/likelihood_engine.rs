@@ -291,6 +291,7 @@ impl HcLikelihoodEngineConfig {
             PairHmmImpl::Simd => "Simd",
             PairHmmImpl::SimdF32 => "SimdF32",
             PairHmmImpl::Wavefront => "Wavefront",
+            PairHmmImpl::Gkl => "Gkl",
             PairHmmImpl::FastestAvailable => "FastestAvailable",
         }
     }

@@ -391,6 +391,12 @@ fn forensic_6r82_first_divergent_cell_is_java_row_major() {
 fn forensic_6r82_production_backend_is_resolved_not_guessed() {
     let backend = resolve_pair_hmm_impl(PairHmmImpl::FastestAvailable);
     eprintln!("6R.82 production FastestAvailable -> {}", backend.label());
+    // Java FASTEST_AVAILABLE: Intel GKL (float, double retry) when the CPU has AVX.
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if is_x86_feature_detected!("avx") {
+        assert_eq!(backend, PairHmmBackend::GklScalar);
+        return;
+    }
     assert!(
         matches!(
             backend,

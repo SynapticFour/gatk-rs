@@ -57,6 +57,7 @@ pub mod likelihood_engine;
 pub mod locus_iterator;
 pub(crate) mod minimal_genotyping;
 pub mod pairhmm;
+pub mod pairhmm_gkl;
 pub mod pairhmm_log10;
 pub mod pairhmm_logless;
 pub mod pairhmm_qual;
