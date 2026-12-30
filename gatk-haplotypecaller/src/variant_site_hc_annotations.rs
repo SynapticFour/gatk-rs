@@ -481,6 +481,19 @@ pub fn read_pos_rank_sum_quals_from_likelihoods(
     read_pos_rank_sum_quals(evidence, loc_1based, ref_allele, alt_allele, None)
 }
 
+/// `vc.getEnd()` of the call that Java annotates.
+///
+/// `makeAnnotatedCall` annotates the untrimmed call and reverse-trims afterwards, so the end
+/// comes from the pre-trim reference allele when the emitted alleles were trimmed.
+pub(crate) fn annotated_call_end_1based(
+    loc_1based: u64,
+    ref_allele: &str,
+    annotation_output: PretrimAnnotationAlleles<'_>,
+) -> i32 {
+    let vc_ref = annotation_output.map_or(ref_allele, |(pretrim_ref, _)| pretrim_ref);
+    java_variant_context_end_1based(loc_1based, vc_ref)
+}
+
 fn read_pos_rank_sum_quals(
     evidence: &HcStrandBiasLikelihoods<'_>,
     loc_1based: u64,
@@ -488,7 +501,7 @@ fn read_pos_rank_sum_quals(
     alt_allele: &str,
     annotation_output: PretrimAnnotationAlleles<'_>,
 ) -> (Vec<f64>, Vec<f64>) {
-    let vc_end_1based = java_variant_context_end_1based(loc_1based, ref_allele);
+    let vc_end_1based = annotated_call_end_1based(loc_1based, ref_allele, annotation_output);
     fill_ranksum_quals_from_likelihood(
         evidence,
         loc_1based,
