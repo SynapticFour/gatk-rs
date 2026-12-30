@@ -1,1 +1,1 @@
-CI-SUBSET (default “genome-wide” in this repo): FULL chr20 + FULL chr21 + one 50kb probe on each other autosome. Not all bases of chr1–19/22.
+HOLDOUT: chr1:150-170 Mb, chr17:40-60 Mb and chr22:16 Mb-end, never used for parity tuning.
