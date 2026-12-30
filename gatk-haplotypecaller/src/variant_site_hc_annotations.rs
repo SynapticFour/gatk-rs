@@ -512,6 +512,52 @@ fn read_pos_rank_sum_quals(
     )
 }
 
+/// Observe-only: the rank-sum inputs of every read of the annotation likelihoods
+/// ([`crate::ranksum_dump`]).
+fn dump_ranksum_reads(
+    evidence: &HcStrandBiasLikelihoods<'_>,
+    loc_1based: u64,
+    ref_allele: &str,
+    alt_allele: &str,
+    annotation_output: PretrimAnnotationAlleles<'_>,
+) {
+    let vc_end_1based = annotated_call_end_1based(loc_1based, ref_allele, annotation_output);
+    let mut reads = Vec::new();
+    for d in annotation_allele_decisions(
+        evidence,
+        loc_1based,
+        ref_allele,
+        alt_allele,
+        annotation_output,
+    ) {
+        let Some(rec) = evidence.reads.get(d.read_index) else {
+            continue;
+        };
+        let usable = java_ranksum_mq_usable(rec);
+        let cigar = CigarString::from(rec.cigar().iter().copied().collect::<Vec<_>>());
+        reads.push(crate::ranksum_dump::RankSumRead {
+            qname: rec.qname(),
+            flags: rec.flags(),
+            class: match d.class {
+                AnnotationAlleleClass::EmittedRef => "ref",
+                AnnotationAlleleClass::EmittedAlt => "alt",
+                AnnotationAlleleClass::Other => "other",
+            },
+            informative: d.informative,
+            read_pos: usable
+                .then(|| java_read_pos_rank_element(rec, loc_1based as i32, vc_end_1based))
+                .flatten(),
+            base_q: usable
+                .then(|| java_baseq_rank_element(rec, loc_1based as i32))
+                .flatten(),
+            mq: usable.then(|| rec.mapq()),
+            start_1based: rec.pos() + 1,
+            cigar: cigar.to_string(),
+        });
+    }
+    crate::ranksum_dump::record(evidence.contig, loc_1based, vc_end_1based, &reads);
+}
+
 /// 6R.193: BaseQRankSum `fillQualsFromLikelihood` lists
 /// (`getReadBaseQualityAtReferenceCoordinate`). Same membership as ReadPos.
 pub fn baseq_rank_sum_quals_from_likelihoods(
@@ -749,6 +795,15 @@ pub fn annotate_hc_variant_site(
     let (ref_positions, alt_positions, ref_baseq, alt_baseq, ref_mapq, alt_mapq) =
         match strand_likelihoods {
             Some(ev) => {
+                if crate::ranksum_dump::enabled() {
+                    dump_ranksum_reads(
+                        ev,
+                        position_1based,
+                        ref_allele,
+                        alt_allele,
+                        annotation_output,
+                    );
+                }
                 let (rp_ref, rp_alt) = match annotation_output {
                     None => read_pos_rank_sum_quals_from_likelihoods(
                         ev,

@@ -194,6 +194,7 @@ jobs:
               > "${d}/java.log" 2>&1 || echo "java failed: ${fx}"
             rust_env=(env "GATK_RS_GENOTYPER_DEBUG=${PWD}/${d}/rust.gtdebug.txt")
             [[ "${AD_READS}" == "true" ]] && rust_env+=("GATK_RS_AD_READ_DUMP=${PWD}/${d}/rust_ad_reads.tsv")
+            rust_env+=("GATK_RS_RANKSUM_DUMP=${PWD}/${d}/rust_ranksum.tsv")
             "${rust_env[@]}" ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" \
               > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
             if [[ "${AD_READS}" == "true" ]]; then
@@ -204,6 +205,12 @@ jobs:
                 --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
             fi
+            # Per-read rank-sum inputs (ReadPos / BaseQ / MQ), Java vs gatk-rs.
+            bash scripts/parity/run_hc_full_parity_java_dump.sh ranksum-annotation-call "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
+              > "${d}/java_ranksum.txt" 2> "${d}/java_ranksum.log" || { echo "java ranksum dump failed: ${fx}"; tail -n 5 "${d}/java_ranksum.log"; }
+            python3 scripts/parity/giab/compare_ranksum_reads.py --java "${d}/java_ranksum.txt" \
+              --rust "${d}/rust_ranksum.tsv" --fixture "${fx}" \
+              >> fixtures/ranksum_reads.txt || echo "ranksum read compare failed: ${fx}"
             # Shared-RNG state before each active region's callRegion, Java vs gatk-rs.
             bash scripts/parity/run_hc_full_parity_java_dump.sh rng-checkpoints "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
               2> "${d}/java_rng.err" | grep '^rng' > "${d}/java_rng.tsv" || true
@@ -351,6 +358,12 @@ jobs:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
           PY
 
+      - name: Rank-sum read differences (Java ranksum-annotation-call vs gatk-rs)
+        if: always()
+        run: |
+          if [[ -f fixtures/ranksum_reads.txt ]]; then
+            cut -c1-300 fixtures/ranksum_reads.txt | head -n 400
+          fi
       - name: Genotyper input differences (Java --debug-genotyper-output vs gatk-rs)
         if: always()
         run: |

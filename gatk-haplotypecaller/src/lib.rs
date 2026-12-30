@@ -65,6 +65,7 @@ pub mod pairhmm_simd;
 pub mod pcr_error_model;
 pub mod pileup_detection;
 pub mod pileup_element;
+pub mod ranksum_dump;
 pub mod read_assembly_filter;
 pub mod read_downsample;
 pub mod read_header_semantics;

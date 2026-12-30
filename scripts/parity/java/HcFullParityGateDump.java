@@ -328,6 +328,9 @@ public final class HcFullParityGateDump {
             case "ad-annotation-call":
                 adAnnotationCall(rest);
                 break;
+            case "ranksum-annotation-call":
+                annotationCall(rest, true);
+                break;
             case "eventmap-at-loc":
                 eventMapAtLoc(rest);
                 break;
@@ -530,7 +533,7 @@ public final class HcFullParityGateDump {
                         + "assembly-seqgraph-summary|assembly-assemble|pairhmm-likelihoods|pairhmm-native-likelihoods|"
                         + "pairhmm-bq-cap|pairhmm-haplotype-filter|"
                         + "genotyping-aggregate|genotype-format|annotate-core|annotation-manifest|"
-                        + "call-region-vcf|call-region-format|ad-annotation-call|eventmap-at-loc|hap-trim-at-loc|eventmap-haps-at-loc|seqgraph-kbest-at-loc|genotype-emit-at-loc|hap-ll-membership-at-loc|five-ll-at-loc|five-ll-at-loc-double|ll-input-at-loc|ll-input-at-loc-double|filter-poorly-modeled-call|filter-poorly-modeled-call-double|variant-vcf-from-gl-ad|variant-format-from-gl-ad|"
+                        + "call-region-vcf|call-region-format|ad-annotation-call|ranksum-annotation-call|eventmap-at-loc|hap-trim-at-loc|eventmap-haps-at-loc|seqgraph-kbest-at-loc|genotype-emit-at-loc|hap-ll-membership-at-loc|five-ll-at-loc|five-ll-at-loc-double|ll-input-at-loc|ll-input-at-loc-double|filter-poorly-modeled-call|filter-poorly-modeled-call-double|variant-vcf-from-gl-ad|variant-format-from-gl-ad|"
                         + "af-em|subset-alleles-pl|subset-alleles-vc|subset-alleles-integration|"
                         + "gvcf-header|gvcf-writer-blocks|"
                         + "assembly-region-genotype|assembly-region-genotype-subset|"
@@ -2433,6 +2436,15 @@ public final class HcFullParityGateDump {
      * {@code DepthPerAlleleBySample.annotate} inputs (6R.91). Args: ref bam interval [padding].
      */
     private static void adAnnotationCall(final String[] args) throws Exception {
+        annotationCall(args, false);
+    }
+
+    /**
+     * {@code ad-annotation-call} ({@link HcParityAdAnnotationDump}) or, with {@code rankSum},
+     * {@code ranksum-annotation-call} ({@link HcParityRankSumDump}): one live {@code callRegion}
+     * per active region with the dumping annotation installed.
+     */
+    private static void annotationCall(final String[] args, final boolean rankSum) throws Exception {
         if (args.length < 3) {
             usage();
         }
@@ -2441,7 +2453,11 @@ public final class HcFullParityGateDump {
         final String intervalCli = args[2];
         final int padding = parsePaddingAndTargetIndex(args, 3, new boolean[] {false});
         try (HcContext ctx = new HcContext(refPath, bamPath, padding)) {
-            HcParityAdAnnotationDump.installOn(ctx.engine);
+            if (rankSum) {
+                HcParityRankSumDump.installOn(ctx.engine);
+            } else {
+                HcParityAdAnnotationDump.installOn(ctx.engine);
+            }
             final List<SimpleInterval> intervals =
                     parseIntervals(ctx.header.getSequenceDictionary(), intervalCli);
             final List<List<Locatable>> byContig = groupByContig(intervals);
