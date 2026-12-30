@@ -18,7 +18,7 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-12-30T07:45:27.588752303+00:00",
+          "created_utc": "2026-12-30T08:58:01.303737298+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
@@ -105,11 +105,11 @@
         ],
         "direct_compare": {
           "java_sites": 203108,
-          "rust_sites": 192361,
+          "rust_sites": 203109,
           "identical_sites": 0,
           "allele_match_gt_mismatch": 0,
-          "format_mismatch_same_gt": 192360,
-          "java_only": 10748,
+          "format_mismatch_same_gt": 203108,
+          "java_only": 0,
           "rust_only": 1
         },
         "gate_passed": true,
