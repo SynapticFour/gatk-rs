@@ -177,6 +177,20 @@ pub(crate) fn trim_padding(
 
 /// gatk-rs-only: the trimmed haplotypes used for PairHMM (SIZE_AND_BASE_ORDER), compared with the
 /// Java harness `hap-trim-at-loc` trimmed set.
+/// Realignment choice per read: best haplotype and the candidates within the informative
+/// threshold (`hap:log10L:priority`), for the tie-break comparison with Java's realigned reads.
+pub(crate) fn realign_choice(qname: &[u8], best: usize, tied: &[String]) {
+    if !enabled() {
+        return;
+    }
+    let line = format!(
+        "rust-realign {} best={best} tied={}\n",
+        String::from_utf8_lossy(qname),
+        tied.join(",")
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 pub(crate) fn trimmed_haplotypes(haps: &[crate::haplotype::Haplotype]) {
     if !enabled() {
         return;
