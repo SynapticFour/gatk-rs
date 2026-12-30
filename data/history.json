@@ -4,7 +4,7 @@
     "java_gatk_version": "4.4.0.0",
     "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
     "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
-    "updated_utc": "2026-12-30T13:58:13Z",
+    "updated_utc": "2026-12-30T15:39:51Z",
     "notes": "Updated by nightly-equivalence / genomewide-validation / joint-cohort-scale gates."
   },
   "runs": [
@@ -3513,6 +3513,71 @@
         "honesty": "GIAB_MODE=ci-subset. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
       },
       "metrics": []
+    },
+    {
+      "id": "genomewide-f1247203a7802a3c9974fc5ea4c7df0c67cb62b9-holdout",
+      "workflow": "giab-genomewide",
+      "generated_utc": "2026-12-30T15:39:51Z",
+      "commit_sha": "f1247203a7802a3c9974fc5ea4c7df0c67cb62b9",
+      "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/52765497810",
+      "scope": {
+        "kind": "hc_genomewide",
+        "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
+        "samples": [
+          "HG001"
+        ],
+        "regions": [
+          "1:150000001-170000000",
+          "17:40000001-60000000",
+          "22:16000001-51304566"
+        ],
+        "mode_description": "HOLDOUT: chr1:150-170 Mb, chr17:40-60 Mb and chr22:16 Mb-end, never used for parity tuning.",
+        "assembly": "hs37d5 (GRCh37)",
+        "truth": "GIAB NISTv4.2.1 per sample (confident BED)",
+        "eval_engine": "gatk-rs-equiv (hap.py preferred, RTG fallback)",
+        "java_gatk_version": "4.4.0.0",
+        "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
+        "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
+        "honesty": "GIAB_MODE=holdout. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
+      },
+      "metrics": [
+        {
+          "region": "holdout:HG001",
+          "sample": "HG001",
+          "engine": "rust",
+          "variant_type": "SNP",
+          "precision": 0.979758,
+          "recall": 0.990461,
+          "f1": 0.985081
+        },
+        {
+          "region": "holdout:HG001",
+          "sample": "HG001",
+          "engine": "rust",
+          "variant_type": "INDEL",
+          "precision": 0.981197,
+          "recall": 0.980342,
+          "f1": 0.98077
+        },
+        {
+          "region": "holdout:HG001",
+          "sample": "HG001",
+          "engine": "java",
+          "variant_type": "SNP",
+          "precision": 0.979758,
+          "recall": 0.990461,
+          "f1": 0.985081
+        },
+        {
+          "region": "holdout:HG001",
+          "sample": "HG001",
+          "engine": "java",
+          "variant_type": "INDEL",
+          "precision": 0.981197,
+          "recall": 0.980342,
+          "f1": 0.98077
+        }
+      ]
     }
   ]
 }
