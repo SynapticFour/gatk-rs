@@ -120,6 +120,8 @@ impl<T: Num> Context<T> {
             initial_constant,
         };
         // initializeMatchToMatchProb.
+        // GKL `Context.h` uses this truncated 1/ln(10), not LOG10_E; the tables must match it.
+        #[allow(clippy::approx_constant)]
         const INV_LN10: f64 = 0.434294;
         let mut mm = vec![T::ZERO; MM_TABLE_SIZE];
         let mut offset = 0usize;
