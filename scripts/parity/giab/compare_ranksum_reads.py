@@ -63,6 +63,8 @@ def main():
     ap.add_argument("--fixture", default="")
     ap.add_argument("--sites", default="", help="only these contig:pos sites")
     ap.add_argument("--max-reads", type=int, default=12)
+    ap.add_argument("--all", action="store_true",
+                    help="also list sites whose differences never reach a rank-sum list")
     a = ap.parse_args()
     java, rust = load(a.java), load(a.rust)
     want = {s for s in a.sites.split(",") if s}
@@ -92,14 +94,15 @@ def main():
             print(f"{tag}{site}: only in {side} dump ({len(j) or len(r)} reads)")
             n_diff_sites += 1
             continue
-        if lines:
+        reach = sum(1 for nr, _ in lines if not nr)
+        if lines and (reach or a.all):
             n_diff_sites += 1
-            reach = sum(1 for nr, _ in lines if not nr)
             print(f"{tag}{site}: {len(lines)} read(s) differ, {reach} reach a rank-sum list "
                   f"(java {len(j)} reads, rust {len(r)} reads)")
             for _, l in sorted(lines)[: a.max_reads]:
                 print(l)
-    print(f"{tag}rank-sum read compare: {len(all_sites)} sites, {n_diff_sites} with differences")
+    print(f"{tag}rank-sum read compare: {len(all_sites)} sites, {n_diff_sites} with differences"
+          f"{'' if a.all else ' that reach a rank-sum list'}")
 
 
 if __name__ == "__main__":
