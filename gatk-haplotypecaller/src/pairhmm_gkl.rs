@@ -257,6 +257,243 @@ fn compute_full_prob<T: Num>(
     sum_m + sum_x
 }
 
+const LANES: usize = 8;
+
+/// [`compute_full_prob`] in float for up to [`LANES`] haplotypes at once, one per lane. Every
+/// lane evaluates the same per-cell expression in the same operand order, so each lane is
+/// bit-identical to the scalar kernel. Columns past a lane's own haplotype length are computed
+/// but never feed smaller columns (all dependencies point to larger `c`) and are not summed.
+#[inline(always)]
+fn compute_full_prob_f32_lanes(
+    ctx: &Context<f32>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    haps: &[&[u8]],
+) -> [f32; LANES] {
+    debug_assert!(!haps.is_empty() && haps.len() <= LANES);
+    let rows = read.len();
+    let mut lens = [0usize; LANES];
+    for (l, h) in haps.iter().enumerate() {
+        lens[l] = h.len();
+    }
+    let cols = lens.iter().copied().max().unwrap_or(0);
+    // Hap codes per column, per lane (padding never matches anything but is unused).
+    let mut codes = vec![[0u8; LANES]; cols + 1];
+    for (l, h) in haps.iter().enumerate() {
+        for (c, &b) in h.iter().enumerate() {
+            codes[c + 1][l] = base_code(b);
+        }
+    }
+    let mut init_y = [0f32; LANES];
+    for l in 0..LANES {
+        init_y[l] = if lens[l] > 0 {
+            ctx.initial_constant / (lens[l] as f32)
+        } else {
+            0.0
+        };
+    }
+    let z = [0f32; LANES];
+    let mut m_prev = vec![z; cols + 1];
+    let mut x_prev = vec![z; cols + 1];
+    let mut y_prev = vec![init_y; cols + 1];
+    let mut m_cur = vec![z; cols + 1];
+    let mut x_cur = vec![z; cols + 1];
+    let mut y_cur = vec![z; cols + 1];
+    for r in 0..rows {
+        let i = (ins[r] & 127) as usize;
+        let d = (del[r] & 127) as usize;
+        let c = (gcp[r] & 127) as usize;
+        let p_mm = ctx.mm_prob(i, d);
+        let p_gapm = 1.0f32 - ctx.ph2pr[c];
+        let p_mx = ctx.ph2pr[i];
+        let p_xx = ctx.ph2pr[c];
+        let p_my = ctx.ph2pr[d];
+        let p_yy = ctx.ph2pr[c];
+        let distm_raw = ctx.ph2pr[(quals[r] & 127) as usize];
+        let one_minus_distm = 1.0f32 - distm_raw;
+        let distm = distm_raw / 3.0f32;
+        let rc = base_code(read[r]);
+        m_cur[0] = z;
+        x_cur[0] = z;
+        y_cur[0] = z;
+        for col in 1..=cols {
+            let hc = codes[col];
+            let (mp, xp, yp) = (m_prev[col - 1], x_prev[col - 1], y_prev[col - 1]);
+            let (mu, xu) = (m_prev[col], x_prev[col]);
+            let (ml, yl) = (m_cur[col - 1], y_cur[col - 1]);
+            let mut mo = z;
+            let mut xo = z;
+            let mut yo = z;
+            for l in 0..LANES {
+                let is_match = rc == hc[l] || rc == AMBIG_CHAR || hc[l] == AMBIG_CHAR;
+                let dist = if is_match { one_minus_distm } else { distm };
+                mo[l] = (((mp[l] * p_mm) + (xp[l] * p_gapm)) + (yp[l] * p_gapm)) * dist;
+                xo[l] = (mu[l] * p_mx) + (xu[l] * p_xx);
+                yo[l] = (ml[l] * p_my) + (yl[l] * p_yy);
+            }
+            m_cur[col] = mo;
+            x_cur[col] = xo;
+            y_cur[col] = yo;
+        }
+        std::mem::swap(&mut m_prev, &mut m_cur);
+        std::mem::swap(&mut x_prev, &mut x_cur);
+        std::mem::swap(&mut y_prev, &mut y_cur);
+    }
+    let mut sum_m = z;
+    let mut sum_x = z;
+    for col in 1..=cols {
+        for l in 0..LANES {
+            if col <= lens[l] {
+                sum_m[l] += m_prev[col][l];
+                sum_x[l] += x_prev[col][l];
+            }
+        }
+    }
+    let mut out = z;
+    for l in 0..LANES {
+        out[l] = sum_m[l] + sum_x[l];
+    }
+    out
+}
+
+/// AVX version of [`compute_full_prob_f32_lanes`]: the same IEEE single-precision mul/add
+/// sequence per lane (`_mm256_mul_ps` / `_mm256_add_ps`, no FMA), with the match test
+/// precomputed as one lane mask per (read base code, column).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx")]
+unsafe fn compute_full_prob_f32_lanes_avx(
+    ctx: &Context<f32>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    haps: &[&[u8]],
+) -> [f32; LANES] {
+    use std::arch::x86_64::*;
+    let rows = read.len();
+    let mut lens = [0usize; LANES];
+    for (l, h) in haps.iter().enumerate() {
+        lens[l] = h.len();
+    }
+    let cols = lens.iter().copied().max().unwrap_or(0);
+    let stride = cols + 1;
+    let mut mask_bits = vec![[0u32; LANES]; 5 * stride];
+    for (l, h) in haps.iter().enumerate() {
+        for (c, &b) in h.iter().enumerate() {
+            let hc = base_code(b);
+            for code in 0..5u8 {
+                if code == hc || code == AMBIG_CHAR || hc == AMBIG_CHAR {
+                    mask_bits[code as usize * stride + c + 1][l] = u32::MAX;
+                }
+            }
+        }
+    }
+    let masks: Vec<__m256> = mask_bits
+        .iter()
+        .map(|m| _mm256_castsi256_ps(_mm256_loadu_si256(m.as_ptr() as *const __m256i)))
+        .collect();
+    let mut init_y = [0f32; LANES];
+    for l in 0..LANES {
+        if lens[l] > 0 {
+            init_y[l] = ctx.initial_constant / (lens[l] as f32);
+        }
+    }
+    let z = _mm256_setzero_ps();
+    let mut m_prev = vec![z; stride];
+    let mut x_prev = vec![z; stride];
+    let mut y_prev = vec![_mm256_loadu_ps(init_y.as_ptr()); stride];
+    let mut m_cur = vec![z; stride];
+    let mut x_cur = vec![z; stride];
+    let mut y_cur = vec![z; stride];
+    for r in 0..rows {
+        let i = (ins[r] & 127) as usize;
+        let d = (del[r] & 127) as usize;
+        let c = (gcp[r] & 127) as usize;
+        let p_mm = _mm256_set1_ps(ctx.mm_prob(i, d));
+        let p_gapm = _mm256_set1_ps(1.0f32 - ctx.ph2pr[c]);
+        let p_mx = _mm256_set1_ps(ctx.ph2pr[i]);
+        let p_xx = _mm256_set1_ps(ctx.ph2pr[c]);
+        let p_my = _mm256_set1_ps(ctx.ph2pr[d]);
+        let p_yy = _mm256_set1_ps(ctx.ph2pr[c]);
+        let distm_raw = ctx.ph2pr[(quals[r] & 127) as usize];
+        let v_match = _mm256_set1_ps(1.0f32 - distm_raw);
+        let v_mismatch = _mm256_set1_ps(distm_raw / 3.0f32);
+        let row_masks = &masks[base_code(read[r]) as usize * stride..][..stride];
+        m_cur[0] = z;
+        x_cur[0] = z;
+        y_cur[0] = z;
+        for col in 1..=cols {
+            let dist = _mm256_blendv_ps(v_mismatch, v_match, row_masks[col]);
+            m_cur[col] = _mm256_mul_ps(
+                _mm256_add_ps(
+                    _mm256_add_ps(
+                        _mm256_mul_ps(m_prev[col - 1], p_mm),
+                        _mm256_mul_ps(x_prev[col - 1], p_gapm),
+                    ),
+                    _mm256_mul_ps(y_prev[col - 1], p_gapm),
+                ),
+                dist,
+            );
+            x_cur[col] = _mm256_add_ps(
+                _mm256_mul_ps(m_prev[col], p_mx),
+                _mm256_mul_ps(x_prev[col], p_xx),
+            );
+            y_cur[col] = _mm256_add_ps(
+                _mm256_mul_ps(m_cur[col - 1], p_my),
+                _mm256_mul_ps(y_cur[col - 1], p_yy),
+            );
+        }
+        std::mem::swap(&mut m_prev, &mut m_cur);
+        std::mem::swap(&mut x_prev, &mut x_cur);
+        std::mem::swap(&mut y_prev, &mut y_cur);
+    }
+    // Per-lane sums over that lane's own columns, ascending, as in the kernel.
+    let mut sum_m = [0f32; LANES];
+    let mut sum_x = [0f32; LANES];
+    let mut mbuf = [0f32; LANES];
+    let mut xbuf = [0f32; LANES];
+    for col in 1..=cols {
+        _mm256_storeu_ps(mbuf.as_mut_ptr(), m_prev[col]);
+        _mm256_storeu_ps(xbuf.as_mut_ptr(), x_prev[col]);
+        for l in 0..LANES {
+            if col <= lens[l] {
+                sum_m[l] += mbuf[l];
+                sum_x[l] += xbuf[l];
+            }
+        }
+    }
+    let mut out = [0f32; LANES];
+    for l in 0..LANES {
+        out[l] = sum_m[l] + sum_x[l];
+    }
+    out
+}
+
+fn float_lanes(
+    ctx: &Context<f32>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    haps: &[&[u8]],
+) -> [f32; LANES] {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_x86_feature_detected!("avx") {
+            // SAFETY: AVX is available on this CPU (checked above).
+            return unsafe {
+                compute_full_prob_f32_lanes_avx(ctx, read, quals, ins, del, gcp, haps)
+            };
+        }
+    }
+    compute_full_prob_f32_lanes(ctx, read, quals, ins, del, gcp, haps)
+}
+
 /// `computeLikelihoodsNative` for one read: log10 likelihood per haplotype.
 pub fn score_haps_gkl(
     read_bases: &[u8],
@@ -268,21 +505,36 @@ pub fn score_haps_gkl(
 ) -> Vec<f64> {
     let fctx = float_context();
     let log10_init_f = fctx.initial_constant.log10();
-    haplotypes
-        .iter()
-        .map(|hap| {
-            if read_bases.is_empty() || hap.is_empty() {
-                return 0.0;
-            }
-            let rf = compute_full_prob(
+    // Float pass, LANES haplotypes at a time (empty inputs score 0 as before).
+    let mut float_results = vec![0f32; haplotypes.len()];
+    if !read_bases.is_empty() {
+        let idx: Vec<usize> = (0..haplotypes.len())
+            .filter(|&h| !haplotypes[h].is_empty())
+            .collect();
+        for chunk in idx.chunks(LANES) {
+            let haps: Vec<&[u8]> = chunk.iter().map(|&h| haplotypes[h]).collect();
+            let lanes = float_lanes(
                 fctx,
                 read_bases,
                 read_quals,
                 insertion_gop,
                 deletion_gop,
                 overall_gcp,
-                hap,
+                &haps,
             );
+            for (k, &h) in chunk.iter().enumerate() {
+                float_results[h] = lanes[k];
+            }
+        }
+    }
+    haplotypes
+        .iter()
+        .enumerate()
+        .map(|(h, hap)| {
+            if read_bases.is_empty() || hap.is_empty() {
+                return 0.0;
+            }
+            let rf = float_results[h];
             if rf < MIN_ACCEPTED {
                 let dctx = double_context();
                 let rd = compute_full_prob(
@@ -323,6 +575,42 @@ mod tests {
         assert_eq!(s[0].to_bits(), s[1].to_bits());
         // Sanity: a perfect match scores near log10(1/haplen) + per-base match terms.
         assert!(s[0] < 0.0 && s[0] > -5.0, "{}", s[0]);
+    }
+
+    #[test]
+    fn lanes_are_bit_identical_to_scalar() {
+        // Pseudo-random reads/haplotypes of different lengths, including N and other bytes.
+        let mut seed = 12345u64;
+        let mut rnd = |m: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        let alphabet = b"ACGTNACGTRACGT";
+        for _ in 0..20 {
+            let rl = 5 + rnd(60) as usize;
+            let read: Vec<u8> = (0..rl).map(|_| alphabet[rnd(14) as usize]).collect();
+            let quals: Vec<u8> = (0..rl).map(|_| 2 + rnd(40) as u8).collect();
+            let ins: Vec<u8> = (0..rl).map(|_| 30 + rnd(20) as u8).collect();
+            let del: Vec<u8> = (0..rl).map(|_| 30 + rnd(20) as u8).collect();
+            let gcp: Vec<u8> = (0..rl).map(|_| 10).collect();
+            let haps: Vec<Vec<u8>> = (0..11)
+                .map(|_| {
+                    let hl = 1 + rnd(90) as usize;
+                    (0..hl).map(|_| alphabet[rnd(14) as usize]).collect()
+                })
+                .collect();
+            let refs: Vec<&[u8]> = haps.iter().map(|h| h.as_slice()).collect();
+            let fctx = float_context();
+            for chunk in refs.chunks(LANES) {
+                let lanes = float_lanes(fctx, &read, &quals, &ins, &del, &gcp, chunk);
+                for (k, h) in chunk.iter().enumerate() {
+                    let scalar = compute_full_prob(fctx, &read, &quals, &ins, &del, &gcp, h);
+                    assert_eq!(lanes[k].to_bits(), scalar.to_bits());
+                }
+            }
+        }
     }
 
     #[test]
