@@ -64,10 +64,21 @@ def main():
     ap.add_argument("--sites", default="", help="only these contig:pos sites")
     ap.add_argument("--max-reads", type=int, default=12)
     ap.add_argument("--max-sites", type=int, default=10, help="sites printed per fixture")
+    ap.add_argument("--rust-gtdebug", help="rust.gtdebug.txt: print the realignment steps of reads whose cigar differs")
     ap.add_argument("--all", action="store_true",
                     help="also list sites whose differences never reach a rank-sum list")
     a = ap.parse_args()
     java, rust = load(a.java), load(a.rust)
+    realign_steps = defaultdict(list)
+    if a.rust_gtdebug:
+        try:
+            for line in open(a.rust_gtdebug):
+                if line.startswith("rust-realign-cigar "):
+                    _, key, rest = line.rstrip("\n").split(" ", 2)
+                    realign_steps[key].append(rest)
+        except FileNotFoundError:
+            pass
+    recigar = set()
     want = {s for s in a.sites.split(",") if s}
     all_sites = sorted(set(java) | set(rust), key=lambda s: (s.split(":")[0], int(s.split(":")[1])))
     tag = f"{a.fixture}: " if a.fixture else ""
@@ -88,6 +99,8 @@ def main():
                 what = f"java-only {jr['class']} inf={jr['informative']} rp={jr['readpos']} bq={jr['baseq']}"
             else:
                 diffs = [f"{f} java={jr[f]} rust={rr[f]}" for f in FIELDS if jr[f] != rr[f]]
+                if jr["cigar"] != rr["cigar"]:
+                    recigar.add((f"{key[0]}/{key[1]}", jr["cigar"], rr["cigar"]))
                 what = "; ".join(diffs)
             lines.append((not reaches, f"    {'*' if reaches else ' '} {key[0]}/{key[1]}: {what}"))
         if not java.get(site) or not rust.get(site):
@@ -105,6 +118,10 @@ def main():
                   f"(java {len(j)} reads, rust {len(r)} reads)")
             for _, l in sorted(lines)[: a.max_reads]:
                 print(l)
+    for read, jc, rc in sorted(recigar)[:10]:
+        print(f"{tag}realigned cigar java {jc} rust {rc} for {read}")
+        for st in list(dict.fromkeys(realign_steps.get(read, [])))[:4]:
+            print(f"    rust steps: {st}")
     print(f"{tag}rank-sum read compare: {len(all_sites)} sites, {n_diff_sites} with differences"
           f"{'' if a.all else ' that reach a rank-sum list'}")
 

@@ -191,6 +191,19 @@ pub(crate) fn realign_choice(qname: &[u8], best: usize, tied: &[String]) {
     PENDING.with(|p| p.borrow_mut().push_str(&line));
 }
 
+/// The steps of one read's realignment (`createReadAlignedToRef`): read→haplotype SW cigar,
+/// read→ref cigar before and after `leftAlignIndels`, and the last reference / read bases.
+pub(crate) fn realign_cigars(qname: &[u8], flags: u16, steps: &str) {
+    if !enabled() {
+        return;
+    }
+    let line = format!(
+        "rust-realign-cigar {}/{flags} {steps}\n",
+        String::from_utf8_lossy(qname)
+    );
+    PENDING.with(|p| p.borrow_mut().push_str(&line));
+}
+
 pub(crate) fn trimmed_haplotypes(haps: &[crate::haplotype::Haplotype]) {
     if !enabled() {
         return;

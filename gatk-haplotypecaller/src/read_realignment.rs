@@ -392,6 +392,27 @@ fn create_read_aligned_to_ref_cached(
     );
     read_start_on_ref_1based =
         read_start_on_ref_1based.saturating_add(left.leading_deletions_removed as u64);
+    if crate::genotyper_debug::enabled() {
+        let ref_end = (read_start_on_ref_hap + read_to_ref.reference_length()).min(ref_bases.len());
+        let tail = |b: &[u8], end: usize| {
+            String::from_utf8_lossy(&b[end.saturating_sub(6)..end.min(b.len())]).into_owned()
+        };
+        crate::genotyper_debug::realign_cigars(
+            rec.qname(),
+            rec.flags(),
+            &format!(
+                "hap={} sw_offset={read_start_hap} sw={} hap_to_ref={} r2r={} left={} ref_start={read_start_on_ref_hap} ref_len={} ref_tail={} read_tail={}",
+                best_hap.bases.len(),
+                read_to_hap_cigar.to_gatk_string(),
+                hap_to_ref.to_gatk_string(),
+                read_to_ref.to_gatk_string(),
+                left.cigar.to_gatk_string(),
+                ref_bases.len(),
+                tail(ref_bases, ref_end),
+                tail(&clipped_bases, clipped_bases.len()),
+            ),
+        );
+    }
 
     let hap_ref_start_1based = reference_start_1based.saturating_add(hap_offset as u64);
     if original_ref_start_1based < hap_ref_start_1based

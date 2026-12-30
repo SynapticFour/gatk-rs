@@ -209,7 +209,7 @@ jobs:
             bash scripts/parity/run_hc_full_parity_java_dump.sh ranksum-annotation-call "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
               > "${d}/java_ranksum.txt" 2> "${d}/java_ranksum.log" || { echo "java ranksum dump failed: ${fx}"; tail -n 5 "${d}/java_ranksum.log"; }
             python3 scripts/parity/giab/compare_ranksum_reads.py --java "${d}/java_ranksum.txt" \
-              --rust "${d}/rust_ranksum.tsv" --fixture "${fx}" \
+              --rust "${d}/rust_ranksum.tsv" --fixture "${fx}" --rust-gtdebug "${d}/rust.gtdebug.txt" \
               >> fixtures/ranksum_reads.txt || echo "ranksum read compare failed: ${fx}"
             # Shared-RNG state before each active region's callRegion, Java vs gatk-rs.
             bash scripts/parity/run_hc_full_parity_java_dump.sh rng-checkpoints "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
