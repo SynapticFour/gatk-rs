@@ -44,6 +44,10 @@ on:
         description: "Run both engines on the fixtures with -ERC GVCF (for a gvcf run)"
         type: boolean
         default: false
+      ladder_interval:
+        description: "Run the stage ladder on this interval instead of the whole fixture (e.g. one assembly region)"
+        required: false
+        default: ""
       print_sites:
         description: "Comma-separated contig:pos; print both engines' AD allele lists and genotyper debug there"
         required: false
@@ -208,6 +212,7 @@ jobs:
           AD_READS: ${{ inputs.ad_reads }}
           STAGE_LADDER: ${{ inputs.stage_ladder }}
           ERC: ${{ inputs.erc }}
+          LADDER_INTERVAL: ${{ inputs.ladder_interval }}
         run: |
           set -euo pipefail
           case "${SAMPLE}" in
@@ -315,7 +320,7 @@ jobs:
               --java-pk "${d}/java_pk.txt" \
               >> fixtures/genotyper_debug.txt || echo "genotyper debug compare failed: ${fx}"
             if [[ "${STAGE_LADDER}" == "true" ]]; then
-              bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${region}" \
+              bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${LADDER_INTERVAL:-${region}}" \
                 "${PWD}/target/release/examples/hc_full_parity_gate_dump" "${core}" >> fixtures/stage_ladder.tsv \
                 || echo "stage ladder failed: ${fx}"
             fi
