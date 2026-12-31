@@ -241,6 +241,66 @@ enum Tool {
         preset: Option<String>,
     },
 
+    /// First BQSR pass: build the recalibration table (GATK BaseRecalibrator, default arguments).
+    #[command(visible_alias = "BaseRecalibrator")]
+    BaseRecalibrator {
+        /// Reference genome FASTA (GATK: `-R`)
+        #[arg(short = 'R', long)]
+        reference: String,
+
+        /// Input BAM (GATK: `-I`)
+        #[arg(short = 'I', long)]
+        input: String,
+
+        /// Known sites of variation, VCF (repeatable; GATK: `--known-sites`)
+        #[arg(long = "known-sites", required = true)]
+        known_sites: Vec<String>,
+
+        /// Output recalibration table (GATK: `-O`)
+        #[arg(short = 'O', long)]
+        output: String,
+
+        /// Use the qualities of the OQ tag (GATK: `--use-original-qualities` / `-OQ`)
+        #[arg(long = "use-original-qualities", visible_alias = "OQ")]
+        use_original_qualities: bool,
+    },
+
+    /// Second BQSR pass: rewrite base qualities with a recalibration table (GATK ApplyBQSR).
+    #[command(visible_alias = "ApplyBQSR")]
+    ApplyBqsr {
+        /// Reference (accepted for GATK familiarity; not needed)
+        #[arg(short = 'R', long)]
+        reference: Option<String>,
+
+        /// Input BAM (GATK: `-I`)
+        #[arg(short = 'I', long)]
+        input: String,
+
+        /// Recalibration table from BaseRecalibrator (GATK: `--bqsr-recal-file` / `-bqsr`)
+        #[arg(long = "bqsr-recal-file", visible_alias = "bqsr")]
+        bqsr_recal_file: String,
+
+        /// Output BAM (GATK: `-O`)
+        #[arg(short = 'O', long)]
+        output: String,
+
+        /// Static quantization levels (repeatable; GATK: `--static-quantized-quals`)
+        #[arg(long = "static-quantized-quals")]
+        static_quantized_quals: Vec<u8>,
+
+        /// Round down to the nearest static level (GATK: `--round-down-quantized`)
+        #[arg(long = "round-down-quantized")]
+        round_down_quantized: bool,
+
+        /// Use the qualities of the OQ tag (GATK: `--use-original-qualities` / `-OQ`)
+        #[arg(long = "use-original-qualities", visible_alias = "OQ")]
+        use_original_qualities: bool,
+
+        /// Keep the original qualities in the OQ tag (GATK: `--emit-original-quals`)
+        #[arg(long = "emit-original-quals")]
+        emit_original_quals: bool,
+    },
+
     /// Joint-genotype a multi-sample gVCF into a final cohort VCF.
     /// Uses cohort allele-frequency EM over sample PLs (GATK GenotypeGVCFs).
     #[command(visible_alias = "GenotypeGVCFs")]
@@ -675,6 +735,55 @@ gatk-rs is a native Rust binary and does not start a JVM \
                 Ok(())
             }
 
+            Tool::BaseRecalibrator {
+                reference,
+                input,
+                known_sites,
+                output,
+                use_original_qualities,
+            } => {
+                info!("Starting BaseRecalibrator");
+                let ks: Vec<PathBuf> = known_sites.iter().map(PathBuf::from).collect();
+                gatk_haplotypecaller::bqsr::run_base_recalibrator(
+                    &gatk_haplotypecaller::bqsr::BaseRecalibratorArgs {
+                        input: &PathBuf::from(input),
+                        reference: &PathBuf::from(reference),
+                        known_sites: ks.iter().map(PathBuf::as_path).collect(),
+                        output: &PathBuf::from(output),
+                        use_original_qualities,
+                    },
+                )
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                Ok(())
+            }
+
+            Tool::ApplyBqsr {
+                reference: _,
+                input,
+                bqsr_recal_file,
+                output,
+                static_quantized_quals,
+                round_down_quantized,
+                use_original_qualities,
+                emit_original_quals,
+            } => {
+                info!("Starting ApplyBQSR");
+                gatk_haplotypecaller::bqsr::run_apply_bqsr(
+                    &gatk_haplotypecaller::bqsr::ApplyBqsrArgs {
+                        input: &PathBuf::from(input),
+                        bqsr_recal_file: &PathBuf::from(bqsr_recal_file),
+                        output: &PathBuf::from(output),
+                        static_quantized_quals,
+                        round_down_quantized,
+                        use_original_qualities,
+                        emit_original_quals,
+                        command_line: std::env::args().collect::<Vec<_>>().join(" "),
+                    },
+                )
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+                Ok(())
+            }
+
             Tool::DumpSmoothedActivity {
                 reference,
                 input,
@@ -778,12 +887,14 @@ gatk-rs is a native Rust binary and does not start a JVM \
                 println!(
                     "  VariantFiltration     - Hard-filter variants (GATK expressions; not VQSR)"
                 );
+                println!("  BaseRecalibrator      - Build the BQSR recalibration table");
+                println!("  ApplyBQSR             - Recalibrate base qualities with a BQSR table");
                 println!(
                     "  DumpSmoothedActivity  - Per-base smoothed activity TSV (parity / analysis)"
                 );
                 println!();
-                println!("Out of scope by design (see docs/adr/0001-scope-boundary.md):");
-                println!("  BQSR, VQSR, Mutect2, gCNV/SV, Funcotator — not planned; do not expect stubs.");
+                println!("Out of scope by design (see docs/adr/0003-germline-pipeline-scope.md):");
+                println!("  VQSR, gCNV/SV, Funcotator; MarkDuplicates and file utilities (use samtools/bcftools).");
                 println!();
                 println!("Experimental utilities (hidden from --help; prefer samtools/bcftools):");
                 println!("  PrintReads, FilterReads, CountBasesInReference, CountReadsInRegion,");
