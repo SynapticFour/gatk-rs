@@ -448,7 +448,11 @@ mod tests {
             score: -100.0,
             path: PathState::new(0),
         };
-        assert!(finite > nan, "NaN must not occupy the BinaryHeap head");
+        // `Double.compare` ranks NaN above every number, so Java's queue polls it first.
+        assert!(
+            nan > finite,
+            "NaN is polled first, as in Java's PriorityQueue"
+        );
     }
 
     #[test]
