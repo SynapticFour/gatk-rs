@@ -7,8 +7,7 @@
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::engine::CallRegionOutcome;
 use crate::genotyping::{
-    best_pl_index, biallelic_genotype_index_from_pl, canonicalize_format_keys,
-    diploid_genotype_alleles_from_pl_index,
+    best_pl_index, biallelic_genotype_index_from_pl, diploid_genotype_alleles_from_pl_index,
 };
 
 fn vcf_emit_key(
@@ -438,12 +437,11 @@ fn build_record_inner(
     ann: &HcVariantSiteAnnotations,
     hom_ref: bool,
 ) -> GatkResult<VcfRecord> {
-    let format_keys = canonicalize_format_keys(
-        &["GT", "AD", "DP", "GQ", "PL"]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect::<Vec<_>>(),
-    );
+    // The VCF writer orders FORMAT keys like htsjdk (`GT`, then sorted).
+    let format_keys: Vec<String> = ["GT", "AD", "DP", "GQ", "PL"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
     let filter = if hom_ref {
         vec![".".to_string()]
     } else {

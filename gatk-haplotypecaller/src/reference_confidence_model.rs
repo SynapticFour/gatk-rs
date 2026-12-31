@@ -635,7 +635,7 @@ impl HomRefBlock {
         } else {
             (f64::from(v[n / 2 - 1]) + f64::from(v[n / 2])) / 2.0
         };
-        (m + 0.5).floor() as i32
+        crate::java_math::round(m) as i32
     }
 }
 

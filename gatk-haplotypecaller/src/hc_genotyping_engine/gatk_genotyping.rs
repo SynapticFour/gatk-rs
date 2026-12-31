@@ -527,7 +527,10 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
             *slot = log10_sum_log10(&v).min(0.0);
         }
     }
-    let mle_counts = counts.iter().map(|c| (c + 0.5).floor() as i32).collect();
+    let mle_counts = counts
+        .iter()
+        .map(|&c| crate::java_math::round(c) as i32)
+        .collect();
     AfResult {
         log10_p_no_variant,
         mle_counts,

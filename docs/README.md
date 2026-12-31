@@ -19,6 +19,7 @@ Notes under `parity/` are 6R/7R investigation records and k-best policy. They ar
 |----------|------------|
 | [PILOT_GUIDE.md](PILOT_GUIDE.md) | Pilot guide — verify gatk-rs on your own data |
 | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) | Release checklist |
+| [VALIDATION_PLAN.md](VALIDATION_PLAN.md) | Validation plan: GRCh38, HG002–HG004, WES, whole genome, Google Cloud cost estimate |
 | [ci/PERF_BENCHMARK_HOST.md](ci/PERF_BENCHMARK_HOST.md) | Dedicated performance-benchmark host |
 | [perf/AIR_M4_GIAB_RECIPE.md](perf/AIR_M4_GIAB_RECIPE.md) | Air M4 16 GB GIAB recipe (memory + disk) |
 | [perf/BEAT_JAVA_WALL_NEXT.md](perf/BEAT_JAVA_WALL_NEXT.md) | Beat Java wall — hard look (phase6→10 + ledger tip) |
@@ -92,5 +93,6 @@ Notes under `parity/` are 6R/7R investigation records and k-best policy. They ar
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Architecture |
 | [adr/0001-scope-boundary.md](adr/0001-scope-boundary.md) | ADR 0001: Scope boundary — germline short-variant workflow, not a full GATK4 port |
 | [adr/0002-remove-gatk-tools.md](adr/0002-remove-gatk-tools.md) | ADR 0002: Remove the `gatk-tools` stub crate |
+| [adr/0003-germline-pipeline-scope.md](adr/0003-germline-pipeline-scope.md) | ADR 0003: Germline short-variant pipeline (BQSR, joint calling), then Mutect2 |
 
 Files outside `docs/` that the same reading needs: [CHANGELOG.md](../CHANGELOG.md), [SECURITY.md](../SECURITY.md), [CONTRIBUTING.md](../CONTRIBUTING.md), [LICENSE](../LICENSE), [NOTICE.md](../NOTICE.md), [CITATION.cff](../CITATION.cff).
