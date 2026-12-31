@@ -383,11 +383,20 @@ fn build_report(
 
 /// The tables of a recalibration report, keyed by read-group name.
 pub struct RecalibrationReport {
-    read_group: HashMap<String, RecalDatum>,
-    quality: HashMap<(String, i32), RecalDatum>,
-    context: HashMap<(String, i32, i32), RecalDatum>,
-    cycle: HashMap<(String, i32, i32), RecalDatum>,
+    /// Read-group covariate value → table index.
+    rg_index: HashMap<String, usize>,
+    read_group: HashMap<usize, RecalDatum>,
+    quality: HashMap<(usize, i32), RecalDatum>,
+    context: HashMap<(usize, i32, i32), RecalDatum>,
+    cycle: HashMap<(usize, i32, i32), RecalDatum>,
     pub quantized: Vec<u8>,
+}
+
+impl RecalibrationReport {
+    fn rg(&mut self, name: &str) -> usize {
+        let n = self.rg_index.len();
+        *self.rg_index.entry(name.to_string()).or_insert(n)
+    }
 }
 
 fn col(t: &report::ParsedTable, name: &str) -> Result<usize, String> {
@@ -413,6 +422,7 @@ impl RecalibrationReport {
                 .ok_or_else(|| format!("report has no {n} table"))
         };
         let mut r = RecalibrationReport {
+            rg_index: HashMap::new(),
             read_group: HashMap::new(),
             quality: HashMap::new(),
             context: HashMap::new(),
@@ -438,7 +448,8 @@ impl RecalibrationReport {
         );
         for row in &t0.rows {
             let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, num(&row[est])?);
-            r.read_group.insert(row[rg].clone(), d);
+            let i = r.rg(&row[rg]);
+            r.read_group.insert(i, d);
         }
         let t1 = get("RecalTable1")?;
         let (rg, qs, obs, err) = (
@@ -452,7 +463,8 @@ impl RecalibrationReport {
             // `RecalibrationReport.parseQualityScoreTable`: the estimated quality is the
             // reported quality itself.
             let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, f64::from(q));
-            r.quality.insert((row[rg].clone(), q), d);
+            let i = r.rg(&row[rg]);
+            r.quality.insert((i, q), d);
         }
         let t2 = get("RecalTable2")?;
         let (rg, qs, cv, cn, obs, err) = (
@@ -466,15 +478,14 @@ impl RecalibrationReport {
         for row in &t2.rows {
             let q: i32 = num(&row[qs])?;
             let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, f64::from(q));
+            let i = r.rg(&row[rg]);
             match row[cn].as_str() {
                 "Context" => {
-                    r.context
-                        .insert((row[rg].clone(), q, key_from_context_str(&row[cv])), d);
+                    r.context.insert((i, q, key_from_context_str(&row[cv])), d);
                 }
                 "Cycle" => {
                     let c: i32 = num(&row[cv])?;
-                    r.cycle
-                        .insert((row[rg].clone(), q, key_from_cycle(c, i32::MAX)?), d);
+                    r.cycle.insert((i, q, key_from_cycle(c, i32::MAX)?), d);
                 }
                 other => return Err(format!("unknown covariate {other} in RecalTable2")),
             }
@@ -642,10 +653,19 @@ fn recalibrate_read(
     if n == 0 {
         return Ok(());
     }
-    let Some(rg_datum) = report.read_group.get(cov_id).cloned() else {
+    let Some(&id) = report.rg_index.get(cov_id) else {
         return Ok(());
     };
-    let mut rg_datum = rg_datum;
+    let RecalibrationReport {
+        read_group,
+        quality,
+        context,
+        cycle,
+        ..
+    } = report;
+    let Some(rg_datum) = read_group.get_mut(&id) else {
+        return Ok(());
+    };
     let keys = covariates::compute_keys(rec, 0, cov_args)?;
     let mut quals = rec.qual().to_vec();
     let epsilon = rg_datum.estimated_q_reported();
@@ -655,24 +675,20 @@ fn recalibrate_read(
         }
         let k = keys[offset];
         let q = k[1];
-        let id = cov_id.to_string();
-        let mut qs = report.quality.get(&(id.clone(), q)).cloned();
-        let mut ctx = if k[2] >= 0 {
-            report.context.get(&(id.clone(), q, k[2])).cloned()
+        // The datums live in the tables and cache their empirical quality on first use, as
+        // Java's `RecalDatum.getEmpiricalQuality(prior)` does.
+        let qs = quality.get_mut(&(id, q));
+        let ctx = if k[2] >= 0 {
+            context.get_mut(&(id, q, k[2]))
         } else {
             None
         };
-        let mut cyc = if k[3] >= 0 {
-            report.cycle.get(&(id, q, k[3])).cloned()
+        let cyc = if k[3] >= 0 {
+            cycle.get_mut(&(id, q, k[3]))
         } else {
             None
         };
-        let d = hierarchical_estimate(
-            epsilon,
-            &mut rg_datum,
-            qs.as_mut(),
-            [ctx.as_mut(), cyc.as_mut()],
-        );
+        let d = hierarchical_estimate(epsilon, rg_datum, qs, [ctx, cyc]);
         // `getRecalibratedQual`: `boundQual(fastRound(d), MAX_RECALIBRATED_Q_SCORE)`.
         let rounded = if d > 0.0 {
             (d + 0.5) as i32
