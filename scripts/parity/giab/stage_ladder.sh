@@ -112,7 +112,26 @@ for entry in "${stages[@]}"; do
       # shown above), to see where one side's alt haplotypes are lost.
       grep -vE $'^[0-9]+\t' "${out}/java_${stage}.tsv" | sed 's/^/J /' | head -n 8
       grep -vE $'^[0-9]+\t' "${out}/rust_${stage}.tsv" | sed 's/^/R /' | head -n 8
-      sed 's/^/P /' "${out}/java_assembly-region-kmer-probe.tsv" 2>/dev/null | cut -c1-240 | head -n 24; } >&2
+      sed 's/^/P /' "${out}/java_assembly-region-kmer-probe.tsv" 2>/dev/null | cut -c1-240 | head -n 24
+      # Rank, score and sequence id on both sides (the sequences are too long for the log).
+      python3 - "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" <<'PY'
+import hashlib, sys
+def load(p):
+    rows = []
+    for line in open(p):
+        f = line.rstrip("\n").split("\t")
+        if len(f) >= 3 and f[0].isdigit():
+            rows.append((int(f[0]), f[1], f[2], f[3] if len(f) > 3 else ""))
+    return rows
+j, r = load(sys.argv[1]), load(sys.argv[2])
+jr = {s: k for k, s, _, _ in j}
+rr = {s: k for k, s, _, _ in r}
+print("S side rank score is_ref id other_rank")
+for side, rows, other in (("J", j, rr), ("R", r, jr)):
+    for k, s, sc, ref in rows:
+        print("S", side, k, sc, ref, hashlib.md5(s.encode()).hexdigest()[:8], other.get(s, "-"))
+PY
+    } >&2
   fi
   if [[ "${status}" == error ]]; then
     { echo "--- ${fx}: ${stage} dump failed ---"; for e in "${out}/java_${stage}.err" "${out}/rust_${stage}.err"; do echo "${e##*/}:"; { grep -m 3 -E 'Exception|Error|error' "${e}" || tail -n 3 "${e}"; } | cut -c1-240; done; } >&2
