@@ -67,6 +67,9 @@ for entry in "${stages[@]}"; do
   # The assembly-stages dumps also print one line per dangling-end recovery attempt.
   trace=()
   [[ "${stage}" == assembly-region-assembly-stages-finalize ]] && trace=(env GATK_RS_DANGLING_TRACE=1)
+  # Production k-best haplotypes with their path scores (Rust: written while assembling).
+  [[ "${stage}" == assembly-region-haplotypes ]] && rm -f "${out}/rust_kbest.txt" \
+    && trace=(env "GATK_RS_KBEST_DUMP=${out}/rust_kbest.txt")
   timeout 900 "${trace[@]}" "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
   timeout 900 "${trace[@]}" bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
   jn=$(wc -l < "${out}/java_${stage}.tsv"); rn=$(wc -l < "${out}/rust_${stage}.tsv")
@@ -106,6 +109,11 @@ for entry in "${stages[@]}"; do
     fi
   fi
   if [[ "${status}" == "diff" && "${stage}" == assembly-region-haplotypes ]]; then
+    loc="${GATK_RS_DUMP_REGION_START:-}"
+    [[ -z "${loc}" && "${pairhmm_interval}" =~ :([0-9]+)- ]] && loc=$(( BASH_REMATCH[1] + 150 ))
+    GATK_RS_KBEST_ONLY=1 timeout 900 bash "${java_dump}" seqgraph-kbest-at-loc "${ref}" "${bam}" "${pairhmm_interval}" "${loc}" \
+      > "${out}/java_kbest.txt" 2> "${out}/java_kbest.err" || true
+    python3 "${here}/giab/kbest_compare.py" "${out}/java_kbest.txt" "${out}/rust_kbest.txt" >&2 || true
     { echo "--- ${fx}: haplotypes that only one side has ---"
       python3 "${here}/giab/hap_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --max 8 2>&1 | cut -c1-400
       # Region status lines and the per-k assembly probe (Java side; Rust's matched or is

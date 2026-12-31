@@ -43,7 +43,9 @@ pub fn select_region_for_asm_dump(regions: &[AssemblyRegion]) -> Option<&Assembl
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
     {
-        return regions.iter().find(|r| r.is_active && r.start.get() == want);
+        return regions
+            .iter()
+            .find(|r| r.is_active && r.start.get() == want);
     }
     regions
         .iter()

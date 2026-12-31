@@ -295,6 +295,27 @@ fn assemble_from_ref_and_reads_seq_graph(
             ref_cigar_len,
             &args.haplotype_to_reference_sw,
         )?;
+        if let Ok(dump) = std::env::var("GATK_RS_KBEST_DUMP") {
+            // Diagnostics: production k-best haplotypes per k with their path scores, in the
+            // order they are offered to the result set (`seqgraph-kbest-at-loc` on Java).
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dump)
+            {
+                for (i, h) in batch.iter().enumerate() {
+                    let _ = writeln!(
+                        f,
+                        "kbest\tkmer={kmer}\tidx={i}\tisRef={}\tscore={:?}\tbits={:016x}\tseq={}",
+                        h.is_reference,
+                        h.score,
+                        h.score.to_bits(),
+                        String::from_utf8_lossy(&h.bases)
+                    );
+                }
+            }
+        }
         // Peak-RSS: free SeqGraph before next kmer / PairHMM (clear maps via take).
         let _seq_freed = seq;
         // Keep SW TLS warm across SeqGraph k-mers; released once before PairHMM.

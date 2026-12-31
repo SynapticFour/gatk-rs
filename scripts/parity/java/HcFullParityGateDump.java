@@ -3484,8 +3484,13 @@ public final class HcFullParityGateDump {
                                 + h.getBases().length
                                 + "\tscore="
                                 + formatScore(h.getScore())
+                                + "\tbits="
+                                + String.format("%016x", Double.doubleToRawLongBits(h.getScore()))
                                 + "\tseq="
                                 + new String(h.getBases(), StandardCharsets.US_ASCII));
+            }
+            if (System.getenv("GATK_RS_KBEST_ONLY") != null) {
+                return;
             }
             // assembleReads already finalized the region in place; do not finalize again.
             final byte[] graphRef = covering.getAssemblyRegionReference(refReader, 0);
