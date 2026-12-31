@@ -49,9 +49,14 @@ trait Num:
     fn is_infinite(self) -> bool;
     /// `fastRound` (truncating casts in the context's precision).
     fn fast_round(self) -> i64;
+    /// `self * a + b` with one rounding (the FMA GCC emits in GKL's AVX-512 kernels).
+    fn mul_add(self, a: Self, b: Self) -> Self;
 }
 
 impl Num for f32 {
+    fn mul_add(self, a: Self, b: Self) -> Self {
+        f32::mul_add(self, a, b)
+    }
     const ZERO: Self = 0.0;
     const ONE: Self = 1.0;
     fn from_f64(v: f64) -> Self {
@@ -76,6 +81,9 @@ impl Num for f32 {
 }
 
 impl Num for f64 {
+    fn mul_add(self, a: Self, b: Self) -> Self {
+        f64::mul_add(self, a, b)
+    }
     const ZERO: Self = 0.0;
     const ONE: Self = 1.0;
     fn from_f64(v: f64) -> Self {
@@ -198,7 +206,7 @@ fn base_code(b: u8) -> u8 {
 }
 
 /// `compute_full_prob_*` for one read/haplotype pair: the linear (scaled) sum.
-fn compute_full_prob<T: Num>(
+fn compute_full_prob<T: Num, const FUSED: bool>(
     ctx: &Context<T>,
     read: &[u8],
     quals: &[u8],
@@ -240,11 +248,22 @@ fn compute_full_prob<T: Num>(
             let hc = hap_codes[col - 1];
             let is_match = rc == hc || rc == AMBIG_CHAR || hc == AMBIG_CHAR;
             let dist = if is_match { one_minus_distm } else { distm };
-            m_cur[col] = (((m_prev[col - 1] * p_mm) + (x_prev[col - 1] * p_gapm))
-                + (y_prev[col - 1] * p_gapm))
-                * dist;
-            x_cur[col] = (m_prev[col] * p_mx) + (x_prev[col] * p_xx);
-            y_cur[col] = (m_cur[col - 1] * p_my) + (y_cur[col - 1] * p_yy);
+            if FUSED {
+                // GKL AVX-512 kernels (GCC contracts each `a*b + c*d` into `fma(c, d, a*b)`).
+                let mm = y_prev[col - 1].mul_add(
+                    p_gapm,
+                    x_prev[col - 1].mul_add(p_gapm, m_prev[col - 1] * p_mm),
+                );
+                m_cur[col] = mm * dist;
+                x_cur[col] = x_prev[col].mul_add(p_xx, m_prev[col] * p_mx);
+                y_cur[col] = y_cur[col - 1].mul_add(p_yy, m_cur[col - 1] * p_my);
+            } else {
+                m_cur[col] = (((m_prev[col - 1] * p_mm) + (x_prev[col - 1] * p_gapm))
+                    + (y_prev[col - 1] * p_gapm))
+                    * dist;
+                x_cur[col] = (m_prev[col] * p_mx) + (x_prev[col] * p_xx);
+                y_cur[col] = (m_cur[col - 1] * p_my) + (y_cur[col - 1] * p_yy);
+            }
         }
         std::mem::swap(&mut m_prev, &mut m_cur);
         std::mem::swap(&mut x_prev, &mut x_cur);
@@ -375,6 +394,37 @@ unsafe fn compute_full_prob_f32_lanes_avx(
     gcp: &[u8],
     haps: &[&[u8]],
 ) -> [f32; LANES] {
+    // SAFETY: the caller checked AVX.
+    unsafe { lanes_avx_impl::<false>(ctx, read, quals, ins, del, gcp, haps) }
+}
+
+/// [`compute_full_prob_f32_lanes_avx`] with GKL's AVX-512 cell arithmetic (FMA).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx,fma")]
+unsafe fn compute_full_prob_f32_lanes_avx_fma(
+    ctx: &Context<f32>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    haps: &[&[u8]],
+) -> [f32; LANES] {
+    // SAFETY: the caller checked AVX and FMA.
+    unsafe { lanes_avx_impl::<true>(ctx, read, quals, ins, del, gcp, haps) }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn lanes_avx_impl<const FUSED: bool>(
+    ctx: &Context<f32>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    haps: &[&[u8]],
+) -> [f32; LANES] {
     use std::arch::x86_64::*;
     let rows = read.len();
     let mut lens = [0usize; LANES];
@@ -430,6 +480,18 @@ unsafe fn compute_full_prob_f32_lanes_avx(
         y_cur[0] = z;
         for col in 1..=cols {
             let dist = _mm256_blendv_ps(v_mismatch, v_match, row_masks[col]);
+            if FUSED {
+                let t = _mm256_fmadd_ps(
+                    x_prev[col - 1],
+                    p_gapm,
+                    _mm256_mul_ps(m_prev[col - 1], p_mm),
+                );
+                m_cur[col] = _mm256_mul_ps(_mm256_fmadd_ps(y_prev[col - 1], p_gapm, t), dist);
+                x_cur[col] = _mm256_fmadd_ps(x_prev[col], p_xx, _mm256_mul_ps(m_prev[col], p_mx));
+                y_cur[col] =
+                    _mm256_fmadd_ps(y_cur[col - 1], p_yy, _mm256_mul_ps(m_cur[col - 1], p_my));
+                continue;
+            }
             m_cur[col] = _mm256_mul_ps(
                 _mm256_add_ps(
                     _mm256_add_ps(
@@ -475,6 +537,26 @@ unsafe fn compute_full_prob_f32_lanes_avx(
     out
 }
 
+/// GKL `is_avx512_supported` (AVX-512 F, DQ, BW and VL, OS support included): Java then runs
+/// `compute_full_prob_avx512{s,d}`, whose cells GCC compiles with FMA.
+fn gkl_avx512() -> bool {
+    static AVX512: OnceLock<bool> = OnceLock::new();
+    *AVX512.get_or_init(|| {
+        #[cfg(target_arch = "x86_64")]
+        {
+            is_x86_feature_detected!("avx512f")
+                && is_x86_feature_detected!("avx512dq")
+                && is_x86_feature_detected!("avx512bw")
+                && is_x86_feature_detected!("avx512vl")
+                && is_x86_feature_detected!("fma")
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            false
+        }
+    })
+}
+
 fn float_lanes(
     ctx: &Context<f32>,
     read: &[u8],
@@ -486,6 +568,12 @@ fn float_lanes(
 ) -> [f32; LANES] {
     #[cfg(target_arch = "x86_64")]
     {
+        if gkl_avx512() {
+            // SAFETY: AVX-512F implies AVX and FMA (checked by `gkl_avx512`).
+            return unsafe {
+                compute_full_prob_f32_lanes_avx_fma(ctx, read, quals, ins, del, gcp, haps)
+            };
+        }
         if is_x86_feature_detected!("avx") {
             // SAFETY: AVX is available on this CPU (checked above).
             return unsafe {
@@ -541,7 +629,12 @@ pub fn score_haps_gkl(
             let rf = float_results[h];
             if rf < MIN_ACCEPTED {
                 let dctx = double_context();
-                let rd = compute_full_prob(
+                let full = if gkl_avx512() {
+                    compute_full_prob::<f64, true>
+                } else {
+                    compute_full_prob::<f64, false>
+                };
+                let rd = full(
                     dctx,
                     read_bases,
                     read_quals,
@@ -610,10 +703,35 @@ mod tests {
             for chunk in refs.chunks(LANES) {
                 let lanes = float_lanes(fctx, &read, &quals, &ins, &del, &gcp, chunk);
                 for (k, h) in chunk.iter().enumerate() {
-                    let scalar = compute_full_prob(fctx, &read, &quals, &ins, &del, &gcp, h);
+                    let scalar = if gkl_avx512() {
+                        compute_full_prob::<f32, true>(fctx, &read, &quals, &ins, &del, &gcp, h)
+                    } else {
+                        compute_full_prob::<f32, false>(fctx, &read, &quals, &ins, &del, &gcp, h)
+                    };
                     assert_eq!(lanes[k].to_bits(), scalar.to_bits());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn fused_cells_round_once_per_product_pair() {
+        // The AVX-512 arithmetic differs from the AVX one only by the fused roundings.
+        let read = b"ACGTTGCAAGGCTTAACGATCGATCGGA";
+        let quals: Vec<u8> = (0..read.len()).map(|i| 12 + (i as u8 * 7 % 30)).collect();
+        let gop = vec![45u8; read.len()];
+        let gcp = vec![10u8; read.len()];
+        let hap = b"GGACGTTGCATGGCTTAACGTTATCGATCGGAT";
+        let ctx = float_context();
+        let plain = compute_full_prob::<f32, false>(ctx, read, &quals, &gop, &gop, &gcp, hap);
+        let fused = compute_full_prob::<f32, true>(ctx, read, &quals, &gop, &gop, &gcp, hap);
+        assert!(((plain - fused) / plain).abs() < 1e-5);
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx") && is_x86_feature_detected!("fma") {
+            let lanes = unsafe {
+                compute_full_prob_f32_lanes_avx_fma(ctx, read, &quals, &gop, &gop, &gcp, &[hap])
+            };
+            assert_eq!(lanes[0].to_bits(), fused.to_bits());
         }
     }
 
@@ -624,8 +742,10 @@ mod tests {
         let gop = vec![45u8; read.len()];
         let gcp = vec![10u8; read.len()];
         let hap = b"GGACGTTGCATGGCTTAACGTT";
-        let f = compute_full_prob(float_context(), read, &quals, &gop, &gop, &gcp, hap);
-        let d = compute_full_prob(double_context(), read, &quals, &gop, &gop, &gcp, hap);
+        let f =
+            compute_full_prob::<f32, false>(float_context(), read, &quals, &gop, &gop, &gcp, hap);
+        let d =
+            compute_full_prob::<f64, false>(double_context(), read, &quals, &gop, &gop, &gcp, hap);
         let lf = (f.log10() - float_context().initial_constant.log10()) as f64;
         let ld = d.log10() - double_context().initial_constant.log10();
         assert!((lf - ld).abs() < 1e-4, "{lf} vs {ld}");
