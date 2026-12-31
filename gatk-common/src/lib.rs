@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod error;
+pub mod java_number_format;
 pub mod logging;
 
 // Re-export commonly used items
