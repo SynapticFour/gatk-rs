@@ -1,9 +1,9 @@
 {
-  "id": "genomewide-e93f5db5c6cfb8fb5193eeee2d7863b1fa97d2a7-ci-subset",
+  "id": "genomewide-3cae9ceb2351e8d5f1236b955d883847a07446a1-ci-subset",
   "workflow": "giab-genomewide",
-  "generated_utc": "2026-12-31T08:52:57Z",
-  "commit_sha": "e93f5db5c6cfb8fb5193eeee2d7863b1fa97d2a7",
-  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/52924402742",
+  "generated_utc": "2026-12-31T10:36:55Z",
+  "commit_sha": "3cae9ceb2351e8d5f1236b955d883847a07446a1",
+  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/52934208610",
   "scope": {
     "kind": "hc_genomewide",
     "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
@@ -43,5 +43,42 @@
     "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
     "honesty": "GIAB_MODE=ci-subset. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
   },
-  "metrics": []
+  "metrics": [
+    {
+      "region": "ci-subset:HG001",
+      "sample": "HG001",
+      "engine": "rust",
+      "variant_type": "SNP",
+      "precision": 0.965161,
+      "recall": 0.995442,
+      "f1": 0.980067
+    },
+    {
+      "region": "ci-subset:HG001",
+      "sample": "HG001",
+      "engine": "rust",
+      "variant_type": "INDEL",
+      "precision": 0.973582,
+      "recall": 0.987128,
+      "f1": 0.980308
+    },
+    {
+      "region": "ci-subset:HG001",
+      "sample": "HG001",
+      "engine": "java",
+      "variant_type": "SNP",
+      "precision": 0.965161,
+      "recall": 0.995442,
+      "f1": 0.980067
+    },
+    {
+      "region": "ci-subset:HG001",
+      "sample": "HG001",
+      "engine": "java",
+      "variant_type": "INDEL",
+      "precision": 0.973582,
+      "recall": 0.987128,
+      "f1": 0.980308
+    }
+  ]
 }
