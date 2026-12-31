@@ -340,7 +340,7 @@ def main():
                         cols[i] = cols.get(i, 0) + 1
         # A realigned read (cigar or position) that differs while scores agree points at the hap->ref cigar of the
         # best haplotype, so those regions get the trimmed-haplotype comparison too.
-        if (cols or scd or recig or moved) and a.diff_regions_out:
+        if (cols or scd or recig or moved or nh_j != nh_r) and a.diff_regions_out:
             with open(a.diff_regions_out, "a") as fh:
                 fh.write(span + "\n")
         if jh is not None and span in jh:
