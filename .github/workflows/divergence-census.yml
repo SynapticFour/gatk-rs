@@ -219,8 +219,10 @@ jobs:
           python3 scripts/parity/giab/read_balance.py --header --bam /dev/null --java /dev/null --rust /dev/null \
             --core 1:1-1 > fixtures/read_balance.tsv
           erc_args=()
+          rust_erc_args=()
           if [[ "${ERC}" == "true" ]]; then
             erc_args=(-ERC GVCF)
+            rust_erc_args=(--output-mode GVCF)
             export GATK_RS_JAVA_ERC=GVCF
           fi
           tail -n +2 regions.tsv | while IFS=$'\t' read -r fx chrom start end core group sig note; do
@@ -248,7 +250,7 @@ jobs:
             rust_env=(env "GATK_RS_GENOTYPER_DEBUG=${PWD}/${d}/rust.gtdebug.txt")
             [[ "${AD_READS}" == "true" ]] && rust_env+=("GATK_RS_AD_READ_DUMP=${PWD}/${d}/rust_ad_reads.tsv")
             rust_env+=("GATK_RS_RANKSUM_DUMP=${PWD}/${d}/rust_ranksum.tsv")
-            "${rust_env[@]}" ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" "${erc_args[@]}" \
+            "${rust_env[@]}" ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" "${rust_erc_args[@]}" \
               > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
             if [[ "${AD_READS}" == "true" ]]; then
               bash scripts/parity/run_hc_full_parity_java_dump.sh ad-annotation-call "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
