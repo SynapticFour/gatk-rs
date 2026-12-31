@@ -81,9 +81,13 @@ def iter_sites(path, order):
             fmt_d = {}
             if len(f) >= 10:
                 keys = f[8].split(":")
-                vals = f[9].split(":")
-                for i, k in enumerate(keys):
-                    fmt_d[k] = vals[i] if i < len(vals) else "."
+                samples = f[9:]
+                for si, col in enumerate(samples):
+                    vals = col.split(":")
+                    # Multi-sample VCFs (CombineGVCFs / GenotypeGVCFs): keys per sample column.
+                    prefix = f"{si}:" if len(samples) > 1 else ""
+                    for i, k in enumerate(keys):
+                        fmt_d[prefix + k] = vals[i] if i < len(vals) else "."
             rec = {"QUAL": qual, "FILTER": flt, "INFO": info_d, "FORMAT": fmt_d,
                    "LINE": "\t".join(f[5:10])[:600], "RAW": "\t".join(f[5:])}
             key = (chrom, int(pos), ref, alt)
@@ -119,7 +123,7 @@ def _record_diffs(j, r):
             diffs.append(("INFO/" + kk, a, b))
     for kk in sorted(set(j["FORMAT"]) | set(r["FORMAT"])):
         a, b = j["FORMAT"].get(kk), r["FORMAT"].get(kk)
-        if kk == "GT" and a and b:
+        if kk.rsplit(":", 1)[-1] == "GT" and a and b:
             a, b = a.replace("|", "/"), b.replace("|", "/")
         if norm(a) != norm(b):
             diffs.append(("FORMAT/" + kk, a, b))
