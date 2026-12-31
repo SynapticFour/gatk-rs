@@ -144,7 +144,10 @@ jobs:
             awk -v f="${fn}" '/^[0-9a-f]+ <.*>:$/{p=index($0,f)>0} p' dis.txt > "${fn}.txt"
             echo "${fn}: lines $(wc -l < "${fn}.txt") vfmadd $(grep -c 'vfmadd\|vfmsub\|vfnmadd' "${fn}.txt") vmulps $(grep -c vmulps "${fn}.txt") vaddps $(grep -c vaddps "${fn}.txt")"
           done
-          grep -m3 -n 'vfmadd' compute_full_prob_avx512s.txt || true
+          awk -v f=compute_full_prob_avx512d '/^[0-9a-f]+ <.*>:$/{p=index($0,f)>0} p' dis.txt > compute_full_prob_avx512d.txt
+          echo "compute_full_prob_avx512d: vfmadd $(grep -c 'vfmadd\|vfmsub\|vfnmadd' compute_full_prob_avx512d.txt)"
+          echo "=== avx512s: vector arithmetic in order ==="
+          grep -nE 'vfmadd|vfmsub|vfnmadd|vmulps|vaddps|vsubps|vdivps|vblendm|vpermt2|vpermi2|valignd|vpcmp|vcmp|kmov|vmovaps|vmovups|vbroadcastss|vpbroadcast|vpermps|vshuf' compute_full_prob_avx512s.txt | sed 's/^\([0-9]*\):[^\t]*\t[^\t]*\t/\1: /' | head -n 700
           readelf -d "${so}" | grep -i needed || true
           docker run --rm "${GATK_DOCKER_IMAGE}" bash -c 'ldd --version | head -1' || true
 
