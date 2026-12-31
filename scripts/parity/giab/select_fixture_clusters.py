@@ -65,12 +65,16 @@ def main():
         clusters[d["cluster"]].append(d)
 
     out = ["fixture\tchrom\tstart\tend\tcore\tgroup\tsignature\tnote"]
-    for group, pred, note in GROUPS:
+    # Every cluster no exact group takes goes to "other", so no signature is left unpicked.
+    groups = GROUPS + (("other", None, "any other combination of differences"),)
+    taken = set()
+    for group, pred, note in groups:
         picks = []
         for cid, ds in clusters.items():
             classes = {d["class"] for d in ds}
-            if pred(classes):
+            if (pred(classes) if pred is not None else cid not in taken):
                 picks.append((max(weight(d) for d in ds), cid, ds))
+        taken.update(cid for _w, cid, _ds in picks)
         picks.sort(key=lambda p: (-p[0], p[1]))
         for n, (_w, cid, ds) in enumerate(picks[: args.per_group], 1):
             chrom = ds[0]["chrom"]
