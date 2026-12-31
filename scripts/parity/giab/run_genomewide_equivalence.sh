@@ -8,6 +8,7 @@
 #   chr20-21    full chr20+chr21 only
 #   holdout     chr1:150-170 Mb, chr17:40-60 Mb, chr22:16 Mb-end (never used for tuning)
 #   autosomes   full chr1–22 (big iron only)
+#   grch38-chr20  GRCh38 chr20 in full (HG002/HG003/HG004 NovaSeq 35x, public GRCh38 BAMs)
 #
 # Phases (GIAB_PHASE) — for GitHub-hosted 6h job limit:
 #   all       prepare + HC shards + concat + equiv + dashboard (default; local)
@@ -46,11 +47,18 @@ fi
 m4_require_free_gb "${GIAB_RUN_MIN_FREE_GB:-${min_free_default}}" || exit 1
 
 mode="${GIAB_MODE:-ci-subset}"
+assembly="$(giab_mode_assembly "${mode}")"
 samples_csv="${GIAB_SAMPLES:-HG001}"
 out_root="${GIAB_OUT_ROOT:-${repo_root}/parity/giab/runs/$(date -u +%Y%m%dT%H%M%SZ)_${mode}}"
 truth_root="${GIAB_TRUTH_ROOT:-${repo_root}/parity/giab/truth}"
-strat_root="${GIAB_STRAT_ROOT:-${repo_root}/parity/giab/stratifications/GRCh37}"
-ref="${GIAB_REFERENCE:-${repo_root}/parity/realworld/assets/hs37d5.simple.fa}"
+strat_root="${GIAB_STRAT_ROOT:-${repo_root}/parity/giab/stratifications/${assembly}}"
+if [[ "${assembly}" == "GRCh38" ]]; then
+  ref="${GIAB_REFERENCE:-${repo_root}/parity/realworld/assets/GRCh38_no_alt.fa}"
+else
+  ref="${GIAB_REFERENCE:-${repo_root}/parity/realworld/assets/hs37d5.simple.fa}"
+fi
+# giab_chrom_len reads contig lengths from this reference's .fai.
+export GIAB_REFERENCE="${ref}"
 rust_bin="${GIAB_RUST_BIN:-${CARGO_TARGET_DIR:-${repo_root}/target}/release/gatk-rs}"
 equiv_bin="${GIAB_EQUIV_BIN:-${CARGO_TARGET_DIR:-${repo_root}/target}/release/gatk-rs-equiv}"
 f1_delta="${GIAB_F1_DELTA_THRESHOLD:-0.02}"
@@ -68,7 +76,19 @@ if [[ "${phase}" == "hc" ]]; then
   skip_equiv_engine=1
 fi
 
+# Public GRCh38 BAMs: precisionFDA Truth Challenge V2 NovaSeq PCR-free 35x reads, aligned to
+# the GRCh38 no-alt analysis set and deduplicated by the DeepVariant team.
+grch38_bam_base="${GIAB_GRCH38_BAM_BASE:-https://storage.googleapis.com/deepvariant/case-study-testdata}"
+
 bam_url_for_sample() {
+  if [[ "${assembly}" == "GRCh38" ]]; then
+    case "${mode}:$1" in
+      grch38-chr20:HG002|grch38-chr20:HG003|grch38-chr20:HG004)
+        echo "${grch38_bam_base}/$1.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam" ;;
+      *) return 1 ;;
+    esac
+    return 0
+  fi
   case "$1" in
     HG001) echo "${GIAB_HG001_BAM_URL:-${ftp_data}/NA12878/NIST_NA12878_HG001_HiSeq_300x/RMNISTHS_30xdownsample.bam}" ;;
     HG002) echo "${GIAB_HG002_BAM_URL:-${ftp_data}/AshkenazimTrio/HG002_NA24385_son/NIST_HiSeq_HG002_Homogeneity-10953946/NHGRI_Illumina300X_AJtrio_novoalign_bams/HG002.hs37d5.300x.bam}" ;;
@@ -124,13 +144,22 @@ if [[ "${phase}" == "all" || "${phase}" == "prepare" ]]; then
 fi
 
 if [[ "${fetch_truth}" == "1" ]]; then
-  "${repo_root}/scripts/parity/giab/fetch_giab_truthsets.sh"
+  if [[ "${assembly}" == "GRCh38" ]]; then
+    GIAB_SAMPLES="${samples_csv}" "${repo_root}/scripts/parity/giab/fetch_giab_truthsets_grch38.sh"
+  else
+    "${repo_root}/scripts/parity/giab/fetch_giab_truthsets.sh"
+  fi
 fi
 
 if [[ "${stage_ref}" == "1" && ! -f "${ref}" ]]; then
-  echo "[giab] staging reference via realworld step 03…"
-  "${repo_root}/scripts/parity/realworld/03_stage_reference_and_truth.sh"
-  ref="${repo_root}/parity/realworld/assets/hs37d5.simple.fa"
+  if [[ "${assembly}" == "GRCh38" ]]; then
+    echo "[giab] staging the GRCh38 no-alt reference…"
+    GIAB_REF_DATA_DIR="$(dirname "${ref}")" "${repo_root}/scripts/parity/giab/fetch_grch38_reference.sh"
+  else
+    echo "[giab] staging reference via realworld step 03…"
+    "${repo_root}/scripts/parity/realworld/03_stage_reference_and_truth.sh"
+    ref="${repo_root}/parity/realworld/assets/hs37d5.simple.fa"
+  fi
 fi
 if [[ ! -f "${ref}" ]]; then
   echo "[giab] missing reference: ${ref}" >&2
@@ -143,7 +172,7 @@ if [[ ! -f "${ref}.fai" ]]; then
   echo "[giab] missing reference index: ${ref}.fai" >&2
   exit 2
 fi
-ref_dict="$(dirname "${ref}")/hs37d5.simple.dict"
+ref_dict="${ref%.fa}.dict"
 if [[ ! -f "${ref_dict}" ]]; then
   echo "[giab] missing reference dict: ${ref_dict}" >&2
   exit 2
@@ -280,8 +309,8 @@ for sample in "$@"; do
   sdir="${out_root}/${sample}"
   mkdir -p "${sdir}/hc" "${sdir}/equiv" "${sdir}/time"
 
-  truth_vcf="${truth_root}/${sample}_GRCh37_1_22_v4.2.1_benchmark.vcf.gz"
-  truth_bed="${truth_root}/${sample}_GRCh37_1_22_v4.2.1_benchmark.bed"
+  truth_vcf="${truth_root}/${sample}_${assembly}_1_22_v4.2.1_benchmark.vcf.gz"
+  truth_bed="${truth_root}/${sample}_${assembly}_1_22_v4.2.1_benchmark.bed"
   if [[ ! -f "${truth_vcf}" || ! -f "${truth_bed}" ]]; then
     echo "[giab] missing truth for ${sample} under ${truth_root}" >&2
     exit 2
@@ -462,14 +491,14 @@ for sample in "$@"; do
     strat_args=()
     mkdir -p "${sdir}/equiv/strat"
     for bedgz in \
-      "${strat_root}/GRCh37_AllTandemRepeatsandHomopolymers_slop5.bed.gz" \
-      "${strat_root}/GRCh37_segdups.bed.gz" \
-      "${strat_root}/GRCh37_alldifficultregions.bed.gz"
+      "${strat_root}/${assembly}_AllTandemRepeatsandHomopolymers_slop5.bed.gz" \
+      "${strat_root}/${assembly}_segdups.bed.gz" \
+      "${strat_root}/${assembly}_alldifficultregions.bed.gz"
     do
       [[ -f "${bedgz}" ]] || continue
       base="$(basename "${bedgz}" .bed.gz)"
       gunzip -c "${bedgz}" > "${sdir}/equiv/strat/${base}.bed"
-      name="${base#GRCh37_}"
+      name="${base#"${assembly}"_}"
       strat_args+=(--stratification-bed "${name}=${sdir}/equiv/strat/${base}.bed")
     done
 

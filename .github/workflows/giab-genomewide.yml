@@ -23,11 +23,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "GIAB_MODE (smoke|ci-subset|wall-losers|chr20-21|holdout|autosomes)"
+        description: "GIAB_MODE (smoke|ci-subset|wall-losers|chr20-21|holdout|autosomes|grch38-chr20)"
         required: true
         default: "ci-subset"
       samples:
-        description: "Comma-separated samples (HG001,HG002,HG005)"
+        description: "Comma-separated samples (GRCh37: HG001,HG002,HG005; grch38-chr20: HG002,HG003,HG004)"
         required: true
         default: "HG001"
       f1_delta:
@@ -61,6 +61,9 @@ env:
   GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
   GATK_DOCKER_PLATFORM: linux/amd64
   HAPPY_DOCKER_IMAGE: jmcdani20/hap.py:v0.3.12
+  # grch38-* modes run on the GRCh38 no-alt analysis set; all others on hs37d5.
+  GIAB_REF_FA: ${{ startsWith(github.event.inputs.mode || 'ci-subset', 'grch38') && 'parity/realworld/assets/GRCh38_no_alt.fa' || 'parity/realworld/assets/hs37d5.simple.fa' }}
+  GIAB_REF_DICT: ${{ startsWith(github.event.inputs.mode || 'ci-subset', 'grch38') && 'parity/realworld/assets/GRCh38_no_alt.dict' || 'parity/realworld/assets/hs37d5.simple.dict' }}
 
 jobs:
   prepare:
@@ -125,6 +128,7 @@ jobs:
           fi
 
       - name: Cache hs37d5 reference
+        if: ${{ !startsWith(github.event.inputs.mode || 'ci-subset', 'grch38') }}
         uses: actions/cache@v6
         with:
           path: |
@@ -136,8 +140,24 @@ jobs:
           restore-keys: |
             hs37d5-simple-
 
+      - name: Cache GRCh38 reference
+        if: ${{ startsWith(github.event.inputs.mode || 'ci-subset', 'grch38') }}
+        uses: actions/cache@v6
+        with:
+          path: |
+            parity/realworld/assets/GRCh38_no_alt.fa
+            parity/realworld/assets/GRCh38_no_alt.fa.fai
+            parity/realworld/assets/GRCh38_no_alt.dict
+          key: grch38-no-alt-v1
+
       - name: Fetch GIAB truth sets
-        run: ./scripts/parity/giab/fetch_giab_truthsets.sh
+        run: |
+          set -euo pipefail
+          if [[ "${GIAB_MODE}" == grch38-* ]]; then
+            ./scripts/parity/giab/fetch_giab_truthsets_grch38.sh
+          else
+            ./scripts/parity/giab/fetch_giab_truthsets.sh
+          fi
 
       - name: Prepare intervals + shards
         id: prepare
@@ -149,10 +169,10 @@ jobs:
           set -euo pipefail
           ./scripts/parity/giab/run_genomewide_equivalence.sh
           test -f "${GIAB_OUT_ROOT}/shards.json"
-          test -f parity/realworld/assets/hs37d5.simple.fa
-          test -f parity/realworld/assets/hs37d5.simple.fa.fai
-          test -f parity/realworld/assets/hs37d5.simple.dict
-          ls -lh parity/realworld/assets/hs37d5.simple.fa*
+          test -f "${GIAB_REF_FA}"
+          test -f "${GIAB_REF_FA}.fai"
+          test -f "${GIAB_REF_DICT}"
+          ls -lh "${GIAB_REF_FA}"*
           echo "shards=$(cat "${GIAB_OUT_ROOT}/shards.json")" >> "$GITHUB_OUTPUT"
 
       - name: Upload prepare artifacts
@@ -163,9 +183,9 @@ jobs:
             giab-bins/**
             parity/giab/truth/**
             parity/giab/stratifications/**
-            parity/realworld/assets/hs37d5.simple.fa
-            parity/realworld/assets/hs37d5.simple.fa.fai
-            parity/realworld/assets/hs37d5.simple.dict
+            ${{ env.GIAB_REF_FA }}
+            ${{ env.GIAB_REF_FA }}.fai
+            ${{ env.GIAB_REF_DICT }}
             parity/giab/runs/ci/SCOPE.txt
             parity/giab/runs/ci/run.env
             parity/giab/runs/ci/intervals.txt
@@ -251,10 +271,10 @@ jobs:
           cp -f giab-bins/gatk-rs giab-bins/gatk-rs-equiv target/release/
           chmod +x target/release/gatk-rs target/release/gatk-rs-equiv
           # Must come from prepare artifact — never curl EBI from matrix jobs.
-          test -f parity/realworld/assets/hs37d5.simple.fa
-          test -f parity/realworld/assets/hs37d5.simple.fa.fai
-          test -f parity/realworld/assets/hs37d5.simple.dict
-          ls -lh parity/realworld/assets/hs37d5.simple.fa*
+          test -f "${GIAB_REF_FA}"
+          test -f "${GIAB_REF_FA}.fai"
+          test -f "${GIAB_REF_DICT}"
+          ls -lh "${GIAB_REF_FA}"*
           free -h
 
       - name: Run HC shard
@@ -400,9 +420,9 @@ jobs:
           mkdir -p target/release
           cp -f giab-bins/gatk-rs giab-bins/gatk-rs-equiv target/release/
           chmod +x target/release/gatk-rs target/release/gatk-rs-equiv
-          test -f parity/realworld/assets/hs37d5.simple.fa
-          test -f parity/realworld/assets/hs37d5.simple.fa.fai
-          test -f parity/realworld/assets/hs37d5.simple.dict
+          test -f "${GIAB_REF_FA}"
+          test -f "${GIAB_REF_FA}.fai"
+          test -f "${GIAB_REF_DICT}"
           # Defensive rehome: older HC artifacts (pre-anchor) land at HG001/hc/shards/*.vcf
           # because upload-artifact drops path segments before the first `*`.
           mkdir -p parity/giab/runs/ci

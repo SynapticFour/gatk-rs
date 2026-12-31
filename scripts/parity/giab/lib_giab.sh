@@ -102,6 +102,31 @@ giab_hs37d5_chrom_len() {
   esac
 }
 
+# Reference assembly a mode runs on. grch38-* modes use the GRCh38 no-alt analysis set and
+# the public GRCh38 BAMs; every other mode uses hs37d5.
+giab_mode_assembly() {
+  case "$1" in
+    grch38-*) echo "GRCh38" ;;
+    *) echo "GRCh37" ;;
+  esac
+}
+
+# Contig length: from the reference .fai when GIAB_REFERENCE is set, else the hs37d5 table.
+giab_chrom_len() {
+  local fai="${GIAB_REFERENCE:-}.fai"
+  if [[ -n "${GIAB_REFERENCE:-}" && -f "${fai}" ]]; then
+    local len
+    len="$(awk -v c="$1" '$1 == c {print $2; exit}' "${fai}")"
+    if [[ -n "${len}" ]]; then
+      echo "${len}"
+      return 0
+    fi
+    echo "[giab] contig $1 not in ${fai}" >&2
+    return 2
+  fi
+  giab_hs37d5_chrom_len "$1"
+}
+
 # Emit a 50kb probe for $1 (chrom), preferring start=chr*3e6+1e7, clamped into contig.
 giab_ci_subset_probe() {
   local chr="$1"
@@ -256,6 +281,10 @@ giab_build_intervals() {
         echo "${chr}"
       done
       ;;
+    grch38-chr20)
+      # GRCh38 chr20 in full (public 35x NovaSeq chr20 BAMs of the HG002-HG004 trio).
+      echo "chr20:1-64444167"
+      ;;
     *)
       echo "[giab] unknown GIAB_MODE=${mode}" >&2
       return 2
@@ -284,6 +313,9 @@ giab_mode_description() {
     autosomes)
       echo "AUTOSOMES: chromosomes 1–22 in full. Requires large RAM/disk/time — not for M4 laptops."
       ;;
+    grch38-chr20)
+      echo "GRCH38-CHR20: GRCh38 chr20 in full, NovaSeq PCR-free 35x (precisionFDA Truth Challenge V2 reads)."
+      ;;
   esac
 }
 
@@ -308,7 +340,7 @@ giab_parse_interval() {
       ;;
     *)
       chrom="${iv}"
-      len="$(giab_hs37d5_chrom_len "${chrom}")" || return 2
+      len="$(giab_chrom_len "${chrom}")" || return 2
       start=1
       end="${len}"
       ;;
@@ -421,6 +453,12 @@ giab_write_hc_shards() {
       for chr in $(seq 1 22); do
         printf '%s\n' "${chr}" > "${shard_dir}/$(printf '%02d' "${chr}")_chr${chr}.intervals"
       done
+      ;;
+    grch38-chr20)
+      while IFS= read -r iv || [[ -n "${iv}" ]]; do
+        [[ -z "${iv}" ]] && continue
+        giab_write_interval_windows "${shard_dir}" "00_chr20" "${iv}" "${window_bp}"
+      done < "${intervals_file}"
       ;;
     *)
       echo "[giab] unknown mode for sharding: ${mode}" >&2
