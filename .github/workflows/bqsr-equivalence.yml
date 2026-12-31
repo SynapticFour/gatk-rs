@@ -1,0 +1,128 @@
+name: BQSR equivalence
+
+# BaseRecalibrator and ApplyBQSR, Java GATK 4.4.0.0 against gatk-rs, on a slice of the public
+# HG001 30x BAM (hs37d5). Known sites: the GIAB v4.2.1 HG001 benchmark VCF (any VCF serves the
+# equivalence test; production runs use dbSNP and Mills).
+#
+# Gates: the recalibration tables are byte-identical; ApplyBQSR with the Java table writes
+# identical records; ApplyBQSR with gatk-rs's own table does too.
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Region to slice (hs37d5 contig names)"
+        default: "20:10000001-12000000"
+  pull_request:
+    paths:
+      - "gatk-haplotypecaller/src/bqsr/**"
+      - "scripts/parity/bqsr/**"
+      - ".github/workflows/bqsr-equivalence.yml"
+
+permissions:
+  contents: read
+
+env:
+  GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
+  BAM_URL: https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/data/NA12878/NIST_NA12878_HG001_HiSeq_300x/RMNISTHS_30xdownsample.bam
+  TRUTH_URL: https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA12878_HG001/NISTv4.2.1/GRCh37/HG001_GRCh37_1_22_v4.2.1_benchmark.vcf.gz
+
+jobs:
+  bqsr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends samtools tabix curl >/dev/null
+          docker pull -q "${GATK_DOCKER_IMAGE}"
+
+      - name: Cache hs37d5 reference
+        uses: actions/cache@v6
+        with:
+          path: |
+            parity/realworld/assets/hs37d5.simple.fa
+            parity/realworld/assets/hs37d5.simple.fa.fai
+            parity/realworld/assets/hs37d5.simple.dict
+          key: hs37d5-simple-v2
+
+      - name: Reference, BAM slice, known sites
+        env:
+          REGION: ${{ inputs.region || '20:10000001-12000000' }}
+        run: |
+          set -euo pipefail
+          bash scripts/parity/giab/fetch_hs37d5_release.sh
+          mkdir -p bqsr
+          curl -fsSL --retry 3 -o bqsr/source.bai "${BAM_URL}.bai"
+          for attempt in 1 2 3 4; do
+            samtools view -b -X "${BAM_URL}" bqsr/source.bai "${REGION}" > bqsr/reads.bam && break
+            [[ "${attempt}" -eq 4 ]] && exit 1
+            sleep $((attempt * 30))
+          done
+          samtools index bqsr/reads.bam
+          echo "reads: $(samtools view -c bqsr/reads.bam)"
+          curl -fsSL --retry 3 -o bqsr/known.vcf.gz "${TRUTH_URL}"
+          curl -fsSL --retry 3 -o bqsr/known.vcf.gz.tbi "${TRUTH_URL}.tbi"
+          tabix -h bqsr/known.vcf.gz "${REGION%%:*}" | bgzip > bqsr/known.chr.vcf.gz
+          tabix -p vcf bqsr/known.chr.vcf.gz
+
+      - name: Build gatk-rs
+        run: cargo build --release -p gatk-cli --bin gatk-rs
+
+      - name: BaseRecalibrator (Java, gatk-rs)
+        run: |
+          set -euo pipefail
+          ref="${PWD}/parity/realworld/assets/hs37d5.simple.fa"
+          docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk BaseRecalibrator \
+            -R "${ref}" -I bqsr/reads.bam --known-sites bqsr/known.chr.vcf.gz -O bqsr/java.table --verbosity ERROR
+          /usr/bin/time -v ./target/release/gatk-rs BaseRecalibrator \
+            -R "${ref}" -I bqsr/reads.bam --known-sites bqsr/known.chr.vcf.gz -O bqsr/rust.table 2> bqsr/rust.time
+          grep -E "Elapsed|Maximum resident" bqsr/rust.time || true
+
+      - name: Compare tables
+        run: |
+          if cmp -s bqsr/java.table bqsr/rust.table; then
+            echo "[bqsr] recalibration tables byte-identical ($(wc -l < bqsr/java.table) lines)"
+          else
+            echo "::error::recalibration tables differ"
+            diff bqsr/java.table bqsr/rust.table | head -n 80
+            exit 1
+          fi
+
+      - name: ApplyBQSR (Java table into both engines)
+        if: always()
+        run: |
+          set -euo pipefail
+          ref="${PWD}/parity/realworld/assets/hs37d5.simple.fa"
+          docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk ApplyBQSR \
+            -R "${ref}" -I bqsr/reads.bam --bqsr-recal-file bqsr/java.table -O bqsr/java.bam --verbosity ERROR
+          ./target/release/gatk-rs ApplyBQSR -I bqsr/reads.bam --bqsr-recal-file bqsr/java.table -O bqsr/rust.bam
+          samtools view bqsr/java.bam > bqsr/java.sam
+          samtools view bqsr/rust.bam > bqsr/rust.sam
+          python3 scripts/parity/bqsr/compare_bqsr_bams.py bqsr/java.sam bqsr/rust.sam
+
+      - name: ApplyBQSR with static quantization (Best Practices settings)
+        if: always()
+        run: |
+          set -euo pipefail
+          ref="${PWD}/parity/realworld/assets/hs37d5.simple.fa"
+          docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk ApplyBQSR \
+            -R "${ref}" -I bqsr/reads.bam --bqsr-recal-file bqsr/java.table -O bqsr/java.sq.bam --verbosity ERROR \
+            --static-quantized-quals 10 --static-quantized-quals 20 --static-quantized-quals 30
+          ./target/release/gatk-rs ApplyBQSR -I bqsr/reads.bam --bqsr-recal-file bqsr/java.table -O bqsr/rust.sq.bam \
+            --static-quantized-quals 10 --static-quantized-quals 20 --static-quantized-quals 30
+          samtools view bqsr/java.sq.bam > bqsr/java.sq.sam
+          samtools view bqsr/rust.sq.bam > bqsr/rust.sq.sam
+          python3 scripts/parity/bqsr/compare_bqsr_bams.py bqsr/java.sq.sam bqsr/rust.sq.sam
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bqsr-equivalence-${{ github.run_id }}
+          path: |
+            bqsr/*.table
+            bqsr/rust.time
+          retention-days: 14

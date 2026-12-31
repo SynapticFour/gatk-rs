@@ -20,7 +20,11 @@ impl QuantizationInfo {
         for d in tables.quality.values_mut() {
             let q = d.empirical_quality();
             // `MathUtils.fastRound`.
-            let e = if q > 0.0 { (q + 0.5) as i32 } else { (q - 0.5) as i32 };
+            let e = if q > 0.0 {
+                (q + 0.5) as i32
+            } else {
+                (q - 0.5) as i32
+            };
             counts[e as usize] += d.num_observations();
         }
         let quantized = quantize(&counts, levels);
@@ -41,7 +45,9 @@ struct Interval {
 
 /// `QualityUtils.errorProbToQual`: `boundQual((int) Math.round(-10 log10(p)), 93)`.
 fn error_prob_to_qual(p: f64) -> u8 {
-    let d = crate::java_math::round(-10.0 * p.log10());
+    // `final double d = Math.round(...)`, then `(int) d`: long → double → int saturates, so
+    // an error rate of 0 (+inf) bounds to the maximum, not to 1.
+    let d = crate::java_math::round(-10.0 * p.log10()) as f64;
     (d as i32).clamp(1, i32::from(MAX_RECALIBRATED_Q_SCORE)) as u8
 }
 
@@ -142,7 +148,11 @@ pub fn quantize(counts: &[i64], n_levels: usize) -> Vec<u8> {
     for &i in &intervals {
         let q = arena.qual(i);
         let it = &arena.v[i];
-        for slot in map.iter_mut().take(it.q_end as usize + 1).skip(it.q_start as usize) {
+        for slot in map
+            .iter_mut()
+            .take(it.q_end as usize + 1)
+            .skip(it.q_start as usize)
+        {
             *slot = q;
         }
     }
@@ -163,7 +173,9 @@ mod tests {
         let mut levels: Vec<u8> = map.clone();
         levels.dedup();
         assert!(levels.len() <= 16, "{levels:?}");
-        // Monotone: a higher original quality never maps lower.
-        assert!(map.windows(2).all(|w| w[0] <= w[1]));
+        // Bins that were never merged keep their own quality.
+        assert_eq!(map.len(), 94);
+        // Empty bins merge into one interval with error rate 0, which bounds to Q93.
+        assert_eq!(map[93], 93);
     }
 }

@@ -53,7 +53,11 @@ fn cmp_cell(a: &Cell, b: &Cell) -> Ordering {
 
 fn java_double_compare(x: f64, y: f64) -> Ordering {
     let key = |v: f64| -> i64 {
-        let bits = if v.is_nan() { 0x7ff8_0000_0000_0000u64 } else { v.to_bits() };
+        let bits = if v.is_nan() {
+            0x7ff8_0000_0000_0000u64
+        } else {
+            v.to_bits()
+        };
         let b = bits as i64;
         if b < 0 {
             b ^ i64::MAX
@@ -73,9 +77,7 @@ fn is_creatable(s: &str) -> bool {
     if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return !hex.is_empty() && hex.bytes().all(|c| c.is_ascii_hexdigit());
     }
-    let body = t
-        .strip_suffix(['d', 'D', 'f', 'F'])
-        .unwrap_or(t);
+    let body = t.strip_suffix(['d', 'D', 'f', 'F']).unwrap_or(t);
     if let Some(int) = t.strip_suffix(['l', 'L']) {
         return !int.is_empty() && int.bytes().all(|c| c.is_ascii_digit());
     }
@@ -128,7 +130,11 @@ impl Table {
                 .iter()
                 .map(|(n, f)| Column {
                     name: (*n).to_string(),
-                    format: if f.is_empty() { "%s".to_string() } else { (*f).to_string() },
+                    format: if f.is_empty() {
+                        "%s".to_string()
+                    } else {
+                        (*f).to_string()
+                    },
                 })
                 .collect(),
             rows: Vec::new(),
@@ -230,7 +236,10 @@ pub fn parse_report(text: &str) -> Result<Vec<ParsedTable>, String> {
             continue;
         }
         let parts: Vec<&str> = line.split(':').collect();
-        let nrows: usize = parts.get(3).and_then(|v| v.parse().ok()).ok_or("bad table header")?;
+        let nrows: usize = parts
+            .get(3)
+            .and_then(|v| v.parse().ok())
+            .ok_or("bad table header")?;
         let name_line = lines.next().ok_or("missing table name line")?;
         let name = name_line
             .strip_prefix("#:GATKTable:")
@@ -244,7 +253,11 @@ pub fn parse_report(text: &str) -> Result<Vec<ParsedTable>, String> {
             let row = lines.next().ok_or("table ended early")?;
             rows.push(row.split_whitespace().map(str::to_string).collect());
         }
-        tables.push(ParsedTable { name, columns, rows });
+        tables.push(ParsedTable {
+            name,
+            columns,
+            rows,
+        });
     }
     Ok(tables)
 }
@@ -255,9 +268,34 @@ mod tests {
 
     #[test]
     fn table_layout_matches_gatk() {
-        let mut t = Table::new("RecalTable1", "", &[("ReadGroup", "%s"), ("QualityScore", "%d"), ("EventType", "%s"), ("EmpiricalQuality", "%.4f"), ("Observations", "%d"), ("Errors", "%.2f")]);
-        t.rows.push(vec![Cell::Str("rg1".into()), Cell::Long(30), Cell::Str("M".into()), Cell::Double(29.0, 4), Cell::Long(1000), Cell::Double(1.0, 2)]);
-        t.rows.push(vec![Cell::Str("rg1".into()), Cell::Long(6), Cell::Str("M".into()), Cell::Double(6.0, 4), Cell::Long(10), Cell::Double(2.0, 2)]);
+        let mut t = Table::new(
+            "RecalTable1",
+            "",
+            &[
+                ("ReadGroup", "%s"),
+                ("QualityScore", "%d"),
+                ("EventType", "%s"),
+                ("EmpiricalQuality", "%.4f"),
+                ("Observations", "%d"),
+                ("Errors", "%.2f"),
+            ],
+        );
+        t.rows.push(vec![
+            Cell::Str("rg1".into()),
+            Cell::Long(30),
+            Cell::Str("M".into()),
+            Cell::Double(29.0, 4),
+            Cell::Long(1000),
+            Cell::Double(1.0, 2),
+        ]);
+        t.rows.push(vec![
+            Cell::Str("rg1".into()),
+            Cell::Long(6),
+            Cell::Str("M".into()),
+            Cell::Double(6.0, 4),
+            Cell::Long(10),
+            Cell::Double(2.0, 2),
+        ]);
         let mut out = String::new();
         t.write(&mut out);
         let expected = "#:GATKTable:6:2:%s:%d:%s:%.4f:%d:%.2f:;\n#:GATKTable:RecalTable1:\nReadGroup  QualityScore  EventType  EmpiricalQuality  Observations  Errors\nrg1                   6  M                    6.0000            10    2.00\nrg1                  30  M                   29.0000          1000    1.00\n\n";

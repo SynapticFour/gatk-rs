@@ -109,7 +109,8 @@ impl RecalDatum {
         if self.empirical_quality == UNINITIALIZED {
             let mismatches = (self.num_mismatches() + 0.5) as i64 + SMOOTHING_CONSTANT;
             let observations = self.num_observations + SMOOTHING_CONSTANT + SMOOTHING_CONSTANT;
-            let q = bayesian_estimate_of_empirical_quality(observations, mismatches, conditional_prior);
+            let q =
+                bayesian_estimate_of_empirical_quality(observations, mismatches, conditional_prior);
             self.empirical_quality = q.min(f64::from(MAX_RECALIBRATED_Q_SCORE));
         }
         self.empirical_quality
@@ -117,7 +118,8 @@ impl RecalDatum {
 }
 
 fn log10_qemp_prior_cache() -> &'static [f64; MAX_GATK_USABLE_Q_SCORE + 1] {
-    static CACHE: std::sync::OnceLock<[f64; MAX_GATK_USABLE_Q_SCORE + 1]> = std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<[f64; MAX_GATK_USABLE_Q_SCORE + 1]> =
+        std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
         // Apache commons-math `Gaussian(norm = 0.9, mean = 0.0, sigma = 0.5)`.
         let (norm, mean, sigma) = (0.9f64, 0.0f64, 0.5f64);
@@ -178,12 +180,17 @@ fn log10_qemp_likelihood(q_empirical: f64, mut n_observations: i64, mut n_errors
 }
 
 /// `RecalDatum.bayesianEstimateOfEmpiricalQuality`: the MLE bin of prior × binomial likelihood.
-pub fn bayesian_estimate_of_empirical_quality(n_observations: i64, n_errors: i64, q_reported: f64) -> f64 {
+pub fn bayesian_estimate_of_empirical_quality(
+    n_observations: i64,
+    n_errors: i64,
+    q_reported: f64,
+) -> f64 {
     let mut best = 0usize;
     let mut best_v = f64::NEG_INFINITY;
     for bin in 0..=MAX_REASONABLE_Q_SCORE {
         let q = bin as f64;
-        let v = log10_qemp_prior(q, q_reported) + log10_qemp_likelihood(q, n_observations, n_errors);
+        let v =
+            log10_qemp_prior(q, q_reported) + log10_qemp_likelihood(q, n_observations, n_errors);
         // `MathUtils.maxElementIndex`: the first maximum.
         if bin == 0 || v > best_v {
             best_v = v;

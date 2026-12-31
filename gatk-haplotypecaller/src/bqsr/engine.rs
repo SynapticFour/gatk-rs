@@ -3,7 +3,9 @@
 
 use super::covariates::{compute_keys, simple_base_to_base_index, CovariateArgs};
 use super::datum::RecalDatum;
-use crate::read_unclip::{hard_clip_adaptor_sequence, hard_clip_soft_clipped_bases, normalize_record_cigar};
+use crate::read_unclip::{
+    hard_clip_adaptor_sequence, hard_clip_soft_clipped_bases, normalize_record_cigar,
+};
 use rust_htslib::bam;
 use rust_htslib::bam::record::Cigar;
 use std::collections::BTreeMap;
@@ -61,7 +63,11 @@ pub fn passes_bqsr_read_filters(rec: &bam::Record) -> bool {
     let read_len: u32 = cigar
         .iter()
         .map(|c| match c {
-            Cigar::Match(l) | Cigar::Ins(l) | Cigar::SoftClip(l) | Cigar::Equal(l) | Cigar::Diff(l) => *l,
+            Cigar::Match(l)
+            | Cigar::Ins(l)
+            | Cigar::SoftClip(l)
+            | Cigar::Equal(l)
+            | Cigar::Diff(l) => *l,
             _ => 0,
         })
         .sum();
@@ -81,7 +87,11 @@ fn read_end_1based(rec: &bam::Record) -> i64 {
 
 /// `ReadUtils.getReadIndexForReferenceCoordinate(softStart, cigar, refCoord)`:
 /// `(read index, operator is a deletion)`, or `None` for READ_INDEX_NOT_FOUND.
-fn read_index_for_reference_coordinate(rec: &bam::Record, soft_start: i64, ref_coord: i64) -> (Option<i64>, bool) {
+fn read_index_for_reference_coordinate(
+    rec: &bam::Record,
+    soft_start: i64,
+    ref_coord: i64,
+) -> (Option<i64>, bool) {
     if ref_coord < soft_start {
         return (None, false);
     }
@@ -220,12 +230,27 @@ pub fn process_read(
         let k = keys[offset];
         let qual = quals[offset];
         let is_error = snp[offset];
-        increment(&mut tables.quality, (k[0], k[1], BASE_SUBSTITUTION), qual, is_error);
+        increment(
+            &mut tables.quality,
+            (k[0], k[1], BASE_SUBSTITUTION),
+            qual,
+            is_error,
+        );
         if k[2] >= 0 {
-            increment(&mut tables.context, (k[0], k[1], k[2], BASE_SUBSTITUTION), qual, is_error);
+            increment(
+                &mut tables.context,
+                (k[0], k[1], k[2], BASE_SUBSTITUTION),
+                qual,
+                is_error,
+            );
         }
         if k[3] >= 0 {
-            increment(&mut tables.cycle, (k[0], k[1], k[3], BASE_SUBSTITUTION), qual, is_error);
+            increment(
+                &mut tables.cycle,
+                (k[0], k[1], k[3], BASE_SUBSTITUTION),
+                qual,
+                is_error,
+            );
         }
     }
     Ok(())

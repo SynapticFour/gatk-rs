@@ -273,7 +273,13 @@ mod tests {
         let keys = context_with(b"ACNGT", 2, mask);
         let ctx: Vec<String> = keys
             .iter()
-            .map(|&k| if k < 0 { "-".into() } else { context_from_key(k) })
+            .map(|&k| {
+                if k < 0 {
+                    "-".into()
+                } else {
+                    context_from_key(k)
+                }
+            })
             .collect();
         assert_eq!(ctx, ["-", "AC", "-", "-", "GT"]);
     }

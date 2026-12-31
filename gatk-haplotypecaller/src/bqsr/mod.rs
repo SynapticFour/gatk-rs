@@ -7,9 +7,14 @@ pub mod engine;
 pub mod quantize;
 pub mod report;
 
-use covariates::{context_from_key, cycle_from_key, key_from_context_str, key_from_cycle, CovariateArgs};
+use covariates::{
+    context_from_key, cycle_from_key, key_from_context_str, key_from_cycle, CovariateArgs,
+};
 use datum::RecalDatum;
-use engine::{finalize_tables, passes_bqsr_read_filters, process_read, transform_read, EngineConfig, RecalTables, Site};
+use engine::{
+    finalize_tables, passes_bqsr_read_filters, process_read, transform_read, EngineConfig,
+    RecalTables, Site,
+};
 use report::{Cell, Table};
 use rust_htslib::bam::{self, Read};
 use std::collections::{BTreeMap, HashMap};
@@ -31,7 +36,11 @@ fn header_read_groups(header: &bam::HeaderView) -> Vec<ReadGroup> {
         if !line.starts_with("@RG\t") {
             continue;
         }
-        let mut rg = ReadGroup { id: String::new(), pu: None, pl: None };
+        let mut rg = ReadGroup {
+            id: String::new(),
+            pu: None,
+            pl: None,
+        };
         for f in line.split('\t').skip(1) {
             if let Some(v) = f.strip_prefix("ID:") {
                 rg.id = v.to_string();
@@ -56,7 +65,9 @@ fn read_rg_id(rec: &bam::Record) -> Option<String> {
 /// `ReadUtils.resetOriginalBaseQualities`: qualities from the OQ tag when present.
 fn reset_original_base_qualities(rec: &mut bam::Record) {
     let oq = match rec.aux(b"OQ") {
-        Ok(bam::record::Aux::String(s)) => s.as_bytes().iter().map(|&c| c - 33).collect::<Vec<u8>>(),
+        Ok(bam::record::Aux::String(s)) => {
+            s.as_bytes().iter().map(|&c| c - 33).collect::<Vec<u8>>()
+        }
         _ => return,
     };
     if oq.len() != rec.seq_len() {
@@ -83,28 +94,33 @@ impl KnownSites {
     pub fn load(paths: &[&Path]) -> Result<Self, String> {
         let mut ks = KnownSites::default();
         for p in paths {
-            let f = std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            let reader: Box<dyn BufRead> = if p.extension().is_some_and(|e| e == "gz" || e == "bgz") {
-                Box::new(std::io::BufReader::new(flate2::read::MultiGzDecoder::new(f)))
-            } else {
-                Box::new(std::io::BufReader::new(f))
-            };
+            // htslib's BGZF reader reads plain and (b)gzip-compressed files alike.
+            let f = rust_htslib::bgzf::Reader::from_path(p)
+                .map_err(|e| format!("{}: {e}", p.display()))?;
+            let reader = std::io::BufReader::new(f);
             for line in reader.lines() {
                 let line = line.map_err(|e| e.to_string())?;
                 if line.starts_with('#') || line.is_empty() {
                     continue;
                 }
                 let mut it = line.splitn(9, '\t');
-                let (Some(chrom), Some(pos), Some(_id), Some(r)) = (it.next(), it.next(), it.next(), it.next()) else {
+                let (Some(chrom), Some(pos), Some(_id), Some(r)) =
+                    (it.next(), it.next(), it.next(), it.next())
+                else {
                     continue;
                 };
                 let info = it.nth(3).unwrap_or(".");
-                let start: i64 = pos.parse().map_err(|_| format!("bad POS in {}", p.display()))?;
+                let start: i64 = pos
+                    .parse()
+                    .map_err(|_| format!("bad POS in {}", p.display()))?;
                 let end = info
                     .split(';')
                     .find_map(|kv| kv.strip_prefix("END=").and_then(|v| v.parse::<i64>().ok()))
                     .unwrap_or(start + r.len() as i64 - 1);
-                let e = ks.by_contig.entry(chrom.to_string()).or_insert((Vec::new(), 0));
+                let e = ks
+                    .by_contig
+                    .entry(chrom.to_string())
+                    .or_insert((Vec::new(), 0));
                 e.0.push(Site { start, end });
                 e.1 = e.1.max(end - start);
             }
@@ -122,7 +138,11 @@ impl KnownSites {
         };
         let hi = sites.partition_point(|s| s.start <= end);
         let lo = sites.partition_point(|s| s.start < start - max_span);
-        sites[lo..hi].iter().filter(|s| s.end >= start).copied().collect()
+        sites[lo..hi]
+            .iter()
+            .filter(|s| s.end >= start)
+            .copied()
+            .collect()
     }
 }
 
@@ -134,7 +154,8 @@ pub struct BaseRecalibratorArgs<'a> {
     pub use_original_qualities: bool,
 }
 
-const COVARIATE_NAMES: &str = "ReadGroupCovariate,QualityScoreCovariate,ContextCovariate,CycleCovariate";
+const COVARIATE_NAMES: &str =
+    "ReadGroupCovariate,QualityScoreCovariate,ContextCovariate,CycleCovariate";
 
 /// `BaseRecalibrator`: one pass over the reads, then the report.
 pub fn run_base_recalibrator(a: &BaseRecalibratorArgs<'_>) -> Result<(), String> {
@@ -175,13 +196,20 @@ pub fn run_base_recalibrator(a: &BaseRecalibratorArgs<'_>) -> Result<(), String>
         }
         let contig = &tid_names[rec.tid() as usize];
         let rg_id = read_rg_id(&rec).ok_or_else(|| {
-            format!("read {} has no read group", String::from_utf8_lossy(rec.qname()))
+            format!(
+                "read {} has no read group",
+                String::from_utf8_lossy(rec.qname())
+            )
         })?;
         let rg_key = *key_of_id
             .get(&rg_id)
             .ok_or_else(|| format!("read group {rg_id} is not in the header"))?;
         // `parsePlatformForRead` without --default-platform.
-        if platform_of_id.get(&rg_id).and_then(|p| p.as_ref()).is_none() {
+        if platform_of_id
+            .get(&rg_id)
+            .and_then(|p| p.as_ref())
+            .is_none()
+        {
             return Err(format!(
                 "The input .bam file contains reads with no platform information. First observed at read with name = {}",
                 String::from_utf8_lossy(rec.qname())
@@ -199,7 +227,10 @@ pub fn run_base_recalibrator(a: &BaseRecalibratorArgs<'_>) -> Result<(), String>
         let start0 = t.pos() as usize;
         let end1 = t.cigar().end_pos() as usize;
         let ref_bases = if end1 > start0 {
-            fasta.fetch_seq(contig, start0, end1 - 1).map_err(|e| e.to_string())?.to_vec()
+            fasta
+                .fetch_seq(contig, start0, end1 - 1)
+                .map_err(|e| e.to_string())?
+                .to_vec()
         } else {
             Vec::new()
         };
@@ -251,10 +282,18 @@ fn build_report(
     let mut q = Table::new(
         "Quantized",
         "Quality quantization map",
-        &[("QualityScore", "%d"), ("Count", "%d"), ("QuantizedScore", "%d")],
+        &[
+            ("QualityScore", "%d"),
+            ("Count", "%d"),
+            ("QuantizedScore", "%d"),
+        ],
     );
     for (qual, (&count, &qq)) in quant.counts.iter().zip(quant.quantized.iter()).enumerate() {
-        q.rows.push(vec![Cell::Long(qual as i64), Cell::Long(count), Cell::Long(i64::from(qq))]);
+        q.rows.push(vec![
+            Cell::Long(qual as i64),
+            Cell::Long(count),
+            Cell::Long(i64::from(qq)),
+        ]);
     }
     let rg_name = |k: i32| Cell::Str(rg_keys[k as usize].clone());
     let mut t0 = Table::new(
@@ -359,14 +398,20 @@ fn col(t: &report::ParsedTable, name: &str) -> Result<usize, String> {
 }
 
 fn num<T: std::str::FromStr>(s: &str) -> Result<T, String> {
-    s.parse().map_err(|_| format!("bad number '{s}' in recalibration report"))
+    s.parse()
+        .map_err(|_| format!("bad number '{s}' in recalibration report"))
 }
 
 impl RecalibrationReport {
     pub fn read(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tables = report::parse_report(&text)?;
-        let get = |n: &str| tables.iter().find(|t| t.name == n).ok_or_else(|| format!("report has no {n} table"));
+        let get = |n: &str| {
+            tables
+                .iter()
+                .find(|t| t.name == n)
+                .ok_or_else(|| format!("report has no {n} table"))
+        };
         let mut r = RecalibrationReport {
             read_group: HashMap::new(),
             quality: HashMap::new(),
@@ -393,7 +438,12 @@ impl RecalibrationReport {
             col(t0, "Errors")?,
         );
         for row in &t0.rows {
-            let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, num(&row[est])?, num(&row[eq])?);
+            let d = RecalDatum::from_report(
+                num(&row[obs])?,
+                num(&row[err])?,
+                num(&row[est])?,
+                num(&row[eq])?,
+            );
             r.read_group.insert(row[rg].clone(), d);
         }
         let t1 = get("RecalTable1")?;
@@ -408,7 +458,12 @@ impl RecalibrationReport {
             let q: i32 = num(&row[qs])?;
             // `RecalibrationReport.parseQualityScoreTable`: the estimated quality is the
             // reported quality itself.
-            let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, f64::from(q), num(&row[eq])?);
+            let d = RecalDatum::from_report(
+                num(&row[obs])?,
+                num(&row[err])?,
+                f64::from(q),
+                num(&row[eq])?,
+            );
             r.quality.insert((row[rg].clone(), q), d);
         }
         let t2 = get("RecalTable2")?;
@@ -423,14 +478,21 @@ impl RecalibrationReport {
         );
         for row in &t2.rows {
             let q: i32 = num(&row[qs])?;
-            let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, f64::from(q), num(&row[eq])?);
+            let d = RecalDatum::from_report(
+                num(&row[obs])?,
+                num(&row[err])?,
+                f64::from(q),
+                num(&row[eq])?,
+            );
             match row[cn].as_str() {
                 "Context" => {
-                    r.context.insert((row[rg].clone(), q, key_from_context_str(&row[cv])), d);
+                    r.context
+                        .insert((row[rg].clone(), q, key_from_context_str(&row[cv])), d);
                 }
                 "Cycle" => {
                     let c: i32 = num(&row[cv])?;
-                    r.cycle.insert((row[rg].clone(), q, key_from_cycle(c, i32::MAX)?), d);
+                    r.cycle
+                        .insert((row[rg].clone(), q, key_from_cycle(c, i32::MAX)?), d);
                 }
                 other => return Err(format!("unknown covariate {other} in RecalTable2")),
             }
@@ -459,7 +521,9 @@ fn hierarchical_estimate(
 ) -> f64 {
     let global_delta_q = rg.empirical_quality_with_prior(epsilon) - epsilon;
     let delta_q_reported = match qs {
-        Some(d) => d.empirical_quality_with_prior(global_delta_q + epsilon) - (global_delta_q + epsilon),
+        Some(d) => {
+            d.empirical_quality_with_prior(global_delta_q + epsilon) - (global_delta_q + epsilon)
+        }
         None => 0.0,
     };
     let conditional_prior2 = delta_q_reported + global_delta_q + epsilon;
@@ -500,7 +564,11 @@ fn static_quantized_mapping(quals: &[u8], round_down: bool) -> Vec<u8> {
                 *m = previous as u8;
             } else {
                 let p = qual_to_prob(i);
-                *m = if p - previous_prob > next_prob - p { next as u8 } else { previous as u8 };
+                *m = if p - previous_prob > next_prob - p {
+                    next as u8
+                } else {
+                    previous as u8
+                };
             }
         }
         previous = next;
@@ -520,7 +588,12 @@ pub fn run_apply_bqsr(a: &ApplyBqsrArgs<'_>) -> Result<(), String> {
     let rgs = header_read_groups(&header_view);
     let cov_id_of: HashMap<String, String> = rgs
         .iter()
-        .map(|rg| (rg.id.clone(), rg.pu.clone().unwrap_or_else(|| rg.id.clone())))
+        .map(|rg| {
+            (
+                rg.id.clone(),
+                rg.pu.clone().unwrap_or_else(|| rg.id.clone()),
+            )
+        })
         .collect();
     let mut header = bam::Header::from_template(&header_view);
     let mut pg = bam::header::HeaderRecord::new(b"PG");
@@ -529,7 +602,8 @@ pub fn run_apply_bqsr(a: &ApplyBqsrArgs<'_>) -> Result<(), String> {
     pg.push_tag(b"CL", &a.command_line);
     pg.push_tag(b"PN", "GATK ApplyBQSR");
     header.push_record(&pg);
-    let mut writer = bam::Writer::from_path(a.output, &header, bam::Format::Bam).map_err(|e| e.to_string())?;
+    let mut writer =
+        bam::Writer::from_path(a.output, &header, bam::Format::Bam).map_err(|e| e.to_string())?;
     // `noQuantization` (`--quantize-quals 0`, the default): identity below MAX_SAM_QUAL_SCORE.
     let mut quantized = report.quantized.clone();
     for (i, q) in quantized.iter_mut().enumerate().take(93) {
@@ -538,7 +612,10 @@ pub fn run_apply_bqsr(a: &ApplyBqsrArgs<'_>) -> Result<(), String> {
     let static_map = if a.static_quantized_quals.is_empty() {
         None
     } else {
-        Some(static_quantized_mapping(&a.static_quantized_quals, a.round_down_quantized))
+        Some(static_quantized_mapping(
+            &a.static_quantized_quals,
+            a.round_down_quantized,
+        ))
     };
     let cov_args = CovariateArgs::default();
     let mut rec = bam::Record::new();
@@ -549,13 +626,21 @@ pub fn run_apply_bqsr(a: &ApplyBqsrArgs<'_>) -> Result<(), String> {
         }
         if a.emit_original_quals && rec.aux(b"OQ").is_err() {
             let oq: String = rec.qual().iter().map(|&q| (q + 33) as char).collect();
-            rec.push_aux(b"OQ", bam::record::Aux::String(&oq)).map_err(|e| e.to_string())?;
+            rec.push_aux(b"OQ", bam::record::Aux::String(&oq))
+                .map_err(|e| e.to_string())?;
         }
         let _ = rec.remove_aux(b"BI");
         let _ = rec.remove_aux(b"BD");
         if let Some(rg_id) = read_rg_id(&rec) {
             if let Some(cov_id) = cov_id_of.get(&rg_id) {
-                recalibrate_read(&mut rec, cov_id, &mut report, &quantized, static_map.as_deref(), &cov_args)?;
+                recalibrate_read(
+                    &mut rec,
+                    cov_id,
+                    &mut report,
+                    &quantized,
+                    static_map.as_deref(),
+                    &cov_args,
+                )?;
             }
         }
         writer.write(&rec).map_err(|e| e.to_string())?;
@@ -590,11 +675,28 @@ fn recalibrate_read(
         let q = k[1];
         let id = cov_id.to_string();
         let mut qs = report.quality.get(&(id.clone(), q)).cloned();
-        let mut ctx = if k[2] >= 0 { report.context.get(&(id.clone(), q, k[2])).cloned() } else { None };
-        let mut cyc = if k[3] >= 0 { report.cycle.get(&(id, q, k[3])).cloned() } else { None };
-        let d = hierarchical_estimate(epsilon, &mut rg_datum, qs.as_mut(), [ctx.as_mut(), cyc.as_mut()]);
+        let mut ctx = if k[2] >= 0 {
+            report.context.get(&(id.clone(), q, k[2])).cloned()
+        } else {
+            None
+        };
+        let mut cyc = if k[3] >= 0 {
+            report.cycle.get(&(id, q, k[3])).cloned()
+        } else {
+            None
+        };
+        let d = hierarchical_estimate(
+            epsilon,
+            &mut rg_datum,
+            qs.as_mut(),
+            [ctx.as_mut(), cyc.as_mut()],
+        );
         // `getRecalibratedQual`: `boundQual(fastRound(d), MAX_RECALIBRATED_Q_SCORE)`.
-        let rounded = if d > 0.0 { (d + 0.5) as i32 } else { (d - 0.5) as i32 };
+        let rounded = if d > 0.0 {
+            (d + 0.5) as i32
+        } else {
+            (d - 0.5) as i32
+        };
         let bounded = rounded.clamp(1, i32::from(datum::MAX_RECALIBRATED_Q_SCORE)) as usize;
         let recal = quantized[bounded];
         quals[offset] = match static_map {
