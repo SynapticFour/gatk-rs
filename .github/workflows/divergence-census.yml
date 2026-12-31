@@ -128,7 +128,19 @@ jobs:
         continue-on-error: true
         run: |
           echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
-          echo "flags: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|avx2|fma|avx512f|avx512dq|avx512vl)$' | tr '\n' ' ')"
+          echo "flags: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|avx2|fma|avx512f|avx512dq|avx512bw|avx512vl|osxsave|xsave)$' | tr '\n' ' ')"
+          printf 'fn main(){for f in ["avx","fma","avx512f","avx512dq","avx512bw","avx512vl"]{let d=match f{"avx"=>is_x86_feature_detected!("avx"),"fma"=>is_x86_feature_detected!("fma"),"avx512f"=>is_x86_feature_detected!("avx512f"),"avx512dq"=>is_x86_feature_detected!("avx512dq"),"avx512bw"=>is_x86_feature_detected!("avx512bw"),_=>is_x86_feature_detected!("avx512vl")};println!("rust detects {f}: {d}");}}' > "${RUNNER_TEMP}/det.rs"
+          rustc -O -o "${RUNNER_TEMP}/det" "${RUNNER_TEMP}/det.rs" && "${RUNNER_TEMP}/det"
+          echo "--- libm on the runner"; python3 scripts/parity/giab/log10f_probe.py
+          mkdir -p "${RUNNER_TEMP}/tables"
+          docker run --rm -v "${PWD}/scripts:/probe:ro" -v "${RUNNER_TEMP}/tables:/out" "${GATK_DOCKER_IMAGE}" python3 /probe/parity/giab/gkl_tables.py /out/container.bin || true
+          echo "--- GKL Context tables: runner libm vs GATK container libm"
+          python3 scripts/parity/giab/gkl_tables.py "${RUNNER_TEMP}/tables/host.bin" --compare "${RUNNER_TEMP}/tables/container.bin" || true
+          echo "--- HotSpot Math.log10 on integers vs runner libm"
+          docker run --rm -v "${PWD}/scripts:/probe:ro" -v "${RUNNER_TEMP}/tables:/out" "${GATK_DOCKER_IMAGE}" bash -c 'mkdir -p /tmp/p && javac -d /tmp/p /probe/parity/java/MathLog10Probe.java && java -cp /tmp/p MathLog10Probe 1048576 > /out/log10.txt' || true
+          python3 scripts/parity/giab/compare_int_log10.py "${RUNNER_TEMP}/tables/log10.txt" || true
+          echo "--- libm in the GATK container"
+          docker run --rm -v "${PWD}/scripts:/probe:ro" "${GATK_DOCKER_IMAGE}" python3 /probe/parity/giab/log10f_probe.py || true
           mkdir -p "${RUNNER_TEMP}/gkl" && cd "${RUNNER_TEMP}/gkl"
           cid=$(docker create "${GATK_DOCKER_IMAGE}")
           jar=$(docker run --rm "${GATK_DOCKER_IMAGE}" bash -c 'ls /gatk/gatk-package-*-local.jar' | head -1)
