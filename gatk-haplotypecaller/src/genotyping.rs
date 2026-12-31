@@ -562,29 +562,6 @@ pub fn compute_core_variant_annotations(
     Ok(CoreVariantAnnotations { ac, an, af, ns, dp })
 }
 
-/// Canonicalize FORMAT key ordering for deterministic VCF output.
-/// Preferred prefix order: `GT`, `GQ`, `DP`, `AD`, `PL`.
-/// Remaining keys keep deterministic lexicographic order.
-pub fn canonicalize_format_keys(keys: &[String]) -> Vec<String> {
-    // Lifetime: `&str` entries borrow from `keys` for this function only; own Strings
-    // are allocated once when building the returned Vec.
-    let mut seen: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    for k in keys {
-        if !k.is_empty() {
-            seen.insert(k.as_str());
-        }
-    }
-    let preferred = ["GT", "GQ", "DP", "AD", "PL"];
-    let mut out = Vec::new();
-    for k in preferred {
-        if seen.remove(k) {
-            out.push(k.to_string());
-        }
-    }
-    out.extend(seen.into_iter().map(str::to_string));
-    out
-}
-
 /// Sort genotyped calls deterministically by dictionary order, then position, then allele key.
 pub fn sort_genotyped_calls_deterministic(
     calls: &mut [GenotypedVariantCall],
@@ -612,7 +589,7 @@ pub fn sort_genotyped_calls_deterministic(
             .then(a.alternates.join(",").cmp(&b.alternates.join(",")))
     });
     for c in calls {
-        c.format_keys = canonicalize_format_keys(&c.format_keys);
+        c.format_keys = gatk_core::io::vcf::htsjdk_genotype_key_order(&c.format_keys);
     }
     Ok(())
 }
