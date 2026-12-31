@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "GIAB_MODE (smoke|ci-subset|wall-losers|chr20-21|autosomes)"
+        description: "GIAB_MODE (smoke|ci-subset|wall-losers|chr20-21|holdout|autosomes)"
         required: true
         default: "ci-subset"
       samples:

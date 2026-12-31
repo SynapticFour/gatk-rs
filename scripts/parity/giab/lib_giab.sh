@@ -243,6 +243,13 @@ giab_build_intervals() {
       echo "20:1-63025520"
       echo "21:1-48129895"
       ;;
+    holdout)
+      # Regions the parity work was never tuned on (outside chr20/21 and the 50 kb probes):
+      # a gene-dense chr1 block, a chr17 block and the non-N part of chr22.
+      echo "${GIAB_HOLDOUT_CHR1:-1:150000001-170000000}"
+      echo "${GIAB_HOLDOUT_CHR17:-17:40000001-60000000}"
+      echo "${GIAB_HOLDOUT_CHR22:-22:16000001-51304566}"
+      ;;
     autosomes)
       local chr
       for chr in $(seq 1 22); do
@@ -270,6 +277,9 @@ giab_mode_description() {
       ;;
     chr20-21)
       echo "CHR20-21: full chromosomes 20 and 21 only."
+      ;;
+    holdout)
+      echo "HOLDOUT: chr1:150-170 Mb, chr17:40-60 Mb and chr22:16 Mb-end, never used for parity tuning."
       ;;
     autosomes)
       echo "AUTOSOMES: chromosomes 1–22 in full. Requires large RAM/disk/time — not for M4 laptops."
@@ -395,6 +405,15 @@ giab_write_hc_shards() {
             return 2
             ;;
         esac
+      done < "${intervals_file}"
+      ;;
+    holdout)
+      # Prefixes keep the hs37d5 contig order (1, 17, 22) for the ordered concat.
+      local n=0
+      while IFS= read -r iv || [[ -n "${iv}" ]]; do
+        [[ -z "${iv}" ]] && continue
+        giab_write_interval_windows "${shard_dir}" "$(printf '%02d' "${n}")_chr${iv%%:*}" "${iv}" "${window_bp}"
+        n=$((n + 1))
       done < "${intervals_file}"
       ;;
     autosomes)

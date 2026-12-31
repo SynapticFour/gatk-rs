@@ -6,6 +6,7 @@
 #   smoke       small windows only (M4 / PR)
 #   ci-subset   FULL chr20+chr21 + 50kb probes on other autosomes  ← CI default
 #   chr20-21    full chr20+chr21 only
+#   holdout     chr1:150-170 Mb, chr17:40-60 Mb, chr22:16 Mb-end (never used for tuning)
 #   autosomes   full chr1–22 (big iron only)
 #
 # Phases (GIAB_PHASE) — for GitHub-hosted 6h job limit:
