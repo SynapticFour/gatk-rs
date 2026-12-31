@@ -38,6 +38,13 @@ pub fn call_disposition(region: &AssemblyRegion) -> AssemblyRegionCallDispositio
 /// First region suitable for ASM-1 parity dumps: active if present, else inactive with reads.
 #[cfg(any(feature = "dev-dumps", test))]
 pub fn select_region_for_asm_dump(regions: &[AssemblyRegion]) -> Option<&AssemblyRegion> {
+    // GATK_RS_DUMP_REGION_START=<1-based start>: the active region starting there (parity dumps).
+    if let Some(want) = std::env::var("GATK_RS_DUMP_REGION_START")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        return regions.iter().find(|r| r.is_active && r.start.get() == want);
+    }
     regions
         .iter()
         .find(|r| {

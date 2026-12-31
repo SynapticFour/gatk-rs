@@ -45,7 +45,7 @@ on:
         type: boolean
         default: false
       ladder_interval:
-        description: "Run the stage ladder on this interval instead of the whole fixture (e.g. one assembly region)"
+        description: "Stage ladder interval instead of the whole fixture; 'interval@start' also dumps only the active region starting at start"
         required: false
         default: ""
       print_sites:
@@ -320,7 +320,9 @@ jobs:
               --java-pk "${d}/java_pk.txt" \
               >> fixtures/genotyper_debug.txt || echo "genotyper debug compare failed: ${fx}"
             if [[ "${STAGE_LADDER}" == "true" ]]; then
-              bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${LADDER_INTERVAL:-${region}}" \
+              ladder_iv="${LADDER_INTERVAL%%@*}"
+              if [[ "${LADDER_INTERVAL}" == *@* ]]; then export GATK_RS_DUMP_REGION_START="${LADDER_INTERVAL##*@}"; fi
+              bash scripts/parity/giab/stage_ladder.sh "${fx}" "${d}" "${ref}" "${ladder_iv:-${region}}" \
                 "${PWD}/target/release/examples/hc_full_parity_gate_dump" "${core}" >> fixtures/stage_ladder.tsv \
                 || echo "stage ladder failed: ${fx}"
             fi

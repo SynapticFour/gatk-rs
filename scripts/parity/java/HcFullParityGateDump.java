@@ -2030,6 +2030,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     final AssemblyResultSet ars =
                             AssemblyBasedCallerUtils.assembleReads(
                                     r,
@@ -2180,6 +2183,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     final AssemblyResultSet ars =
                             AssemblyBasedCallerUtils.assembleReads(
                                     r,
@@ -2273,6 +2279,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     System.out.println("region\t" + r.getStart() + "\t" + r.getEnd());
                     final ReferenceContext refCtx =
                             new ReferenceContext(ctx.reference, r.getSpan(), padding, padding);
@@ -2349,6 +2358,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     final long seed = ((java.util.concurrent.atomic.AtomicLong) seedField.get(rng)).get();
                     System.out.println("rng\t" + r.getContig() + "\t" + r.getStart() + "\t" + r.getEnd()
                             + "\t" + seed + "\t" + haveField.getBoolean(rng));
@@ -2411,6 +2423,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     final AssemblyResultSet ars =
@@ -2486,6 +2501,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     System.out.println(
@@ -2575,6 +2593,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     AssemblyBasedCallerUtils.finalizeRegion(
@@ -2706,6 +2727,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     if (loc < r.getStart() || loc > r.getEnd()) {
@@ -3089,6 +3113,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     if (loc < r.getStart() || loc > r.getEnd()) {
                         continue;
                     }
@@ -3395,6 +3422,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     if (loc < r.getStart() || loc > r.getEnd()) {
@@ -3710,6 +3740,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     if (loc < r.getStart() || loc > r.getEnd()) {
                         continue;
                     }
@@ -3980,6 +4013,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     if (loc < r.getStart() || loc > r.getEnd()) {
                         continue;
                     }
@@ -4044,6 +4080,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     if (loc < r.getStart() || loc > r.getEnd()) {
@@ -4132,6 +4171,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     if (loc < r.getStart() || loc > r.getEnd()) {
                         continue;
                     }
@@ -4210,6 +4252,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     if (loc < r.getStart() || loc > r.getEnd()) {
@@ -4305,6 +4350,9 @@ public final class HcFullParityGateDump {
                     if (!r.isActive()) {
                         continue;
                     }
+                    if (skipByDumpRegionStart(r)) {
+                        continue;
+                    }
                     System.out.println(
                             "6R93\t0\tregion\t"
                                     + r.getContig()
@@ -4392,6 +4440,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     System.out.println(
@@ -6130,6 +6181,12 @@ public final class HcFullParityGateDump {
         }
     }
 
+    /** GATK_RS_DUMP_REGION_START=<1-based start>: dump only the active region starting there. */
+    private static boolean skipByDumpRegionStart(final AssemblyRegion r) {
+        final String want = System.getenv("GATK_RS_DUMP_REGION_START");
+        return want != null && !want.isEmpty() && r.getStart() != Integer.parseInt(want);
+    }
+
     private static void assemblyRegionHaplotypes(final String[] args) throws Exception {
         if (args.length < 3) {
             usage();
@@ -6229,6 +6286,9 @@ public final class HcFullParityGateDump {
                 if (!r.isActive()) {
                     continue;
                 }
+                if (skipByDumpRegionStart(r)) {
+                    continue;
+                }
                 if (earliest == null || r.getStart() < earliest.getStart()) {
                     earliest = r;
                 }
@@ -6325,6 +6385,9 @@ public final class HcFullParityGateDump {
                         return;
                     }
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     final AssemblyResultSet ars =
@@ -6902,6 +6965,9 @@ public final class HcFullParityGateDump {
                 while (iter.hasNext()) {
                     final AssemblyRegion r = iter.next();
                     if (!r.isActive()) {
+                        continue;
+                    }
+                    if (skipByDumpRegionStart(r)) {
                         continue;
                     }
                     if (earliest != null && r.getStart() >= earliest.start) {
@@ -7988,6 +8054,9 @@ public final class HcFullParityGateDump {
                 if (!r.isActive()) {
                     continue;
                 }
+                if (skipByDumpRegionStart(r)) {
+                    continue;
+                }
                 if (coverLocus > 0
                         && (r.getStart() > coverLocus || r.getEnd() < coverLocus)) {
                     continue;
@@ -8220,6 +8289,9 @@ public final class HcFullParityGateDump {
             while (iter.hasNext()) {
                 final AssemblyRegion r = iter.next();
                 if (!r.isActive()) {
+                    continue;
+                }
+                if (skipByDumpRegionStart(r)) {
                     continue;
                 }
                 if (earliest != null && r.getStart() >= earliest.start) {
