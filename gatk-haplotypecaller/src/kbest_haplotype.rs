@@ -99,7 +99,8 @@ impl PathState {
 /// MathUtils.log10(totalOutgoingMultiplicity)`. A zero-multiplicity edge (the splitter's
 /// `processEdgeToRemove` creates them) gives `-Infinity`; zero total gives `NaN`, as in Java.
 pub(crate) fn log_penalty(edge_multiplicity: u32, total_outgoing_multiplicity: u32) -> f64 {
-    (edge_multiplicity as f64).log10() - (total_outgoing_multiplicity as f64).log10()
+    crate::java_math::log10_int(edge_multiplicity as u64)
+        - crate::java_math::log10_int(total_outgoing_multiplicity as u64)
 }
 
 /// GATK `GraphBasedKBestHaplotypeFinder` `PriorityQueue` score order.

@@ -49,6 +49,8 @@ pub mod hc_genotyping_engine;
 /// Observe-only production HC profiler (`GATK_RS_HC_PROFILE`).
 pub(crate) mod hc_profile;
 pub(crate) mod hq_soft_clip;
+pub mod java_math;
+mod java_math_log10_exceptions;
 pub(crate) mod junction_kbest;
 pub(crate) mod junction_tree_graph;
 pub mod kbest_haplotype;
