@@ -148,7 +148,7 @@ jobs:
             parity/realworld/assets/GRCh38_no_alt.fa
             parity/realworld/assets/GRCh38_no_alt.fa.fai
             parity/realworld/assets/GRCh38_no_alt.dict
-          key: grch38-no-alt-v1
+          key: grch38-no-alt-v1  # gitleaks:allow (actions/cache key, not a secret)
 
       - name: Fetch GIAB truth sets
         run: |
