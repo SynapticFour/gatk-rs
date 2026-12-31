@@ -1,6 +1,6 @@
 # ADR 0001: Scope boundary — germline short-variant workflow, not a full GATK4 port
 
-- **Status:** Accepted
+- **Status:** Accepted; the BQSR and Mutect2 rows are superseded by [ADR 0003](0003-germline-pipeline-scope.md)
 - **Date:** 2026-07-23
 - **Decision:** gatk-rs is **intentionally not** a complete GATK4 reimplementation. Product
   effort concentrates on the germline short-variant calling and cohort workflow:

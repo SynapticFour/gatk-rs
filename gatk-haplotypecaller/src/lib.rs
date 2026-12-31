@@ -545,4 +545,4 @@ mod tests {
     }
 }
 
-pub mod java_number_format;
+pub use gatk_common::java_number_format;
