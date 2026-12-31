@@ -229,18 +229,11 @@ pub fn approximate_log10_sum_log10_pair(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Java `Math.round(double)` narrowed to PL-range values (`Math.floor(x + 0.5)` for finite `x`).
+/// Java `Math.round(double)` narrowed to PL-range values.
 #[inline]
 fn java_math_round_double_to_i32(x: f64) -> i32 {
     debug_assert!(x.is_finite());
-    let rounded = (x + 0.5).floor();
-    if rounded < i32::MIN as f64 {
-        i32::MIN
-    } else if rounded > i32::MAX as f64 {
-        i32::MAX
-    } else {
-        rounded as i32
-    }
+    crate::java_math::round(x).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// Genotype likelihoods as consumed by HC `AlleleFrequencyCalculator` after VC construction:
