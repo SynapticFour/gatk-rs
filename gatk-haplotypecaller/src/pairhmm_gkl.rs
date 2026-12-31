@@ -506,7 +506,9 @@ pub fn score_haps_gkl(
     overall_gcp: &[u8],
 ) -> Vec<f64> {
     let fctx = float_context();
-    let log10_init_f = fctx.initial_constant.log10();
+    // `g_ctxf.LOG10_INITIAL_CONSTANT = log10f(INITIAL_CONSTANT)` and `log10f(result)`: glibc's
+    // log10f, computed in software so the host libm cannot change the last bit.
+    let log10_init_f = crate::glibc_log10f::log10f(fctx.initial_constant);
     // Float pass, LANES haplotypes at a time (empty inputs score 0 as before).
     let mut float_results = vec![0f32; haplotypes.len()];
     if !read_bases.is_empty() {
@@ -550,7 +552,7 @@ pub fn score_haps_gkl(
                 );
                 rd.log10() - dctx.initial_constant.log10()
             } else {
-                (rf.log10() - log10_init_f) as f64
+                (crate::glibc_log10f::log10f(rf) - log10_init_f) as f64
             }
         })
         .collect()
