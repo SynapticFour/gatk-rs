@@ -554,7 +554,9 @@ fn cigar_pair_transform(op12: CigarOperator, op23: CigarOperator) -> CigarPairTr
 
 /// GATK `AlignmentUtils.applyCigarToCigar` (read→hap composed with hap→ref).
 pub fn apply_cigar_to_cigar(first_to_second: &Cigar, second_to_third: &Cigar) -> Cigar {
-    let mut out = Cigar::new();
+    // Java builds the result with `new CigarBuilder()` (deletions at the ends removed, a
+    // deletion after an insertion moved before it) and returns `make()`.
+    let mut out = CigarBuilder::default_trim();
     let n12 = first_to_second.elements.len();
     let n23 = second_to_third.elements.len();
     let mut i12 = 0usize;
@@ -563,14 +565,16 @@ pub fn apply_cigar_to_cigar(first_to_second: &Cigar, second_to_third: &Cigar) ->
     let mut elt23 = 0usize;
     let mut run_op: Option<CigarOperator> = None;
     let mut run_len = 0usize;
-    let flush = |out: &mut Cigar, run_op: &mut Option<CigarOperator>, run_len: &mut usize| {
-        if let Some(op) = run_op.take() {
-            if *run_len > 0 {
-                out.push(*run_len, op);
+    let flush =
+        |out: &mut CigarBuilder, run_op: &mut Option<CigarOperator>, run_len: &mut usize| {
+            if let Some(op) = run_op.take() {
+                out.add(CigarElement {
+                    length: *run_len,
+                    operator: op,
+                });
+                *run_len = 0;
             }
-            *run_len = 0;
-        }
-    };
+        };
     while i12 < n12 && i23 < n23 {
         let e12 = &first_to_second.elements[i12];
         let e23 = &second_to_third.elements[i23];
@@ -596,7 +600,7 @@ pub fn apply_cigar_to_cigar(first_to_second: &Cigar, second_to_third: &Cigar) ->
         }
     }
     flush(&mut out, &mut run_op, &mut run_len);
-    out
+    out.make()
 }
 
 /// GATK `AlignmentUtils.leftAlignIndels` for read→ref CIGAR after hap projection.
@@ -995,6 +999,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(11, CigarOperator::Match), (1, CigarOperator::Insertion)]
         );
+    }
+
+    #[test]
+    fn read_ending_in_a_haplotype_deletion_then_insertion_drops_the_deletion_and_left_aligns() {
+        // hap->ref 97M2D3I...; a 99-base read covering two of the inserted haplotype bases.
+        // Java's applyCigarToCigar builds with CigarBuilder, so the trailing 2D before the 2I
+        // is removed (97M2I) and leftAlignIndels can shift the insertion: 96M2I1M.
+        let mut read_to_hap = Cigar::new();
+        read_to_hap.push(99, CigarOperator::Match);
+        let mut hap_to_ref = Cigar::new();
+        hap_to_ref.push(97, CigarOperator::Match);
+        hap_to_ref.push(2, CigarOperator::Deletion);
+        hap_to_ref.push(3, CigarOperator::Insertion);
+        hap_to_ref.push(50, CigarOperator::Match);
+        let r2r = apply_cigar_to_cigar(&read_to_hap, &hap_to_ref);
+        assert_eq!(r2r.to_gatk_string(), "97M2I");
+        let mut reference = vec![b'A'; 96];
+        reference.extend_from_slice(b"TGC");
+        reference.extend(std::iter::repeat_n(b'A', 60));
+        let mut read = reference[..97].to_vec();
+        read.extend_from_slice(b"TT");
+        let left = left_align_indels_for_read(&r2r, &reference, &read, 0);
+        assert_eq!(left.cigar.to_gatk_string(), "96M2I1M");
     }
 
     use super::*;
