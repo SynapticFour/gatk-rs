@@ -430,27 +430,20 @@ impl RecalibrationReport {
         }
         r.quantized = quant;
         let t0 = get("RecalTable0")?;
-        let (rg, eq, est, obs, err) = (
+        let (rg, est, obs, err) = (
             col(t0, "ReadGroup")?,
-            col(t0, "EmpiricalQuality")?,
             col(t0, "EstimatedQReported")?,
             col(t0, "Observations")?,
             col(t0, "Errors")?,
         );
         for row in &t0.rows {
-            let d = RecalDatum::from_report(
-                num(&row[obs])?,
-                num(&row[err])?,
-                num(&row[est])?,
-                num(&row[eq])?,
-            );
+            let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, num(&row[est])?);
             r.read_group.insert(row[rg].clone(), d);
         }
         let t1 = get("RecalTable1")?;
-        let (rg, qs, eq, obs, err) = (
+        let (rg, qs, obs, err) = (
             col(t1, "ReadGroup")?,
             col(t1, "QualityScore")?,
-            col(t1, "EmpiricalQuality")?,
             col(t1, "Observations")?,
             col(t1, "Errors")?,
         );
@@ -458,32 +451,21 @@ impl RecalibrationReport {
             let q: i32 = num(&row[qs])?;
             // `RecalibrationReport.parseQualityScoreTable`: the estimated quality is the
             // reported quality itself.
-            let d = RecalDatum::from_report(
-                num(&row[obs])?,
-                num(&row[err])?,
-                f64::from(q),
-                num(&row[eq])?,
-            );
+            let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, f64::from(q));
             r.quality.insert((row[rg].clone(), q), d);
         }
         let t2 = get("RecalTable2")?;
-        let (rg, qs, cv, cn, eq, obs, err) = (
+        let (rg, qs, cv, cn, obs, err) = (
             col(t2, "ReadGroup")?,
             col(t2, "QualityScore")?,
             col(t2, "CovariateValue")?,
             col(t2, "CovariateName")?,
-            col(t2, "EmpiricalQuality")?,
             col(t2, "Observations")?,
             col(t2, "Errors")?,
         );
         for row in &t2.rows {
             let q: i32 = num(&row[qs])?;
-            let d = RecalDatum::from_report(
-                num(&row[obs])?,
-                num(&row[err])?,
-                f64::from(q),
-                num(&row[eq])?,
-            );
+            let d = RecalDatum::from_report(num(&row[obs])?, num(&row[err])?, f64::from(q));
             match row[cn].as_str() {
                 "Context" => {
                     r.context

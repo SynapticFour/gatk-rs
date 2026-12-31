@@ -37,16 +37,17 @@ impl RecalDatum {
         }
     }
 
-    /// A datum as `RecalibrationReport` reads it back from a table row.
+    /// A datum as `RecalibrationReport.getRecalDatum` reads it back from a table row: counts
+    /// and the estimated reported quality only. The table's empirical quality is ignored on
+    /// purpose; ApplyBQSR recomputes it under the hierarchical conditional prior.
     pub fn from_report(
         num_observations: i64,
         num_mismatches: f64,
         estimated_q_reported: f64,
-        empirical_quality: f64,
     ) -> Self {
         Self {
             estimated_q_reported,
-            empirical_quality,
+            empirical_quality: UNINITIALIZED,
             num_observations,
             num_mismatches_scaled: num_mismatches * MULTIPLIER,
         }
