@@ -1677,6 +1677,10 @@ public final class HcFullParityGateDump {
                 hcArgs.alleles = forceIn;
             }
             forceAllelesInput = forceIn;
+            if ("GVCF".equals(System.getenv("GATK_RS_JAVA_ERC"))) {
+                hcArgs.emitReferenceConfidence =
+                        org.broadinstitute.hellbender.tools.walkers.haplotypecaller.ReferenceConfidenceMode.GVCF;
+            }
             if (nativePairHmmUseDoublePrecision) {
                 final Field useDbl =
                         PairHMMNativeArgumentCollection.class.getDeclaredField(
