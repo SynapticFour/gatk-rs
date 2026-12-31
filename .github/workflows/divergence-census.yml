@@ -130,7 +130,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends samtools curl >/dev/null
           docker pull -q "${GATK_DOCKER_IMAGE}"
           chmod +x giab-bins/gatk-rs
-          test -f parity/realworld/assets/hs37d5.simple.fa
+          test -f parity/realworld/assets/hs37d5.simple.fa || test -f parity/realworld/assets/GRCh38_no_alt.fa
 
       - name: CPU and GKL PairHMM build (FMA use in the AVX / AVX-512 kernels)
         continue-on-error: true
@@ -212,9 +212,12 @@ jobs:
           set -euo pipefail
           case "${SAMPLE}" in
             HG001) bam_url="${GIAB_FTP}/NA12878/NIST_NA12878_HG001_HiSeq_300x/RMNISTHS_30xdownsample.bam" ;;
-            *) echo "::error::only HG001 is wired up"; exit 1 ;;
+            HG002|HG003|HG004) bam_url="https://storage.googleapis.com/deepvariant/case-study-testdata/${SAMPLE}.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam" ;;
+            *) echo "::error::no BAM wired up for ${SAMPLE}"; exit 1 ;;
           esac
+          # The run's reference: GRCh38 runs ship the no-alt set, GRCh37 runs hs37d5.
           ref="${PWD}/parity/realworld/assets/hs37d5.simple.fa"
+          [[ -f "${PWD}/parity/realworld/assets/GRCh38_no_alt.fa" ]] && ref="${PWD}/parity/realworld/assets/GRCh38_no_alt.fa"
           curl -fsSL --retry 3 -o source.bai "${bam_url}.bai"
           mkdir -p fixtures
           printf 'fixture\tgroup\tverdict\tfixture_classes\tbig_run_classes\tcore\n' > fixtures/verdicts.tsv
@@ -233,8 +236,8 @@ jobs:
             d="fixtures/${fx}"
             mkdir -p "${d}"
             region="${chrom}:${start}-${end}"
-            printf 'region\t%s\ncore\t%s\ngroup\t%s (%s)\nbig_run_classes\t%s\nsource_bam\t%s\nreference\ths37d5\nrun\t%s\n' \
-              "${region}" "${core}" "${group}" "${note}" "${sig}" "${bam_url}" "${{ inputs.run_id }}" > "${d}/fixture.tsv"
+            printf 'region\t%s\ncore\t%s\ngroup\t%s (%s)\nbig_run_classes\t%s\nsource_bam\t%s\nreference\t%s\nrun\t%s\n' \
+              "${region}" "${core}" "${group}" "${note}" "${sig}" "${bam_url}" "$(basename "${ref}")" "${{ inputs.run_id }}" > "${d}/fixture.tsv"
             # NCBI sometimes refuses a connection; retry the slice before giving up.
             for attempt in 1 2 3 4; do
               samtools view -b -X "${bam_url}" source.bai "${region}" > "${d}/reads.bam" && break
