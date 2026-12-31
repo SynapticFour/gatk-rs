@@ -1,6 +1,7 @@
 //! GATK 4.4 `RecalDatum`: observation and mismatch counts for one covariate key, with the
 //! Bayesian empirical quality computed on demand.
 
+use crate::java_math::JavaLog10 as _;
 /// `SAMUtils.MAX_PHRED_SCORE`.
 pub const MAX_RECALIBRATED_Q_SCORE: u8 = 93;
 /// `QualityUtils.MAX_REASONABLE_Q_SCORE`.
@@ -58,7 +59,8 @@ impl RecalDatum {
     pub fn combine(&mut self, other: &RecalDatum) {
         let sum_errors = self.calc_expected_errors() + other.calc_expected_errors();
         self.increment(other.num_observations, other.num_mismatches());
-        self.estimated_q_reported = -10.0 * (sum_errors / self.num_observations as f64).log10();
+        self.estimated_q_reported =
+            -10.0 * (sum_errors / self.num_observations as f64).java_log10();
         self.empirical_quality = UNINITIALIZED;
     }
 
@@ -129,7 +131,7 @@ fn log10_qemp_prior_cache() -> &'static [f64; MAX_GATK_USABLE_Q_SCORE + 1] {
         for (i, slot) in out.iter_mut().enumerate() {
             let diff = i as f64 - mean;
             let v = norm * (-diff * diff * i2s2).exp();
-            let mut l = v.log10();
+            let mut l = v.java_log10();
             if l.is_infinite() {
                 l = -f64::MAX;
             }
@@ -156,7 +158,7 @@ fn log10_binomial_probability(n: i64, k: i64, log10p: f64) -> f64 {
     } else if log10p == 0.0 {
         return if k == n { 0.0 } else { f64::NEG_INFINITY };
     }
-    let log10_one_minus_p = (1.0 - 10f64.powf(log10p)).log10();
+    let log10_one_minus_p = (1.0 - 10f64.powf(log10p)).java_log10();
     let coef = log10_factorial(n) - log10_factorial(k) - log10_factorial(n - k);
     coef + log10p * k as f64 + log10_one_minus_p * (n - k) as f64
 }
@@ -224,7 +226,7 @@ mod tests {
         a.combine(&b);
         assert_eq!(a.num_observations(), 200);
         assert!((a.num_mismatches() - 2.0).abs() < 1e-12);
-        let expected = -10.0 * ((100.0 * 0.01 + 100.0 * 0.001) / 200.0f64).log10();
+        let expected = -10.0 * ((100.0 * 0.01 + 100.0 * 0.001) / 200.0f64).java_log10();
         assert!((a.estimated_q_reported() - expected).abs() < 1e-12);
     }
 }

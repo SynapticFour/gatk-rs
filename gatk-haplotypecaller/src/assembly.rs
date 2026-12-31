@@ -1,6 +1,7 @@
 //! Local assembly graph scaffolding.
 
 use crate::bio_ids::KmerSize;
+use crate::java_math::JavaLog10 as _;
 use gatk_common::{GatkError, GatkResult};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
@@ -529,7 +530,7 @@ impl AssemblyGraph {
     fn log10_max_edge_support(&self) -> f64 {
         self.edges
             .values()
-            .map(|&s| (s.max(1) as f64).log10())
+            .map(|&s| (s.max(1) as f64).java_log10())
             .fold(f64::NEG_INFINITY, f64::max)
     }
 
@@ -538,7 +539,7 @@ impl AssemblyGraph {
         if sum == 0 {
             f64::NEG_INFINITY
         } else {
-            (sum as f64).log10()
+            (sum as f64).java_log10()
         }
     }
 

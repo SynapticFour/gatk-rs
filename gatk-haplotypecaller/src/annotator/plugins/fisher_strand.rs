@@ -1,6 +1,7 @@
 //! GATK `FisherStrand` — Fisher's exact test on ref/alt × forward/reverse counts (production).
 
 use crate::activity_scoring::log10_sum_log10;
+use crate::java_math::JavaLog10 as _;
 
 /// GATK `FisherStrand.MIN_PVALUE`.
 pub const MIN_PVALUE: f64 = 1e-320;
@@ -88,7 +89,7 @@ fn fisher_exact_two_sided_p_value(table: &[[i32; 2]; 2]) -> f64 {
 
 /// GATK `QualityUtils.phredScaleErrorRate`.
 fn phred_scale_error_rate(error_rate: f64) -> f64 {
-    let log10_err = error_rate.log10();
+    let log10_err = error_rate.java_log10();
     phred_scale_log10_error_rate(log10_err)
 }
 

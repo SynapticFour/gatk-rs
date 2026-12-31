@@ -7,6 +7,7 @@ use crate::genotyping::{
     ReadLikelihoodRow,
 };
 use crate::haplotype::Haplotype;
+use crate::java_math::JavaLog10 as _;
 use crate::pairhmm_log10::log10_pairhmm_likelihood_parity_defaults;
 use gatk_common::{GatkError, GatkResult};
 use std::io::Write;
@@ -249,7 +250,7 @@ pub fn biallelic_genotype_log10_likelihoods_gatk(
     if read_count == 0 {
         return vec![0.0, 0.0, 0.0];
     }
-    let log10_ploidy = 2.0_f64.log10();
+    let log10_ploidy = 2.0_f64.java_log10();
     let denominator = read_count as f64 * log10_ploidy;
     let mut g0 = 0.0_f64;
     let mut g1 = 0.0_f64;
