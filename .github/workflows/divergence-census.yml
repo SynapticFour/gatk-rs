@@ -44,6 +44,10 @@ on:
         description: "Run both engines on the fixtures with -ERC GVCF (for a gvcf run)"
         type: boolean
         default: false
+      print_sites:
+        description: "Comma-separated contig:pos; print both engines' AD allele lists and genotyper debug there"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -435,6 +439,13 @@ jobs:
             cut -c1-400 fixtures/genotyper_debug.txt
             { echo; echo "## Genotyper input"; echo; echo '```'; cut -c1-300 fixtures/genotyper_debug.txt | head -400; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
           fi
+
+      - name: Print AD allele lists at chosen sites
+        if: ${{ inputs.print_sites != '' }}
+        continue-on-error: true
+        env:
+          PRINT_SITES: ${{ inputs.print_sites }}
+        run: python3 scripts/parity/giab/print_ad_sites.py --sites "${PRINT_SITES}" --fixtures fixtures
 
       - name: Upload fixtures
         uses: actions/upload-artifact@v7
