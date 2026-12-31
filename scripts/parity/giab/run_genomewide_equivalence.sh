@@ -9,6 +9,7 @@
 #   holdout     chr1:150-170 Mb, chr17:40-60 Mb, chr22:16 Mb-end (never used for tuning)
 #   autosomes   full chr1–22 (big iron only)
 #   grch38-chr20  GRCh38 chr20 in full (HG002/HG003/HG004 NovaSeq 35x, public GRCh38 BAMs)
+#   grch38-wes    HG003 whole exome (IDT targets, NovaSeq 100x, GRCh38)
 #
 # Phases (GIAB_PHASE) — for GitHub-hosted 6h job limit:
 #   all       prepare + HC shards + concat + equiv + dashboard (default; local)
@@ -85,6 +86,8 @@ bam_url_for_sample() {
     case "${mode}:$1" in
       grch38-chr20:HG002|grch38-chr20:HG003|grch38-chr20:HG004)
         echo "${grch38_bam_base}/$1.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam" ;;
+      grch38-wes:HG003)
+        echo "${GIAB_WES_BAM_URL:-https://storage.googleapis.com/deepvariant/exome-case-study-testdata/HG003.novaseq.wes_idt.100x.dedup.bam}" ;;
       *) return 1 ;;
     esac
     return 0
@@ -274,7 +277,14 @@ stage_bam_for_interval_list() {
     mv -f "${bai_local}.partial" "${bai_local}"
   fi
   echo "[giab] slicing remote BAM for ${sample} (${#ivs[@]} intervals)…"
-  samtools view -b -X "${bam_url}" "${bai_local}" "${ivs[@]}" > "${out_bam}.partial"
+  if [[ "${#ivs[@]}" -gt 200 ]]; then
+    # Many targets (exome): one BED and the multi-region iterator instead of argv regions.
+    local bed="${out_bam}.targets.bed"
+    printf '%s\n' "${ivs[@]}" | awk -F'[:-]' 'BEGIN{OFS="\t"} {print $1, $2 - 1, $3}' > "${bed}"
+    samtools view -b -M -L "${bed}" -X "${bam_url}" "${bai_local}" > "${out_bam}.partial"
+  else
+    samtools view -b -X "${bam_url}" "${bai_local}" "${ivs[@]}" > "${out_bam}.partial"
+  fi
   mv -f "${out_bam}.partial" "${out_bam}"
   samtools index "${out_bam}" "${out_bai}"
 }

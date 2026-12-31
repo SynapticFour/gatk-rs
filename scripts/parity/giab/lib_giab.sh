@@ -285,6 +285,12 @@ giab_build_intervals() {
       # GRCh38 chr20 in full (public 35x NovaSeq chr20 BAMs of the HG002-HG004 trio).
       echo "chr20:1-64444167"
       ;;
+    grch38-wes)
+      # Exome capture targets (IDT, GRCh38), BED 0-based half-open → 1-based closed.
+      local bed_url="${GIAB_WES_BED_URL:-https://storage.googleapis.com/deepvariant/exome-case-study-testdata/idt_capture_novogene.grch38.bed}"
+      curl -fsSL --retry 3 "${bed_url}" \
+        | awk 'BEGIN{OFS=""} $1 ~ /^chr([0-9]+|X|Y)$/ && $3 > $2 {print $1, ":", $2 + 1, "-", $3}'
+      ;;
     *)
       echo "[giab] unknown GIAB_MODE=${mode}" >&2
       return 2
@@ -315,6 +321,9 @@ giab_mode_description() {
       ;;
     grch38-chr20)
       echo "GRCH38-CHR20: GRCh38 chr20 in full, NovaSeq PCR-free 35x (precisionFDA Truth Challenge V2 reads)."
+      ;;
+    grch38-wes)
+      echo "GRCH38-WES: whole exome, IDT capture targets (no padding), NovaSeq 100x."
       ;;
   esac
 }
@@ -459,6 +468,14 @@ giab_write_hc_shards() {
         [[ -z "${iv}" ]] && continue
         giab_write_interval_windows "${shard_dir}" "00_chr20" "${iv}" "${window_bp}"
       done < "${intervals_file}"
+      ;;
+    grch38-wes)
+      # One shard per contig, in GRCh38 order (chr1..chr22, chrX, chrY), targets as listed.
+      local c n=0
+      for c in $(seq 1 22) X Y; do
+        grep "^chr${c}:" "${intervals_file}" > "${shard_dir}/$(printf '%02d' "${n}")_chr${c}.intervals" || true
+        n=$((n + 1))
+      done
       ;;
     *)
       echo "[giab] unknown mode for sharding: ${mode}" >&2
