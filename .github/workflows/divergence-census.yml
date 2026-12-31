@@ -124,6 +124,30 @@ jobs:
           chmod +x giab-bins/gatk-rs
           test -f parity/realworld/assets/hs37d5.simple.fa
 
+      - name: CPU and GKL PairHMM build (FMA use in the AVX / AVX-512 kernels)
+        continue-on-error: true
+        run: |
+          echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+          echo "flags: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx|avx2|fma|avx512f|avx512dq|avx512vl)$' | tr '\n' ' ')"
+          mkdir -p "${RUNNER_TEMP}/gkl" && cd "${RUNNER_TEMP}/gkl"
+          cid=$(docker create "${GATK_DOCKER_IMAGE}")
+          jar=$(docker run --rm "${GATK_DOCKER_IMAGE}" bash -c 'ls /gatk/gatk-package-*-local.jar' | head -1)
+          docker cp "${cid}:${jar}" gatk.jar && docker rm "${cid}" >/dev/null
+          unzip -o -q gatk.jar 'com/intel/gkl/*' || true
+          unzip -o -q gatk.jar 'libgkl*' 'linux/*' 2>/dev/null || true
+          find . -name '*pairhmm*.so' | head
+          so=$(find . -name 'libgkl_pairhmm_omp.so' | head -1)
+          [[ -z "${so}" ]] && so=$(find . -name 'libgkl_pairhmm*.so' | head -1)
+          echo "so=${so}"
+          objdump -d -C "${so}" > dis.txt
+          for fn in compute_full_prob_avxs compute_full_prob_avx512s; do
+            awk -v f="${fn}" '/^[0-9a-f]+ <.*>:$/{p=index($0,f)>0} p' dis.txt > "${fn}.txt"
+            echo "${fn}: lines $(wc -l < "${fn}.txt") vfmadd $(grep -c 'vfmadd\|vfmsub\|vfnmadd' "${fn}.txt") vmulps $(grep -c vmulps "${fn}.txt") vaddps $(grep -c vaddps "${fn}.txt")"
+          done
+          grep -m3 -n 'vfmadd' compute_full_prob_avx512s.txt || true
+          readelf -d "${so}" | grep -i needed || true
+          docker run --rm "${GATK_DOCKER_IMAGE}" bash -c 'ldd --version | head -1' || true
+
       - name: Build gatk-rs from this ref
         if: inputs.rust_from == 'checkout'
         run: |
