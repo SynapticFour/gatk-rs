@@ -39,7 +39,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bash scripts/parity/giab/download_run_artifacts.sh "${{ inputs.run_id }}" 'giab-genomewide-${{ inputs.run_id }}'
+          # The finalize artifact holds parity/giab/runs/ci/** relative to that directory.
+          mkdir -p parity/giab/runs/ci
+          (cd parity/giab/runs/ci && bash "${GITHUB_WORKSPACE}/scripts/parity/giab/download_run_artifacts.sh" "${{ inputs.run_id }}" 'giab-genomewide-${{ inputs.run_id }}')
           bash scripts/parity/giab/download_run_artifacts.sh "${{ inputs.run_id }}" 'giab-prepare-${{ inputs.run_id }}'
           ls parity/giab/runs/ci/
 
