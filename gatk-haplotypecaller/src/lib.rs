@@ -28,6 +28,7 @@ pub mod assembly_region_iterator;
 pub mod assembly_region_trimmer;
 pub mod assembly_result_set;
 pub mod bio_ids;
+pub mod bqsr;
 pub mod cigar;
 pub(crate) mod cigar_builder;
 /// Multi-sample gVCF merge (GATK CombineGVCFs algorithm slice).
@@ -545,4 +546,4 @@ mod tests {
     }
 }
 
-pub mod java_number_format;
+pub use gatk_common::java_number_format;

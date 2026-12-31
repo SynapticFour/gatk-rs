@@ -1,0 +1,105 @@
+name: GIAB joint genotyping equivalence
+
+# CombineGVCFs + GenotypeGVCFs on the per-sample gVCFs of a finished `giab-genomewide` run with
+# emit=gvcf (for example the HG002/HG003/HG004 trio on grch38-chr20). Java GATK 4.4.0.0 runs on
+# the Java gVCFs, gatk-rs on the gatk-rs gVCFs (the full pipeline), and gatk-rs also on the Java
+# gVCFs, which isolates the joint tools from HaplotypeCaller. Every output is record-diffed
+# against Java's.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of a giab-genomewide emit=gvcf run (artifacts must still exist)"
+        required: true
+      samples:
+        description: "Comma-separated samples of that run"
+        default: "HG002,HG003,HG004"
+      intervals:
+        description: "Intervals for CombineGVCFs / GenotypeGVCFs"
+        default: "chr20"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
+
+jobs:
+  joint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+
+      - name: Download the run's gVCFs, binaries and reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/parity/giab/download_run_artifacts.sh "${{ inputs.run_id }}" 'giab-genomewide-${{ inputs.run_id }}'
+          bash scripts/parity/giab/download_run_artifacts.sh "${{ inputs.run_id }}" 'giab-prepare-${{ inputs.run_id }}'
+          ls parity/giab/runs/ci/
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tabix >/dev/null
+          docker pull -q "${GATK_DOCKER_IMAGE}"
+          chmod +x giab-bins/gatk-rs
+
+      - name: Joint genotyping, three ways
+        env:
+          SAMPLES: ${{ inputs.samples }}
+          INTERVALS: ${{ inputs.intervals }}
+        run: |
+          set -euo pipefail
+          ref="${PWD}/parity/realworld/assets/GRCh38_no_alt.fa"
+          [[ -f "${ref}" ]] || ref="${PWD}/parity/realworld/assets/hs37d5.simple.fa"
+          mkdir -p joint
+          IFS=',' read -r -a samples <<< "${SAMPLES}"
+          for eng in java rust; do
+            for s in "${samples[@]}"; do
+              cp "parity/giab/runs/ci/${s}/hc/${eng}.vcf" "joint/${s}.${eng}.g.vcf"
+              bgzip -f "joint/${s}.${eng}.g.vcf"
+              tabix -f -p vcf "joint/${s}.${eng}.g.vcf.gz"
+            done
+          done
+          java_v=(); java_in=(); rust_in=()
+          for s in "${samples[@]}"; do
+            java_in+=(-V "joint/${s}.java.g.vcf.gz")
+            rust_in+=(-V "joint/${s}.rust.g.vcf.gz")
+          done
+          dj=(docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk)
+          "${dj[@]}" CombineGVCFs -R "${ref}" "${java_in[@]}" -L "${INTERVALS}" -O joint/combined.java.g.vcf --verbosity ERROR
+          "${dj[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${INTERVALS}" -O joint/joint.java.vcf --verbosity ERROR
+          # gatk-rs end to end, on its own gVCFs.
+          ./giab-bins/gatk-rs CombineGVCFs -R "${ref}" "${rust_in[@]}" -L "${INTERVALS}" -O joint/combined.rust.g.vcf
+          ./giab-bins/gatk-rs GenotypeGVCFs -R "${ref}" -V joint/combined.rust.g.vcf -L "${INTERVALS}" -O joint/joint.rust.vcf
+          # gatk-rs joint tools on Java's gVCFs.
+          ./giab-bins/gatk-rs CombineGVCFs -R "${ref}" "${java_in[@]}" -L "${INTERVALS}" -O joint/combined.rust_on_java.g.vcf
+          ./giab-bins/gatk-rs GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${INTERVALS}" -O joint/joint.rust_on_java.vcf
+
+      - name: Compare
+        run: |
+          set -uo pipefail
+          rc=0
+          for pair in "combined.java.g.vcf combined.rust_on_java.g.vcf CombineGVCFs-on-Java-gVCFs" \
+                      "joint.java.vcf joint.rust_on_java.vcf GenotypeGVCFs-on-Java-combined" \
+                      "combined.java.g.vcf combined.rust.g.vcf CombineGVCFs-end-to-end" \
+                      "joint.java.vcf joint.rust.vcf GenotypeGVCFs-end-to-end"; do
+            set -- ${pair}
+            echo "=== $3"
+            python3 scripts/parity/vcf_record_diff.py "joint/$1" "joint/$2" --examples 4 --json "joint/$3.json" || rc=1
+          done
+          exit ${rc}
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: giab-joint-${{ inputs.run_id }}
+          path: joint/*.json
+          retention-days: 30

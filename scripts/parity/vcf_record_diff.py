@@ -5,6 +5,10 @@ A record is *identical* when CHROM, POS, REF, ALT (in order), QUAL, FILTER, ever
 and every FORMAT key/value of the sample are equal. Values are compared as written, except that
 numbers are compared after parsing (so "1.00" == "1.0"); no tolerance is applied.
 
+A record is *byte-identical* when, in addition, QUAL through the sample column are the same text:
+INFO and FORMAT key order, the GT separator and number formatting included. Byte identity is
+reported (text:* rows) but not gated yet.
+
 usage: vcf_record_diff.py JAVA.vcf RUST.vcf [--json OUT.json] [--examples N]
            [--ratchet RATCHET.json [--update-ratchet]]
 
@@ -77,11 +81,15 @@ def iter_sites(path, order):
             fmt_d = {}
             if len(f) >= 10:
                 keys = f[8].split(":")
-                vals = f[9].split(":")
-                for i, k in enumerate(keys):
-                    fmt_d[k] = vals[i] if i < len(vals) else "."
+                samples = f[9:]
+                for si, col in enumerate(samples):
+                    vals = col.split(":")
+                    # Multi-sample VCFs (CombineGVCFs / GenotypeGVCFs): keys per sample column.
+                    prefix = f"{si}:" if len(samples) > 1 else ""
+                    for i, k in enumerate(keys):
+                        fmt_d[prefix + k] = vals[i] if i < len(vals) else "."
             rec = {"QUAL": qual, "FILTER": flt, "INFO": info_d, "FORMAT": fmt_d,
-                   "LINE": "\t".join(f[5:10])[:600]}
+                   "LINE": "\t".join(f[5:10])[:600], "RAW": "\t".join(f[5:])}
             key = (chrom, int(pos), ref, alt)
             if site != cur:
                 if cur is not None:
@@ -115,11 +123,38 @@ def _record_diffs(j, r):
             diffs.append(("INFO/" + kk, a, b))
     for kk in sorted(set(j["FORMAT"]) | set(r["FORMAT"])):
         a, b = j["FORMAT"].get(kk), r["FORMAT"].get(kk)
-        if kk == "GT" and a and b:
+        if kk.rsplit(":", 1)[-1] == "GT" and a and b:
             a, b = a.replace("|", "/"), b.replace("|", "/")
         if norm(a) != norm(b):
             diffs.append(("FORMAT/" + kk, a, b))
     return diffs
+
+
+def _text_diffs(j, r):
+    """Why two value-identical records still differ as text."""
+    jf, rf = j["RAW"].split("\t"), r["RAW"].split("\t")
+    out = []
+    if len(jf) > 2 and len(rf) > 2:
+        jk = [kv.partition("=")[0] for kv in jf[2].split(";")]
+        rk = [kv.partition("=")[0] for kv in rf[2].split(";")]
+        if jk != rk:
+            out.append("INFO_order")
+        jv = dict(kv.partition("=")[::2] for kv in jf[2].split(";"))
+        rv = dict(kv.partition("=")[::2] for kv in rf[2].split(";"))
+        for k in sorted(set(jv) & set(rv)):
+            if jv[k] != rv[k]:
+                out.append("INFO_text/" + k)
+    if len(jf) > 3 and len(rf) > 3 and jf[3] != rf[3]:
+        out.append("FORMAT_order")
+    if len(jf) > 4 and len(rf) > 4:
+        jd = dict(zip(jf[3].split(":"), jf[4].split(":")))
+        rd = dict(zip(rf[3].split(":"), rf[4].split(":")))
+        for k in sorted(set(jd) & set(rd)):
+            if jd[k] != rd[k]:
+                out.append("FORMAT_text/" + k)
+    if jf[0] != rf[0]:
+        out.append("QUAL_text")
+    return out or ["other"]
 
 
 def compare(java_path, rust_path, n_examples):
@@ -149,6 +184,17 @@ def compare(java_path, rust_path, n_examples):
                 diffs = _record_diffs(jg[k], rg[k])
                 if not diffs:
                     c["identical_records"] += 1
+                    # Byte identity of QUAL..SAMPLE as written: catches what the value comparison
+                    # forgives (FORMAT/INFO key order, GT phasing separator, number formatting).
+                    if jg[k]["RAW"] == rg[k]["RAW"]:
+                        c["byte_identical_records"] += 1
+                    else:
+                        for name in _text_diffs(jg[k], rg[k]):
+                            field_mismatch["text:" + name] += 1
+                            if len(examples["text:" + name]) < n_examples:
+                                examples["text:" + name].append(
+                                    {"site": f"{k[0]}:{k[1]} {k[2]}>{k[3]}", "java": "", "rust": "",
+                                     "java_line": jg[k]["LINE"], "rust_line": rg[k]["LINE"]})
                 for name, a, b in diffs:
                     field_mismatch[name] += 1
                     if len(examples[name]) < n_examples:
@@ -173,6 +219,7 @@ def compare(java_path, rust_path, n_examples):
         "union_records": union,
         "same_key_records": c["same_key_records"],
         "identical_records": c["identical_records"],
+        "byte_identical_records": c["byte_identical_records"],
         "identity": c["identical_records"] / union if union else 1.0,
         "java_only": c["java_only"],
         "rust_only": c["rust_only"],
@@ -201,6 +248,10 @@ def main():
         f"[record-diff] identical {res['identical_records']}/{res['union_records']} "
         f"({100 * res['identity']:.4f}%); java-only {res['java_only']}, rust-only {res['rust_only']}, "
         f"same key but different fields {res['same_key_records'] - res['identical_records']}"
+    )
+    print(
+        f"[record-diff] byte-identical {res['byte_identical_records']}/{res['union_records']} "
+        "(QUAL..SAMPLE as written; reported, not yet gated)"
     )
     if res["out_of_order_records"]:
         print(f"[record-diff] out-of-order records: {res['out_of_order_records']}")

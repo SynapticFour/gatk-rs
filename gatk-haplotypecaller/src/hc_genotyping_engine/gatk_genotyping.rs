@@ -102,6 +102,27 @@ fn non_ref_likelihood(row: &[f64]) -> f64 {
     }
 }
 
+/// `updateNonRefAlleleLikelihoods(allelesToConsider)` for one read whose row already holds a
+/// `<NON_REF>` value at `non_ref`: the median of the considered concrete likelihoods below the
+/// best (the best is searched over every allele).
+fn non_ref_likelihood_considering(row: &[f64], non_ref: usize, consider: &[bool]) -> f64 {
+    let best = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut below: Vec<f64> = row
+        .iter()
+        .enumerate()
+        .filter(|&(i, &v)| i != non_ref && v < best && !v.is_nan() && consider[i])
+        .map(|(_, &v)| v)
+        .collect();
+    let m = commons_median(&mut below);
+    if !m.is_nan() {
+        m
+    } else if row.len() - 1 <= 1 {
+        f64::NAN
+    } else {
+        best
+    }
+}
+
 thread_local! {
     /// `GenotypingEngine.upstreamDeletionsLoc`: engine-lifetime state (contig, start, end).
     static UPSTREAM_DELETIONS: RefCell<Vec<(String, u64, u64)>> = const { RefCell::new(Vec::new()) };
@@ -924,6 +945,17 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         };
         let sub_pls = gls_to_pls(&sub);
 
+        // `prepareReadAlleleLikelihoodsForAnnotation`: when the call kept fewer alleles than the
+        // likelihoods hold, `<NON_REF>` is recomputed over the call's alleles only. The filtered
+        // reads are added after this, with zero likelihoods.
+        if erc && out_idx.len() != n_alleles {
+            let non_ref = n_alleles - 1;
+            let consider: Vec<bool> = (0..n_alleles).map(|i| out_idx.contains(&i)).collect();
+            for (_, row) in rows.iter_mut() {
+                row[non_ref] = non_ref_likelihood_considering(row, non_ref, &consider);
+            }
+        }
+
         // Annotation evidence: genotyping reads, then the filtered reads with zero likelihoods.
         let annotation_rows: Vec<(usize, Vec<f64>)> = rows
             .iter()
@@ -1435,5 +1467,28 @@ mod phase_tests {
             .map(|c| c.phase.as_ref().map(|p| p.gt))
             .collect();
         assert_eq!(gts, vec![Some("0|1"), Some("0|1"), Some("1|0")]);
+    }
+}
+
+#[cfg(test)]
+mod non_ref_after_call_tests {
+    use super::*;
+
+    #[test]
+    fn non_ref_is_recomputed_over_the_call_alleles() {
+        // HG001 21:10700782 (gVCF): alleles C, *, T, <NON_REF>; the call keeps C, T, <NON_REF>.
+        let mut row = vec![
+            -2.3154563903808594,
+            -2.3384552001953125,
+            -2.6160202026367188,
+        ];
+        row.push(non_ref_likelihood(&row));
+        assert!(
+            (row[3] - -2.4772377014160156).abs() < 1e-12,
+            "median over * and T"
+        );
+        let consider = [true, false, true, true];
+        let v = non_ref_likelihood_considering(&row, 3, &consider);
+        assert_eq!(v, -2.6160202026367188, "Java: only T is considered");
     }
 }
