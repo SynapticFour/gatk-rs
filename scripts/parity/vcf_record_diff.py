@@ -80,7 +80,8 @@ def iter_sites(path, order):
                 vals = f[9].split(":")
                 for i, k in enumerate(keys):
                     fmt_d[k] = vals[i] if i < len(vals) else "."
-            rec = {"QUAL": qual, "FILTER": flt, "INFO": info_d, "FORMAT": fmt_d}
+            rec = {"QUAL": qual, "FILTER": flt, "INFO": info_d, "FORMAT": fmt_d,
+                   "LINE": "\t".join(f[5:10])[:600]}
             key = (chrom, int(pos), ref, alt)
             if site != cur:
                 if cur is not None:
@@ -152,7 +153,8 @@ def compare(java_path, rust_path, n_examples):
                     field_mismatch[name] += 1
                     if len(examples[name]) < n_examples:
                         examples[name].append(
-                            {"site": f"{k[0]}:{k[1]} {k[2]}>{k[3]}", "java": a, "rust": b}
+                            {"site": f"{k[0]}:{k[1]} {k[2]}>{k[3]}", "java": a, "rust": b,
+                             "java_line": jg[k]["LINE"], "rust_line": rg[k]["LINE"]}
                         )
             elif k in jg:
                 c["java_only"] += 1
@@ -206,6 +208,11 @@ def main():
         print(f"[record-diff]   {name:<22} {n:>7}")
         for ex in res["examples"][name]:
             print(f"[record-diff]       {ex['site']}: java={ex['java']} rust={ex['rust']}")
+        # The first example's full records (QUAL FILTER INFO FORMAT SAMPLE).
+        ex0 = res["examples"][name][0] if res["examples"][name] else None
+        if ex0 is not None:
+            print(f"[record-diff]         java: {ex0['java_line']}")
+            print(f"[record-diff]         rust: {ex0['rust_line']}")
     for label in ("java_only_examples", "rust_only_examples"):
         if res[label]:
             print(f"[record-diff]   {label}: " + ", ".join(res[label]))
