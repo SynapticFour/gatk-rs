@@ -95,11 +95,11 @@ impl PathState {
     }
 }
 
+/// `KBestHaplotype.computeLogPenaltyScore`: `MathUtils.log10(edgeMultiplicity) -
+/// MathUtils.log10(totalOutgoingMultiplicity)`. A zero-multiplicity edge (the splitter's
+/// `processEdgeToRemove` creates them) gives `-Infinity`; zero total gives `NaN`, as in Java.
 pub(crate) fn log_penalty(edge_multiplicity: u32, total_outgoing_multiplicity: u32) -> f64 {
-    if total_outgoing_multiplicity == 0 {
-        return 0.0;
-    }
-    (edge_multiplicity.max(1) as f64).log10() - (total_outgoing_multiplicity.max(1) as f64).log10()
+    (edge_multiplicity as f64).log10() - (total_outgoing_multiplicity as f64).log10()
 }
 
 /// GATK `GraphBasedKBestHaplotypeFinder` `PriorityQueue` score order.
@@ -113,14 +113,25 @@ pub(crate) fn log_penalty(edge_multiplicity: u32, total_outgoing_multiplicity: u
 /// `f64::to_bits()` as `u64` **reverses** that relation for negatives and is not
 /// this contract.
 ///
-/// NaN is ranked below every finite so it cannot occupy the heap head. `±0.0`
-/// follows [`f64::total_cmp`] (`-0.0 < 0.0`, matching `Double.compare`).
+/// Ties and special values follow `Double.compare` exactly: a NaN score (a zero total
+/// outgoing multiplicity) ranks above every number, so Java polls it first; `-Infinity`
+/// (a zero-multiplicity edge) ranks below every finite score.
 pub(crate) fn cmp_graph_kbest_score(lhs: f64, rhs: f64) -> Ordering {
-    match (lhs.is_nan(), rhs.is_nan()) {
-        (true, true) => Ordering::Equal,
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        (false, false) => lhs.total_cmp(&rhs),
+    // `Double.compare`: numeric order, `-0.0 < 0.0`, and every NaN equal to every other and
+    // greater than any number (canonical `doubleToLongBits`).
+    let key = |v: f64| -> i64 {
+        if v.is_nan() {
+            0x7ff8_0000_0000_0000
+        } else {
+            v.to_bits() as i64
+        }
+    };
+    if lhs < rhs {
+        Ordering::Less
+    } else if lhs > rhs {
+        Ordering::Greater
+    } else {
+        key(lhs).cmp(&key(rhs))
     }
 }
 
@@ -573,9 +584,27 @@ mod tests {
             "sanity: u64 bit order inverts negative scores"
         );
         assert_eq!(cmp_graph_kbest_score(hi, lo), Ordering::Greater);
-        assert_eq!(cmp_graph_kbest_score(f64::NAN, 0.0), Ordering::Less);
-        assert_eq!(cmp_graph_kbest_score(0.0, f64::NAN), Ordering::Greater);
+        // `Double.compare`: NaN above every number, -Infinity below every finite, -0.0 < 0.0.
+        assert_eq!(cmp_graph_kbest_score(f64::NAN, 0.0), Ordering::Greater);
+        assert_eq!(cmp_graph_kbest_score(0.0, f64::NAN), Ordering::Less);
         assert_eq!(cmp_graph_kbest_score(f64::NAN, f64::NAN), Ordering::Equal);
+        assert_eq!(
+            cmp_graph_kbest_score(-f64::NAN, f64::INFINITY),
+            Ordering::Greater
+        );
+        assert_eq!(
+            cmp_graph_kbest_score(f64::NEG_INFINITY, -1e300),
+            Ordering::Less
+        );
+        assert_eq!(cmp_graph_kbest_score(-0.0, 0.0), Ordering::Less);
+    }
+
+    #[test]
+    fn zero_multiplicity_edges_score_like_java() {
+        // `computeLogPenaltyScore(0, t)` is -Infinity; `(0, 0)` is NaN.
+        assert_eq!(log_penalty(0, 5), f64::NEG_INFINITY);
+        assert!(log_penalty(0, 0).is_nan());
+        assert_eq!(log_penalty(3, 3), 0.0);
     }
 
     #[test]
