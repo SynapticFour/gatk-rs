@@ -139,6 +139,10 @@ jobs:
           echo "--- HotSpot Math.log10 on integers vs runner libm"
           docker run --rm -v "${PWD}/scripts:/probe:ro" -v "${RUNNER_TEMP}/tables:/out" "${GATK_DOCKER_IMAGE}" bash -c 'mkdir -p /tmp/p && javac -d /tmp/p /probe/parity/java/MathLog10Probe.java && java -cp /tmp/p MathLog10Probe 1048576 > /out/log10.txt' || true
           python3 scripts/parity/giab/compare_int_log10.py "${RUNNER_TEMP}/tables/log10.txt" || true
+          docker run --rm -v "${PWD}/scripts:/probe:ro" "${GATK_DOCKER_IMAGE}" bash -c 'mkdir -p /tmp/p && javac -d /tmp/p /probe/parity/java/MathLog10Exceptions.java && java -cp /tmp/p MathLog10Exceptions 131072' > "${RUNNER_TEMP}/log10exc.txt" || true
+          grep -c LOG10EXC "${RUNNER_TEMP}/log10exc.txt" || true
+          grep LOG10SUMMARY "${RUNNER_TEMP}/log10exc.txt" || true
+          gzip -9c "${RUNNER_TEMP}/log10exc.txt" | base64 -w 0 | fold -w 4000 | sed 's/^/LOG10B64 /'
           echo "--- libm in the GATK container"
           docker run --rm -v "${PWD}/scripts:/probe:ro" "${GATK_DOCKER_IMAGE}" python3 /probe/parity/giab/log10f_probe.py || true
           mkdir -p "${RUNNER_TEMP}/gkl" && cd "${RUNNER_TEMP}/gkl"
