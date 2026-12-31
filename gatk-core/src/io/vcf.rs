@@ -23,6 +23,49 @@ pub struct VcfReader {
     header: VcfHeader,
 }
 
+/// htsjdk `VCFEncoder.formatQualValue`: `String.format("%.2f")`, then a trailing `.00` is cut.
+pub fn htsjdk_format_qual(q: f64) -> String {
+    let s = gatk_common::java_number_format::java_fixed(q, 2);
+    match s.strip_suffix(".00") {
+        Some(t) => t.to_string(),
+        None => s,
+    }
+}
+
+/// htsjdk `VCFEncoder.calcVCFGenotypeKeys`: `GT` first, then every other key in sorted order.
+pub fn htsjdk_genotype_key_order(keys: &[String]) -> Vec<String> {
+    let mut rest: Vec<String> = keys
+        .iter()
+        .filter(|k| k.as_str() != "GT")
+        .cloned()
+        .collect();
+    rest.sort();
+    rest.dedup();
+    let mut out = Vec::with_capacity(rest.len() + 1);
+    if keys.iter().any(|k| k == "GT") {
+        out.push("GT".to_string());
+    }
+    out.extend(rest);
+    out
+}
+
+/// htsjdk `VCFEncoder` writes INFO from a `TreeMap`, so keys come out sorted.
+fn htsjdk_info_key_order(info: &[InfoValue]) -> Vec<InfoValue> {
+    let mut v = info.to_vec();
+    v.sort_by(|a, b| info_value_id(a).cmp(info_value_id(b)));
+    v
+}
+
+fn info_value_id(v: &InfoValue) -> &str {
+    match v {
+        InfoValue::Flag(id)
+        | InfoValue::Integer(id, _)
+        | InfoValue::Float(id, _)
+        | InfoValue::String(id, _)
+        | InfoValue::Character(id, _) => id,
+    }
+}
+
 /// VCF file writer with efficient output.
 /// # Invariants
 /// Header written before variant records. Body bytes are plain-text VCF.
@@ -470,23 +513,20 @@ impl VcfWriter {
         line.push('\t');
         line.push_str(&record.alternate.join(","));
         line.push('\t');
-        line.push_str(
-            &record
-                .quality
-                .map_or(".".to_string(), |q| format!("{:.2}", q)),
-        );
+        line.push_str(&record.quality.map_or(".".to_string(), htsjdk_format_qual));
         line.push('\t');
         line.push_str(&record.filter.join(";"));
         line.push('\t');
-        line.push_str(&self.format_info(&record.info));
+        line.push_str(&self.format_info(&htsjdk_info_key_order(&record.info)));
 
         // Sample data
         if !record.samples.is_empty() {
+            let format = htsjdk_genotype_key_order(&record.format);
             line.push('\t');
-            line.push_str(&record.format.join(":"));
+            line.push_str(&format.join(":"));
             for sample in &record.samples {
                 line.push('\t');
-                line.push_str(&self.format_sample(sample, &record.format));
+                line.push_str(&self.format_sample(sample, &format));
             }
         }
 
@@ -1211,6 +1251,60 @@ mod writer_output_contract_tests {
 
     fn header() -> VcfHeader {
         VcfHeader::default()
+    }
+
+    #[test]
+    fn qual_like_htsjdk() {
+        assert_eq!(htsjdk_format_qual(393.0), "393");
+        assert_eq!(htsjdk_format_qual(41.64), "41.64");
+        assert_eq!(htsjdk_format_qual(2892.6), "2892.60");
+        assert_eq!(htsjdk_format_qual(0.0), "0");
+    }
+
+    #[test]
+    fn format_and_info_keys_are_written_in_htsjdk_order() {
+        let rec = VcfRecord {
+            chromosome: "20".into(),
+            position: 100,
+            id: ".".into(),
+            reference: "A".into(),
+            alternate: vec!["C".into()],
+            quality: Some(30.0),
+            filter: vec![".".into()],
+            info: vec![
+                InfoValue::Integer("DP".into(), vec![5]),
+                InfoValue::Integer("AC".into(), vec![1]),
+                InfoValue::Float("MQRankSum".into(), vec![0.5]),
+                InfoValue::Float("MQ".into(), vec![60.0]),
+            ],
+            format: ["GT", "GQ", "DP", "AD", "PL"].map(String::from).to_vec(),
+            samples: vec![SampleData {
+                gt: Some(Genotype {
+                    alleles: vec![0, 1],
+                    phased: false,
+                }),
+                gq: Some(30.0),
+                dp: Some(5),
+                ad: Some(vec![3, 2]),
+                pl: Some(vec![30, 0, 40]),
+                other: Vec::new(),
+            }],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("o.vcf");
+        let mut w = VcfWriter::new(&path, header()).unwrap();
+        w.write_record(&rec).unwrap();
+        drop(w);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let cols: Vec<&str> = text.trim_end().split('\t').collect();
+        let info_keys: Vec<&str> = cols[7]
+            .split(';')
+            .map(|kv| kv.split('=').next().unwrap())
+            .collect();
+        assert_eq!(info_keys, ["AC", "DP", "MQ", "MQRankSum"]);
+        assert_eq!(cols[5], "30", "htsjdk cuts a trailing .00 from QUAL");
+        assert_eq!(cols[8], "GT:AD:DP:GQ:PL");
+        assert_eq!(cols[9], "0/1:3,2:5:30:30,0,40");
     }
 
     fn assert_plain_text(path: &std::path::Path) {

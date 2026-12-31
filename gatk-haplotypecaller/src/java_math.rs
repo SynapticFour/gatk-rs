@@ -12,6 +12,31 @@
 
 use crate::java_math_log10_exceptions::{EXCEPTIONS, EXCEPTIONS_UPTO};
 
+/// Java `Math.round(double)` (JDK 17): the exact `floor(x + 1/2)`, ties toward positive
+/// infinity, NaN to 0, saturating at the `long` range.
+///
+/// Not `(x + 0.5).floor()`: for `x = 0.49999999999999994` that sum rounds to `1.0`, while
+/// Java gives 0. Not `f64::round` either, which rounds negative ties away from zero.
+pub fn round(x: f64) -> i64 {
+    const SIGNIFICAND_WIDTH: i64 = 53;
+    const EXP_BIAS: i64 = 1023;
+    const EXP_BIT_MASK: i64 = 0x7FF0_0000_0000_0000;
+    const SIGNIF_BIT_MASK: i64 = 0x000F_FFFF_FFFF_FFFF;
+    let bits = x.to_bits() as i64;
+    let biased_exp = (bits & EXP_BIT_MASK) >> (SIGNIFICAND_WIDTH - 1);
+    let shift = (SIGNIFICAND_WIDTH - 2 + EXP_BIAS) - biased_exp;
+    if (shift & -64) == 0 {
+        let mut r = (bits & SIGNIF_BIT_MASK) | (SIGNIF_BIT_MASK + 1);
+        if bits < 0 {
+            r = -r;
+        }
+        ((r >> shift) + 1) >> 1
+    } else {
+        // `(long) a`: NaN to 0, saturating.
+        x as i64
+    }
+}
+
 fn hi(x: f64) -> i32 {
     (x.to_bits() >> 32) as i32
 }
@@ -143,6 +168,26 @@ pub fn log10_int(n: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round_matches_java_math_round() {
+        // Values checked against JDK 17 `Math.round(double)`.
+        let pred = f64::from_bits(0.5f64.to_bits() - 1); // 0.49999999999999994
+        assert_eq!(round(pred), 0);
+        assert_eq!((pred + 0.5).floor(), 1.0, "the naive form rounds this up");
+        assert_eq!(round(0.5), 1);
+        assert_eq!(round(2.5), 3);
+        assert_eq!(round(-0.5), 0);
+        assert_eq!(round(-2.5), -2);
+        assert_eq!(round(-2.5000000000000004), -3);
+        assert_eq!(round(-pred), 0);
+        assert_eq!(round(f64::NAN), 0);
+        assert_eq!(round(1e300), i64::MAX);
+        assert_eq!(round(-1e300), i64::MIN);
+        assert_eq!(round(4503599627370497.0), 4503599627370497);
+        assert_eq!(round(0.0), 0);
+        assert_eq!(round(-0.0), 0);
+    }
 
     #[test]
     fn small_values() {
