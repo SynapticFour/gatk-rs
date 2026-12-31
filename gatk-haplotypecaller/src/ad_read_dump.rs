@@ -74,7 +74,7 @@ pub fn record(site: &str, source: &str, reads: &[DumpRead<'_>], threshold: f64) 
         } else {
             0.0
         };
-        let lls: Vec<String> = r.lls.iter().map(|v| format!("{v:.6}")).collect();
+        let lls: Vec<String> = r.lls.iter().map(|v| format!("{v:?}")).collect();
         out.push_str(&format!(
             "{site}\t{source}\t{}\t{best}\t{conf:.6}\t{}\t{}\t{}\t{}\t{}\n",
             r.qname,

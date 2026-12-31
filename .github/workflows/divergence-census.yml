@@ -204,6 +204,9 @@ jobs:
                 --rust "${d}/rust_ad_reads.tsv" --rust-vcf "${d}/rust.vcf" --fixture "${fx}" \
                 --reads-out fixtures/ad_reads_per_read.tsv \
                 >> fixtures/ad_reads.tsv || echo "ad read compare failed: ${fx}"
+              python3 scripts/parity/giab/compare_ad_likelihoods.py --java "${d}/java_ad_reads.txt" \
+                --rust "${d}/rust_ad_reads.tsv" --fixture "${fx}" \
+                >> fixtures/ad_likelihoods.txt || echo "ad likelihood compare failed: ${fx}"
             fi
             # Per-read rank-sum inputs (ReadPos / BaseQ / MQ), Java vs gatk-rs.
             bash scripts/parity/run_hc_full_parity_java_dump.sh ranksum-annotation-call "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
@@ -358,6 +361,12 @@ jobs:
               print(f"| {r['fixture']} | {r['verdict']} | {r['fixture_classes']} | {r['big_run_classes']} | {r['core']} |")
           PY
 
+      - name: Allele likelihood differences per read (Java ad-annotation-call vs gatk-rs)
+        if: always()
+        run: |
+          if [[ -f fixtures/ad_likelihoods.txt ]]; then
+            cut -c1-400 fixtures/ad_likelihoods.txt | head -n 600
+          fi
       - name: Rank-sum read differences (Java ranksum-annotation-call vs gatk-rs)
         if: always()
         run: |
