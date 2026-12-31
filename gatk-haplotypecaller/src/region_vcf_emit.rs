@@ -609,11 +609,21 @@ fn shape_gvcf_call_record(rec: &mut VcfRecord, gt: &Genotype, call: &GenotypedSi
     rec.info.sort_by(|a, b| info_key(a).cmp(info_key(b)));
     rec.filter = vec![".".to_string()];
     let called = gt.alleles.iter().all(|&a| a >= 0);
+    // `Coverage`: no INFO/DP without evidence.
+    rec.info
+        .retain(|v| !(info_key(v) == "DP" && matches!(v, InfoValue::Integer(_, xs) if xs == &[0])));
+    if !called {
+        // A no-call: `ExcessHet` counts no called genotype (sampleCount 0, empty map), and
+        // `DepthPerAlleleBySample` / `DepthPerSampleHC` skip `!g.isCalled()`; no GQ either.
+        rec.info.retain(|v| info_key(v) != "ExcessHet");
+    }
     // htsjdk writes GT first, then the remaining keys sorted.
-    rec.format = ["GT", "AD", "DP", "GQ"]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
+    let base_keys: &[&str] = if called {
+        &["GT", "AD", "DP", "GQ"]
+    } else {
+        &["GT"]
+    };
+    rec.format = base_keys.iter().map(|s| (*s).to_string()).collect();
     if let Some(ph) = ev.and_then(|e| e.phase.as_ref()) {
         rec.format.extend(["PGT".to_string(), "PID".to_string()]);
         rec.format.push("PL".to_string());
@@ -854,11 +864,14 @@ fn set_allele_count_info(rec: &mut VcfRecord, gt: &Genotype, mle_ac: &[i32]) {
     };
     let mleaf: Vec<f64> = mle
         .iter()
+        // `calculateMLEAlleleFrequencies`: `Math.min(1.0, (double) AC / AN)`, NaN for AN 0.
         .map(|&c| {
-            if an > 0 {
-                (c as f64 / an as f64).min(1.0)
+            let f = c as f64 / an as f64;
+            // Rust's `f64::min` drops a NaN operand; Java's `Math.min` keeps it.
+            if f.is_nan() {
+                f
             } else {
-                0.0
+                f.min(1.0)
             }
         })
         .collect();
@@ -901,6 +914,33 @@ mod tests {
     use super::*;
     use gatk_core::io::vcf::VcfWriter;
     use std::io::Read;
+
+    #[test]
+    fn no_call_mleaf_is_nan_like_java() {
+        let mut rec = VcfRecord {
+            chromosome: "20".to_string(),
+            position: 100,
+            id: ".".to_string(),
+            reference: "C".to_string(),
+            alternate: vec!["CT".to_string(), "<NON_REF>".to_string()],
+            quality: None,
+            filter: vec![".".to_string()],
+            info: vec![
+                InfoValue::Integer("MLEAC".to_string(), vec![0, 0]),
+                InfoValue::Float("MLEAF".to_string(), vec![0.0, 0.0]),
+            ],
+            format: Vec::new(),
+            samples: Vec::new(),
+        };
+        let gt = Genotype {
+            alleles: vec![-1, -1],
+            phased: false,
+        };
+        set_allele_count_info(&mut rec, &gt, &[0, 0]);
+        format_info_like_gatk(&mut rec);
+        let mleaf = rec.info.iter().find(|v| info_key(v) == "MLEAF").unwrap();
+        assert!(matches!(mleaf, InfoValue::String(_, xs) if xs == &["NaN", "NaN"]));
+    }
 
     #[test]
     fn first_diff_position() {

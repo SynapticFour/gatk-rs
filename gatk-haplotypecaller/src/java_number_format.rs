@@ -151,6 +151,10 @@ pub fn java_sci(d: f64, decimals: usize) -> String {
 
 /// htsjdk `VCFEncoder.formatVCFDouble`.
 pub fn format_vcf_double(d: f64) -> String {
+    // Every comparison is false for NaN, so Java takes `%.2f`, which prints "NaN".
+    if d.is_nan() {
+        return "NaN".into();
+    }
     if d < 1.0 {
         if d < 0.01 {
             if d.abs() >= 1e-20 {
