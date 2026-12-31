@@ -42,6 +42,7 @@ pub(crate) mod genotype_site;
 pub(crate) mod genotyper_debug;
 pub mod genotyping;
 pub mod given_alleles;
+pub mod glibc_log10f;
 pub(crate) mod gvcf_pipeline;
 pub mod haplotype;
 pub mod haplotype_cigar;
