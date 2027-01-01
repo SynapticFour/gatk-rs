@@ -116,6 +116,7 @@ for entry in "${stages[@]}"; do
       > "${out}/java_kbest.txt" 2> "${out}/java_kbest.err" || true
     python3 "${here}/giab/kbest_compare.py" "${out}/java_kbest.txt" "${out}/rust_kbest.txt" >&2 || true
     python3 "${here}/giab/seqgraph_compare.py" "${out}/java_graph.dot" "${out}/rust_graph.txt" >&2 || true
+    { wc -l "${out}/java_graph.dot"; cut -c1-400 "${out}/java_graph.dot" | head -n 60 | sed 's/^/GD /'; } >&2 || true
     { echo "--- ${fx}: haplotypes that only one side has ---"
       python3 "${here}/giab/hap_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --max 8 2>&1 | cut -c1-400
       # Region status lines and the per-k assembly probe (Java side; Rust's matched or is
