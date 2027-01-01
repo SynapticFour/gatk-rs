@@ -1,24 +1,30 @@
-//! CombineGVCFs — merge per-sample gVCFs into a multi-sample gVCF (no joint genotyping).
-//! Observable Java contract (GATK 4.4 `CombineGVCFs`):
-//! Union sample columns from input gVCFs.
-//! At each genomic breakpoint induced by record starts / `END`+1, merge overlapping
-//! reference-confidence VCs via `ReferenceConfidenceVariantContextMerger` semantics
-//! ([`crate::ref_confidence_merger::merge_reference_confidence`]).
-//! Remap PL/AD onto the unified allele list; missing samples emit no-call genotypes.
-//! Hom-ref `<NON_REF>` blocks carry `INFO/END`; variant sites emit discrete rows.
-//! This module is a Rust-native walker over that merger kernel — not a Java class clone.
+//! CombineGVCFs: merge single- or multi-sample gVCFs into one multi-sample gVCF.
+//!
+//! A port of GATK 4.4 `CombineGVCFs` on `MultiVariantWalkerGroupedOnStart`, streaming:
+//! - the inputs are read in step, in the order htsjdk's `MergingIterator` gives (a
+//!   `java.util.PriorityQueue` of the inputs, compared by contig and start only);
+//! - records are grouped by start and handed to `apply`, which closes earlier states at the
+//!   intermediate stop sites (`createIntermediateVariants`) and at the new start
+//!   (`mergeWithNewVCs` / `endPreviousStates`);
+//! - stopped contexts with a real ALT allele go through the reference-confidence merger
+//!   ([`crate::ref_confidence_merger`]), the others become one reference block
+//!   (`referenceBlockMerge`).
+//!
+//! Values are carried as the text the inputs hold and written the way htsjdk's `VCFEncoder`
+//! writes them; merged INFO values (medians, `RAW_MQandDP` sums, `DP`) are formatted like
+//! Java's `Integer`/`Double`/`String` attributes.
 
 use crate::ref_confidence_merger::{
     merge_reference_confidence, MergeAllele, MergeGenotype, MergeVcInput, NON_REF_ALLELE,
 };
+use gatk_common::java_number_format::format_vcf_double;
 use gatk_common::{GatkError, GatkResult};
-use gatk_core::io::vcf::{
-    Contig, FormatField, Genotype, InfoField, InfoValue, SampleData, VcfHeader, VcfReader,
-    VcfRecord, VcfWriter,
-};
-use gatk_core::reference::{reference_base_at_1based, SequenceDictionary};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use gatk_core::io::vcf::htsjdk_genotype_key_order;
+use gatk_core::reference::{parse_intervals_cli_string, ReferenceWindowCache, SequenceDictionary};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// CLI / library options for CombineGVCFs.
 #[derive(Debug, Clone)]
@@ -30,957 +36,1225 @@ pub struct CombineGvcfsArgs {
     pub intervals: Option<String>,
 }
 
-/// One loaded single-sample gVCF site (variant or reference block).
+// ---------------------------------------------------------------------------------------
+// Variant contexts as read
+// ---------------------------------------------------------------------------------------
+
+/// One sample column: the FORMAT keys of its row and their text values.
 #[derive(Debug, Clone)]
-pub struct GvcfSite {
-    pub contig: String,
-    /// 1-based inclusive start (VCF POS).
-    pub start: u64,
-    /// 1-based inclusive end (`INFO/END` or POS + REF.len - 1).
-    pub end: u64,
-    pub ref_allele: String,
-    pub alts: Vec<String>,
-    pub sample: SampleData,
-    pub source: String,
+struct Gt {
+    name: Rc<str>,
+    fields: Vec<(Rc<str>, String)>,
 }
 
-/// One input gVCF after load.
+impl Gt {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(k, _)| &**k == key)
+            .map(|(_, v)| v.as_str())
+    }
+    fn has(&self, key: &str) -> bool {
+        self.get(key).is_some_and(|v| v != ".")
+    }
+    /// Ploidy and phasing of the GT field (diploid unphased when absent).
+    fn ploidy_phased(&self) -> (usize, bool) {
+        match self.get("GT") {
+            Some(gt) if gt != "." => (
+                gt.split(['/', '|']).count(),
+                gt.contains('|') && !gt.contains('/'),
+            ),
+            Some(_) => (1, false),
+            None => (2, false),
+        }
+    }
+    fn int_list(&self, key: &str) -> Option<Vec<i32>> {
+        let v = self.get(key)?;
+        if v == "." {
+            return None;
+        }
+        v.split(',').map(|x| x.parse::<i32>().ok()).collect()
+    }
+}
+
 #[derive(Debug, Clone)]
-pub struct LoadedGvcf {
-    pub path: PathBuf,
-    pub sample_name: String,
-    pub header: VcfHeader,
-    pub sites: Vec<GvcfSite>,
+struct Vc {
+    contig: Rc<str>,
+    contig_idx: usize,
+    start: u64,
+    end: u64,
+    id: String,
+    /// REF first.
+    alleles: Vec<String>,
+    /// INFO in file order; `None` for a flag.
+    info: Vec<(String, Option<String>)>,
+    genotypes: Vec<Gt>,
+    source: usize,
 }
 
-/// Inclusive genomic interval on one contig.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Span {
-    pub start: u64,
-    pub end: u64,
+impl Vc {
+    fn n_alleles(&self) -> usize {
+        self.alleles.len()
+    }
+    fn sample_names(&self) -> impl Iterator<Item = &Rc<str>> {
+        self.genotypes.iter().map(|g| &g.name)
+    }
+    fn info(&self, key: &str) -> Option<&str> {
+        self.info
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.as_deref())
+    }
 }
 
-/// Run CombineGVCFs from filesystem paths (CLI entry).
+// ---------------------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------------------
+
+struct Header {
+    meta: Vec<String>,
+    samples: Vec<Rc<str>>,
+    info_types: HashMap<String, String>,
+}
+
+struct Input {
+    lines: Box<dyn BufRead>,
+    header: Header,
+    source: usize,
+    peeked: Option<Vc>,
+    buf: String,
+    line_no: u64,
+    path: PathBuf,
+}
+
+fn open_text(path: &Path) -> GatkResult<Box<dyn BufRead>> {
+    let file = std::fs::File::open(path)
+        .map_err(|e| GatkError::io(format!("open {}", path.display()), e))?;
+    let gz = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"));
+    let r: Box<dyn Read> = if gz {
+        Box::new(flate2::read::MultiGzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    Ok(Box::new(BufReader::with_capacity(1 << 20, r)))
+}
+
+fn header_id(line: &str) -> Option<&str> {
+    let rest = line.split_once("<ID=")?.1;
+    Some(rest.split([',', '>']).next().unwrap_or(rest))
+}
+
+fn header_type(line: &str) -> Option<&str> {
+    let rest = line.split_once(",Type=")?.1;
+    Some(rest.split([',', '>']).next().unwrap_or(rest))
+}
+
+impl Input {
+    fn open(path: &Path, source: usize) -> GatkResult<Self> {
+        let mut lines = open_text(path)?;
+        let mut meta = Vec::new();
+        let samples;
+        let mut info_types = HashMap::new();
+        let mut buf = String::new();
+        let mut line_no = 0;
+        loop {
+            buf.clear();
+            let n = lines
+                .read_line(&mut buf)
+                .map_err(|e| GatkError::io(format!("read {}", path.display()), e))?;
+            if n == 0 {
+                return Err(GatkError::argument(format!(
+                    "{}: no #CHROM header line",
+                    path.display()
+                )));
+            }
+            line_no += 1;
+            let line = buf.trim_end_matches(['\n', '\r']);
+            if let Some(rest) = line.strip_prefix("#CHROM") {
+                samples = rest.split('\t').skip(9).map(Rc::from).collect();
+                break;
+            }
+            if line.starts_with("##INFO=") {
+                if let (Some(id), Some(t)) = (header_id(line), header_type(line)) {
+                    info_types.insert(id.to_string(), t.to_string());
+                }
+            }
+            meta.push(line.to_string());
+        }
+        buf.clear();
+        Ok(Input {
+            lines,
+            header: Header {
+                meta,
+                samples,
+                info_types,
+            },
+            source,
+            peeked: None,
+            buf,
+            line_no,
+            path: path.to_path_buf(),
+        })
+    }
+
+    fn read(&mut self, dict: &SequenceDictionary, contigs: &ContigNames) -> GatkResult<Option<Vc>> {
+        loop {
+            self.buf.clear();
+            let n = self
+                .lines
+                .read_line(&mut self.buf)
+                .map_err(|e| GatkError::io(format!("read {}", self.path.display()), e))?;
+            if n == 0 {
+                return Ok(None);
+            }
+            self.line_no += 1;
+            let line = self.buf.trim_end_matches(['\n', '\r']);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            return parse_record(line, &self.header.samples, self.source, dict, contigs)
+                .map(Some)
+                .map_err(|e| {
+                    GatkError::argument(format!("{}:{}: {e}", self.path.display(), self.line_no))
+                });
+        }
+    }
+}
+
+/// Interned contig names, in dictionary order.
+struct ContigNames {
+    names: Vec<Rc<str>>,
+    index: HashMap<String, usize>,
+}
+
+fn parse_record(
+    line: &str,
+    samples: &[Rc<str>],
+    source: usize,
+    _dict: &SequenceDictionary,
+    contigs: &ContigNames,
+) -> Result<Vc, String> {
+    let f: Vec<&str> = line.split('\t').collect();
+    if f.len() < 8 {
+        return Err("fewer than 8 columns".into());
+    }
+    let contig_idx = *contigs
+        .index
+        .get(f[0])
+        .ok_or_else(|| format!("contig {} is not in the reference dictionary", f[0]))?;
+    let start: u64 = f[1].parse().map_err(|_| format!("bad POS {}", f[1]))?;
+    let mut alleles = vec![f[3].to_string()];
+    if f[4] != "." {
+        alleles.extend(f[4].split(',').map(str::to_string));
+    }
+    let mut info = Vec::new();
+    if f[7] != "." {
+        for kv in f[7].split(';') {
+            match kv.split_once('=') {
+                Some((k, v)) => info.push((k.to_string(), Some(v.to_string()))),
+                None => info.push((kv.to_string(), None)),
+            }
+        }
+    }
+    let end = info
+        .iter()
+        .find(|(k, _)| k == "END")
+        .and_then(|(_, v)| v.as_deref())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(start + f[3].len() as u64 - 1);
+    let mut genotypes = Vec::with_capacity(samples.len());
+    if f.len() > 9 {
+        let keys: Vec<Rc<str>> = f[8].split(':').map(Rc::from).collect();
+        for (i, name) in samples.iter().enumerate() {
+            let col = f.get(9 + i).copied().unwrap_or(".");
+            let vals: Vec<&str> = col.split(':').collect();
+            let fields = keys
+                .iter()
+                .enumerate()
+                .map(|(j, k)| (k.clone(), vals.get(j).copied().unwrap_or(".").to_string()))
+                .collect();
+            genotypes.push(Gt {
+                name: name.clone(),
+                fields,
+            });
+        }
+    }
+    Ok(Vc {
+        contig: contigs.names[contig_idx].clone(),
+        contig_idx,
+        start,
+        end,
+        id: f[2].to_string(),
+        alleles,
+        info,
+        genotypes,
+        source,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// htsjdk MergingIterator over java.util.PriorityQueue
+// ---------------------------------------------------------------------------------------
+
+/// `java.util.PriorityQueue` (binary heap, `siftUp` / `siftDown` as in the JDK) of input
+/// indices keyed by the peeked record's (contig, start). Ties keep heap order, exactly as
+/// `MergingIterator` returns them.
+struct JavaPriorityQueue {
+    heap: Vec<usize>,
+}
+
+impl JavaPriorityQueue {
+    fn key(inputs: &[Input], i: usize) -> (usize, u64) {
+        let v = inputs[i]
+            .peeked
+            .as_ref()
+            .expect("queued input has a record");
+        (v.contig_idx, v.start)
+    }
+    fn offer(&mut self, inputs: &[Input], x: usize) {
+        let mut k = self.heap.len();
+        self.heap.push(x);
+        let kx = Self::key(inputs, x);
+        while k > 0 {
+            let parent = (k - 1) >> 1;
+            let e = self.heap[parent];
+            if kx >= Self::key(inputs, e) {
+                break;
+            }
+            self.heap[k] = e;
+            k = parent;
+        }
+        self.heap[k] = x;
+    }
+    fn poll(&mut self, inputs: &[Input]) -> Option<usize> {
+        if self.heap.is_empty() {
+            return None;
+        }
+        let result = self.heap[0];
+        let x = self.heap.pop().expect("non-empty");
+        let n = self.heap.len();
+        if n > 0 {
+            let kx = Self::key(inputs, x);
+            let mut k = 0;
+            let half = n >> 1;
+            while k < half {
+                let mut child = 2 * k + 1;
+                let mut c = self.heap[child];
+                let right = child + 1;
+                if right < n && Self::key(inputs, c) > Self::key(inputs, self.heap[right]) {
+                    child = right;
+                    c = self.heap[child];
+                }
+                if kx <= Self::key(inputs, c) {
+                    break;
+                }
+                self.heap[k] = c;
+                k = child;
+            }
+            self.heap[k] = x;
+        }
+        Some(result)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Reference
+// ---------------------------------------------------------------------------------------
+
+struct Reference {
+    cache: ReferenceWindowCache,
+    dict: SequenceDictionary,
+    contig: Option<(usize, Vec<u8>)>,
+    names: Rc<ContigNames>,
+}
+
+impl Reference {
+    fn contig_bases(&mut self, idx: usize) -> GatkResult<&[u8]> {
+        if self.contig.as_ref().map(|(i, _)| *i) != Some(idx) {
+            let name = self.names.names[idx].clone();
+            let len = self.dict.contig(&name).map(|c| c.length).unwrap_or(0);
+            let bytes = self
+                .cache
+                .get_interval_bytes(&self.dict, &name, 1, len)?
+                .to_ascii_uppercase();
+            self.contig = Some((idx, bytes));
+        }
+        Ok(&self.contig.as_ref().expect("loaded").1)
+    }
+    /// Base at a 1-based position; 0 past the contig ends (Java `Arrays.copyOfRange` pads with 0).
+    fn base(&mut self, idx: usize, pos: u64) -> GatkResult<u8> {
+        let b = self.contig_bases(idx)?;
+        Ok(if pos >= 1 && (pos as usize) <= b.len() {
+            b[pos as usize - 1]
+        } else {
+            0
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Output records
+// ---------------------------------------------------------------------------------------
+
+/// A Java attribute value: written as `Integer.toString`, `VCFEncoder.formatVCFDouble` or as is.
+#[derive(Debug, Clone)]
+enum Attr {
+    Int(i64),
+    Double(f64),
+    Str(String),
+}
+
+impl Attr {
+    fn write(&self) -> String {
+        match self {
+            Attr::Int(i) => i.to_string(),
+            Attr::Double(d) => format_vcf_double(*d),
+            Attr::Str(s) => s.clone(),
+        }
+    }
+}
+
+struct OutGt {
+    name: Rc<str>,
+    /// FORMAT fields except GT, in the input's order.
+    fields: Vec<(Rc<str>, String)>,
+    ploidy: usize,
+    phased: bool,
+}
+
+struct OutRecord {
+    contig: Rc<str>,
+    start: u64,
+    id: String,
+    alleles: Vec<String>,
+    info: BTreeMap<String, Attr>,
+    genotypes: Vec<OutGt>,
+}
+
+/// GT set to no-call, every other field kept (`makeGenotypeCall(SET_TO_NO_CALL)` on a
+/// `GenotypeBuilder(g)`).
+fn no_call_genotype(g: &Gt, pl: Option<&[i32]>, ad: Option<&[i32]>) -> OutGt {
+    let (ploidy, phased) = g.ploidy_phased();
+    let fields = g
+        .fields
+        .iter()
+        .filter(|(k, _)| &**k != "GT")
+        .map(|(k, v)| {
+            let v = match (&**k, pl, ad) {
+                ("PL", Some(pl), _) => join_ints(pl),
+                ("AD", _, Some(ad)) => join_ints(ad),
+                _ => v.clone(),
+            };
+            (k.clone(), v)
+        })
+        .collect();
+    OutGt {
+        name: g.name.clone(),
+        fields,
+        ploidy,
+        phased,
+    }
+}
+
+fn join_ints(v: &[i32]) -> String {
+    let mut s = String::new();
+    for (i, x) in v.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&x.to_string());
+    }
+    s
+}
+
+struct Writer {
+    out: Box<dyn Write>,
+    samples: Vec<Rc<str>>,
+    line: String,
+}
+
+impl Writer {
+    fn write(&mut self, r: &OutRecord) -> GatkResult<()> {
+        let l = &mut self.line;
+        l.clear();
+        l.push_str(&r.contig);
+        l.push('\t');
+        l.push_str(&r.start.to_string());
+        l.push('\t');
+        l.push_str(&r.id);
+        l.push('\t');
+        l.push_str(&r.alleles[0]);
+        l.push('\t');
+        if r.alleles.len() > 1 {
+            l.push_str(&r.alleles[1..].join(","));
+        } else {
+            l.push('.');
+        }
+        l.push_str("\t.\t.\t");
+        if r.info.is_empty() {
+            l.push('.');
+        } else {
+            for (i, (k, v)) in r.info.iter().enumerate() {
+                if i > 0 {
+                    l.push(';');
+                }
+                l.push_str(k);
+                l.push('=');
+                l.push_str(&v.write());
+            }
+        }
+        // Last genotype of a sample wins (GenotypesContext sample-name map).
+        let mut by_name: HashMap<&str, &OutGt> = HashMap::new();
+        for g in &r.genotypes {
+            by_name.insert(&g.name, g);
+        }
+        let mut keys: Vec<String> = vec!["GT".to_string()];
+        let mut seen: HashSet<&str> = HashSet::new();
+        for g in &r.genotypes {
+            for (k, v) in &g.fields {
+                if v != "." && seen.insert(k) {
+                    keys.push(k.to_string());
+                }
+            }
+        }
+        let keys = htsjdk_genotype_key_order(&keys);
+        l.push('\t');
+        l.push_str(&keys.join(":"));
+        for s in &self.samples {
+            l.push('\t');
+            let mut vals: Vec<String> = Vec::with_capacity(keys.len());
+            match by_name.get(&**s) {
+                Some(g) => {
+                    for k in &keys {
+                        if k == "GT" {
+                            let sep = if g.phased { "|" } else { "/" };
+                            vals.push(vec!["."; g.ploidy].join(sep));
+                        } else {
+                            vals.push(
+                                g.fields
+                                    .iter()
+                                    .find(|(fk, _)| &**fk == k)
+                                    .map(|(_, v)| v.clone())
+                                    .unwrap_or_else(|| ".".to_string()),
+                            );
+                        }
+                    }
+                }
+                None => vals.push("./.".to_string()),
+            }
+            // htsjdk drops trailing missing values.
+            while vals.len() > 1 && vals.last().is_some_and(|v| v == ".") {
+                vals.pop();
+            }
+            l.push_str(&vals.join(":"));
+        }
+        l.push('\n');
+        self.out
+            .write_all(l.as_bytes())
+            .map_err(|e| GatkError::io("write combined gVCF", e))
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The walker
+// ---------------------------------------------------------------------------------------
+
+struct Combiner<'a> {
+    reference: &'a mut Reference,
+    writer: &'a mut Writer,
+    info_types: &'a HashMap<String, String>,
+    intervals: Option<&'a HashMap<usize, Vec<(u64, u64)>>>,
+    overlapping: Vec<Vc>,
+    samples: HashSet<Rc<str>>,
+    /// (contig index, position) of the last written record.
+    prev_pos: Option<(usize, u64)>,
+    ref_after_prev_pos: u8,
+}
+
+impl Combiner<'_> {
+    fn within_interval(&self, contig: usize, pos: u64) -> bool {
+        match self.intervals {
+            None => true,
+            Some(m) => m
+                .get(&contig)
+                .is_some_and(|v| v.iter().any(|&(s, e)| s <= pos && pos <= e)),
+        }
+    }
+
+    /// `CombineGVCFs.apply(List<VariantContext>, ReferenceContext, ...)`.
+    fn apply(&mut self, group: Vec<Vc>) -> GatkResult<()> {
+        let contig = group[0].contig_idx;
+        let min_start = group.iter().map(|v| v.start).min().expect("group");
+        if !self.overlapping.is_empty() {
+            let first = &self.overlapping[0];
+            let (last_contig, last_start) = match self.prev_pos {
+                Some((c, p)) if c == first.contig_idx => (c, p),
+                _ => (first.contig_idx, first.start),
+            };
+            let end = if last_contig == contig {
+                min_start - 1
+            } else {
+                self.overlapping
+                    .iter()
+                    .map(|v| v.end)
+                    .max()
+                    .expect("non-empty")
+            };
+            self.create_intermediate_variants(last_contig, last_start, end)?;
+        }
+        self.merge_with_new_vcs(group)
+    }
+
+    /// `createIntermediateVariants(intervalToClose)` (no band breaking: the default 0).
+    fn create_intermediate_variants(
+        &mut self,
+        contig: usize,
+        start: u64,
+        end: u64,
+    ) -> GatkResult<()> {
+        let mut stops: Vec<u64> = Vec::new();
+        for vc in &self.overlapping {
+            if vc.n_alleles() > 2 {
+                stops.extend(vc.start..=vc.end);
+            } else if vc.end <= end {
+                stops.push(vc.end);
+            }
+        }
+        stops.sort_unstable();
+        stops.dedup();
+        for stop in stops {
+            if stop <= end && stop >= start && self.within_interval(contig, stop) {
+                let ref_bases = [
+                    self.reference.base(contig, stop)?,
+                    self.reference.base(contig, stop + 1)?,
+                ];
+                self.end_previous_states(contig, stop, &ref_bases, &[], true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `mergeWithNewVCs`.
+    fn merge_with_new_vcs(&mut self, vcs: Vec<Vc>) -> GatkResult<()> {
+        if vcs.is_empty() {
+            return Ok(());
+        }
+        let contig = vcs[0].contig_idx;
+        let loc_start = vcs.iter().map(|v| v.start).min().expect("non-empty");
+        if !self.okay_to_skip(&vcs, loc_start) && loc_start > 1 {
+            // Reference window [start-1, end+1] with padding 1, then bases from index 1.
+            let window_start = loc_start.saturating_sub(1).max(1);
+            let b0 = self.reference.base(contig, window_start + 1)?;
+            let b1 = self.reference.base(contig, window_start + 2)?;
+            self.end_previous_states(contig, loc_start - 1, &[b0, b1], &vcs, false)?;
+        }
+        self.overlapping.extend(vcs);
+        for vc in &self.overlapping {
+            for s in vc.sample_names() {
+                self.samples.insert(s.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// `okayToSkipThisSite`: the new contexts start right after the last written position
+    /// and bring no sample that is already open.
+    fn okay_to_skip(&self, vcs: &[Vc], loc_start: u64) -> bool {
+        let intersects = vcs
+            .iter()
+            .flat_map(|v| v.sample_names())
+            .any(|s| self.samples.contains(s));
+        matches!(self.prev_pos, Some((_, p)) if loc_start == p + 1) && !intersects
+    }
+
+    fn is_after(&self, contig: usize, pos: u64) -> bool {
+        match self.prev_pos {
+            None => true,
+            Some((c, p)) => contig > c || (contig == c && pos > p),
+        }
+    }
+
+    /// `endPreviousStates(pos, refBases, variantContexts, forceOutputAtCurrentPosition)`.
+    fn end_previous_states(
+        &mut self,
+        contig: usize,
+        pos: u64,
+        ref_bases: &[u8; 2],
+        new_vcs: &[Vc],
+        force: bool,
+    ) -> GatkResult<()> {
+        let new_samples: HashSet<&Rc<str>> =
+            new_vcs.iter().flat_map(|v| v.sample_names()).collect();
+        let ref_base = ref_bases[0];
+        let ref_next_base = if force { ref_bases[1] } else { ref_base };
+        let mut stopped: Vec<Vc> = Vec::new();
+        let mut i = self.overlapping.len();
+        while i > 0 {
+            i -= 1;
+            let vc = &self.overlapping[i];
+            if vc.start <= pos || vc.contig_idx != contig {
+                stopped.push(vc.clone());
+                let all_new = vc.sample_names().all(|s| new_samples.contains(s));
+                if vc.end == pos || (!new_vcs.is_empty() && !force && all_new) {
+                    let removed = self.overlapping.remove(i);
+                    for s in removed.sample_names() {
+                        self.samples.remove(s);
+                    }
+                }
+            }
+        }
+        if !stopped.is_empty() && self.is_after(contig, pos) {
+            let closing_contig = stopped[0].contig_idx;
+            let rec = if stopped.iter().any(|v| v.n_alleles() > 2) {
+                self.merge_variant(&stopped, pos, ref_base)?
+            } else {
+                Some(self.reference_block_merge(&stopped, pos))
+            };
+            if let Some(rec) = rec {
+                self.writer.write(&rec)?;
+            }
+            self.prev_pos = Some((closing_contig, pos));
+            self.ref_after_prev_pos = ref_next_base;
+        }
+        Ok(())
+    }
+
+    /// `referenceBlockMerge(vcs, end)`.
+    fn reference_block_merge(&self, vcs: &[Vc], end: u64) -> OutRecord {
+        let first = &vcs[0];
+        let (start, ref_allele) = match self.prev_pos {
+            Some((c, p)) if c == first.contig_idx && first.start < p + 1 => {
+                (p + 1, (self.ref_after_prev_pos as char).to_string())
+            }
+            _ => (first.start, first.alleles[0].clone()),
+        };
+        let mut info = BTreeMap::new();
+        if end != start {
+            info.insert("END".to_string(), Attr::Str(end.to_string()));
+        }
+        let genotypes = vcs
+            .iter()
+            .flat_map(|vc| vc.genotypes.iter().map(|g| no_call_genotype(g, None, None)))
+            .collect();
+        OutRecord {
+            contig: first.contig.clone(),
+            start,
+            id: ".".to_string(),
+            alleles: vec![ref_allele, NON_REF_ALLELE.to_string()],
+            info,
+            genotypes,
+        }
+    }
+
+    /// `ReferenceConfidenceVariantContextMerger.merge(vcs, loc, refBase, false, false)`.
+    fn merge_variant(&self, vcs: &[Vc], loc: u64, ref_base: u8) -> GatkResult<Option<OutRecord>> {
+        let inputs: Vec<MergeVcInput> = vcs.iter().map(to_merge_input).collect();
+        let contig_name = vcs[0].contig.clone();
+        let Some(merged) =
+            merge_reference_confidence(&contig_name, loc, &inputs, Some(ref_base), false, false)?
+        else {
+            return Ok(None);
+        };
+        // Genotypes, in the order of the contexts and their samples.
+        let mut genotypes = Vec::new();
+        let mut k = 0;
+        for vc in vcs {
+            for g in &vc.genotypes {
+                let m = &merged.genotypes[k];
+                k += 1;
+                genotypes.push(no_call_genotype(g, m.pl.as_deref(), m.ad.as_deref()));
+            }
+        }
+        // rsIDs and attributes of the contexts that start here.
+        let mut ids: Vec<&str> = Vec::new();
+        let mut depth: i64 = 0;
+        let mut raw_mq: Option<(i64, i64)> = None;
+        let mut values: Vec<(String, Vec<Attr>)> = Vec::new();
+        for vc in vcs {
+            depth += vc_depth(vc);
+            if vc.start != loc {
+                continue;
+            }
+            if vc.id != "." && !ids.contains(&vc.id.as_str()) {
+                ids.push(&vc.id);
+            }
+            for (key, value) in &vc.info {
+                if key == "RAW_MQandDP" {
+                    // RMSMappingQuality.combineRawData: sums of squares and depths.
+                    if let Some(v) = value {
+                        let mut it = v
+                            .split(',')
+                            .map(|x| x.parse::<f64>().map(|d| d as i64).unwrap_or(0));
+                        let (a, b) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
+                        let acc = raw_mq.get_or_insert((0, 0));
+                        acc.0 += a;
+                        acc.1 += b;
+                    }
+                    continue;
+                }
+                let slot = match values.iter().position(|(k, _)| k == key) {
+                    Some(p) => p,
+                    None => {
+                        values.push((key.clone(), Vec::new()));
+                        values.len() - 1
+                    }
+                };
+                let text = value.as_deref().unwrap_or("true");
+                for part in text.split(['[', ',', ']']).filter(|p| !p.is_empty()) {
+                    if let Some(a) =
+                        parse_numeric(self.info_types.get(key).map(String::as_str), part)
+                    {
+                        values[slot].1.push(a);
+                    }
+                }
+            }
+        }
+        let mut info: BTreeMap<String, Attr> = BTreeMap::new();
+        if let Some((a, b)) = raw_mq {
+            info.insert("RAW_MQandDP".to_string(), Attr::Str(format!("{a},{b}")));
+        }
+        for (key, mut vals) in values {
+            match vals.len() {
+                0 => {}
+                1 => {
+                    info.insert(key, vals.pop().expect("one"));
+                }
+                n => {
+                    vals.sort_by(java_compare);
+                    info.insert(key, vals.swap_remove(n / 2));
+                }
+            }
+        }
+        if depth > 0 {
+            info.insert("DP".to_string(), Attr::Str(depth.to_string()));
+        }
+        for stale in ["AC", "AF", "AN", "MLEAC", "MLEAF", "END", "ECNT"] {
+            info.remove(stale);
+        }
+        Ok(Some(OutRecord {
+            contig: contig_name,
+            start: loc,
+            id: if ids.is_empty() {
+                ".".to_string()
+            } else {
+                ids.join(",")
+            },
+            alleles: merged.alleles,
+            info,
+            genotypes,
+        }))
+    }
+}
+
+/// `Comparable.compareTo` of the parsed values (`Integer` or `Double`, as the header says).
+fn java_compare(a: &Attr, b: &Attr) -> std::cmp::Ordering {
+    match (a, b) {
+        (Attr::Int(x), Attr::Int(y)) => x.cmp(y),
+        (Attr::Double(x), Attr::Double(y)) => java_double_compare(*x, *y),
+        (Attr::Int(x), Attr::Double(y)) => java_double_compare(*x as f64, *y),
+        (Attr::Double(x), Attr::Int(y)) => java_double_compare(*x, *y as f64),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+/// `Double.compare`: -0.0 < 0.0, NaN above everything.
+fn java_double_compare(x: f64, y: f64) -> std::cmp::Ordering {
+    match (x.is_nan(), y.is_nan()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Greater,
+        (false, true) => std::cmp::Ordering::Less,
+        _ => x.total_cmp(&y),
+    }
+}
+
+/// `parseNumericInfoAttributeValue`: the header type decides Integer or Double; a value of
+/// another type is not numeric and is left out.
+fn parse_numeric(header_type: Option<&str>, s: &str) -> Option<Attr> {
+    match header_type {
+        Some("Integer") => s.parse::<i64>().ok().map(Attr::Int),
+        Some("Float") => s.parse::<f64>().ok().map(Attr::Double),
+        Some(_) => None,
+        None => {
+            if s.contains('.') {
+                s.parse::<f64>().ok().map(Attr::Double)
+            } else {
+                s.parse::<i64>().ok().map(Attr::Int)
+            }
+        }
+    }
+}
+
+/// `calculateVCDepth`: INFO DP, else the sum of MIN_DP (or DP) over the genotypes.
+fn vc_depth(vc: &Vc) -> i64 {
+    if let Some(dp) = vc.info("DP") {
+        return dp.parse().unwrap_or(0);
+    }
+    vc.genotypes
+        .iter()
+        .map(|g| {
+            if let Some(v) = g.get("MIN_DP").filter(|v| *v != ".") {
+                v.parse().unwrap_or(0)
+            } else {
+                g.get("DP").and_then(|v| v.parse().ok()).unwrap_or(0)
+            }
+        })
+        .sum()
+}
+
+fn to_merge_input(vc: &Vc) -> MergeVcInput {
+    MergeVcInput {
+        source: vc.source.to_string(),
+        start: vc.start,
+        alleles: vc
+            .alleles
+            .iter()
+            .enumerate()
+            .map(|(i, a)| MergeAllele {
+                bases: a.clone(),
+                is_reference: i == 0,
+            })
+            .collect(),
+        genotypes: vc
+            .genotypes
+            .iter()
+            .map(|g| MergeGenotype {
+                sample: g.name.to_string(),
+                pl: if g.has("PL") { g.int_list("PL") } else { None },
+                ad: if g.has("AD") { g.int_list("AD") } else { None },
+            })
+            .collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Driver
+// ---------------------------------------------------------------------------------------
+
+/// Merged `-L` intervals per contig index (inclusive, 1-based).
+fn resolve_intervals(
+    dict: &SequenceDictionary,
+    names: &ContigNames,
+    intervals: Option<&str>,
+) -> GatkResult<Option<HashMap<usize, Vec<(u64, u64)>>>> {
+    let Some(iv) = intervals else {
+        return Ok(None);
+    };
+    let mut map: HashMap<usize, Vec<(u64, u64)>> = HashMap::new();
+    for spec in parse_intervals_cli_string(dict, iv)? {
+        let idx = *names
+            .index
+            .get(&spec.contig)
+            .ok_or_else(|| GatkError::argument(format!("unknown contig {}", spec.contig)))?;
+        let len = dict.contig(&spec.contig).map(|c| c.length).unwrap_or(0);
+        map.entry(idx)
+            .or_default()
+            .push((spec.start.unwrap_or(1), spec.end.unwrap_or(len)));
+    }
+    for v in map.values_mut() {
+        v.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::new();
+        for &(s, e) in v.iter() {
+            match merged.last_mut() {
+                Some(last) if s <= last.1 + 1 => last.1 = last.1.max(e),
+                _ => merged.push((s, e)),
+            }
+        }
+        *v = merged;
+    }
+    Ok(Some(map))
+}
+
+fn overlaps_intervals(map: Option<&HashMap<usize, Vec<(u64, u64)>>>, vc: &Vc) -> bool {
+    match map {
+        None => true,
+        Some(m) => m
+            .get(&vc.contig_idx)
+            .is_some_and(|v| v.iter().any(|&(s, e)| vc.start <= e && s <= vc.end)),
+    }
+}
+
+fn write_header(
+    out: &mut dyn Write,
+    inputs: &[Input],
+    samples: &[Rc<str>],
+    args: &CombineGvcfsArgs,
+) -> GatkResult<()> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for input in inputs {
+        for l in &input.header.meta {
+            if l.starts_with("##fileformat") {
+                continue;
+            }
+            if seen.insert(l.clone()) {
+                lines.push(l.clone());
+            }
+        }
+    }
+    let dp = "##INFO=<ID=DP,Number=1,Type=Integer,Description=\"Approximate read depth; some reads may have been filtered\">";
+    if !lines.iter().any(|l| l.starts_with("##INFO=<ID=DP,")) {
+        lines.push(dp.to_string());
+    }
+    lines.push(format!(
+        "##GATKCommandLine=<ID=CombineGVCFs,CommandLine=\"gatk-rs CombineGVCFs --output {} --reference {}\",Version=\"gatk-rs {}\">",
+        args.output.display(),
+        args.reference.display(),
+        env!("CARGO_PKG_VERSION")
+    ));
+    // htsjdk writes the header lines sorted (`getMetaDataInSortedOrder`), fileformat first.
+    lines.sort();
+    let mut text = String::from("##fileformat=VCFv4.2\n");
+    for l in lines {
+        text.push_str(&l);
+        text.push('\n');
+    }
+    text.push_str("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT");
+    for s in samples {
+        text.push('\t');
+        text.push_str(s);
+    }
+    text.push('\n');
+    out.write_all(text.as_bytes())
+        .map_err(|e| GatkError::io("write combined gVCF header", e))
+}
+
 pub fn run_combine_gvcfs(args: &CombineGvcfsArgs) -> GatkResult<()> {
     if args.variant_paths.is_empty() {
         return Err(GatkError::argument(
             "CombineGVCFs requires at least one -V input",
         ));
     }
-    let dictionary = SequenceDictionary::from_fasta_path(&args.reference)?;
-    let clip = resolve_clip_spans(&dictionary, args.intervals.as_deref())?;
-    let mut loaded = Vec::with_capacity(args.variant_paths.len());
-    for path in &args.variant_paths {
-        loaded.push(load_gvcf(path)?);
+    let dict = SequenceDictionary::from_fasta_path(&args.reference)?;
+    let names = Rc::new(ContigNames {
+        names: dict.contig_names().map(Rc::from).collect(),
+        index: dict
+            .contig_names()
+            .enumerate()
+            .map(|(i, n)| (n.to_string(), i))
+            .collect(),
+    });
+    let intervals = resolve_intervals(&dict, &names, args.intervals.as_deref())?;
+
+    let mut inputs = Vec::with_capacity(args.variant_paths.len());
+    for (i, p) in args.variant_paths.iter().enumerate() {
+        inputs.push(Input::open(p, i)?);
     }
-    let records = combine_loaded_gvcfs(&loaded, Some(args.reference.as_path()), clip.as_ref())?;
-    let header = build_combined_header(&loaded, Some(args.reference.as_path()))?;
-    let mut writer = VcfWriter::new(&args.output, header)?;
-    writer.write_header()?;
-    writer.write_records(&records)?;
+    let mut samples: Vec<Rc<str>> = inputs
+        .iter()
+        .flat_map(|i| i.header.samples.iter().cloned())
+        .collect();
+    samples.sort();
+    samples.dedup();
+    let mut info_types: HashMap<String, String> = HashMap::new();
+    for i in &inputs {
+        for (k, v) in &i.header.info_types {
+            info_types.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+
+    let file = std::fs::File::create(&args.output)
+        .map_err(|e| GatkError::io(format!("create {}", args.output.display()), e))?;
+    let sink: Box<dyn Write> = if args
+        .output
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
+    {
+        Box::new(flate2::write::GzEncoder::new(
+            BufWriter::with_capacity(1 << 20, file),
+            flate2::Compression::default(),
+        ))
+    } else {
+        Box::new(BufWriter::with_capacity(1 << 20, file))
+    };
+    let mut writer = Writer {
+        out: sink,
+        samples: samples.clone(),
+        line: String::new(),
+    };
+    write_header(&mut writer.out, &inputs, &samples, args)?;
+
+    let mut reference = Reference {
+        cache: ReferenceWindowCache::new(args.reference.clone(), 1),
+        dict: dict.clone(),
+        contig: None,
+        names: names.clone(),
+    };
+
+    // MergingIterator: each non-empty input enters the queue in argument order.
+    let mut queue = JavaPriorityQueue { heap: Vec::new() };
+    for i in 0..inputs.len() {
+        inputs[i].peeked = next_in_intervals(&mut inputs[i], &dict, &names, intervals.as_ref())?;
+        if inputs[i].peeked.is_some() {
+            queue.offer(&inputs, i);
+        }
+    }
+
+    let mut combiner = Combiner {
+        reference: &mut reference,
+        writer: &mut writer,
+        info_types: &info_types,
+        intervals: intervals.as_ref(),
+        overlapping: Vec::new(),
+        samples: HashSet::new(),
+        prev_pos: None,
+        ref_after_prev_pos: b'N',
+    };
+
+    // MultiVariantWalkerGroupedOnStart: group records that start at the same position.
+    let mut current: Vec<Vc> = Vec::new();
+    let mut last_order: Option<(usize, u64)> = None;
+    while let Some(i) = queue.poll(&inputs) {
+        let vc = inputs[i].peeked.take().expect("queued");
+        inputs[i].peeked = next_in_intervals(&mut inputs[i], &dict, &names, intervals.as_ref())?;
+        if inputs[i].peeked.is_some() {
+            queue.offer(&inputs, i);
+        }
+        if let Some(prev) = last_order {
+            if (vc.contig_idx, vc.start) < prev {
+                return Err(GatkError::argument(format!(
+                    "{}: records are not sorted at {}:{}",
+                    inputs[i].path.display(),
+                    vc.contig,
+                    vc.start
+                )));
+            }
+        }
+        last_order = Some((vc.contig_idx, vc.start));
+        if let Some(first) = current.first() {
+            if first.contig_idx != vc.contig_idx
+                || vc.start > current.last().expect("non-empty").start
+            {
+                combiner.apply(std::mem::take(&mut current))?;
+            }
+        }
+        current.push(vc);
+    }
+    if !current.is_empty() {
+        combiner.apply(current)?;
+    }
+    // onTraversalSuccess: finish the last blocks.
+    if !combiner.overlapping.is_empty() {
+        let first = &combiner.overlapping[0];
+        let (c, s) = (first.contig_idx, first.start);
+        let e = combiner
+            .overlapping
+            .iter()
+            .map(|v| v.end)
+            .max()
+            .expect("non-empty");
+        combiner.create_intermediate_variants(c, s, e)?;
+    }
+    writer
+        .out
+        .flush()
+        .map_err(|e| GatkError::io("flush combined gVCF", e))?;
     Ok(())
 }
 
-/// Merge already-loaded gVCFs (unit-test / harness entry).
-/// `reference` supplies bases when no input VC starts at a locus (spanning-only merges).
-/// `clip` restricts emission to inclusive spans per contig when present.
-pub fn combine_loaded_gvcfs(
-    inputs: &[LoadedGvcf],
-    reference: Option<&Path>,
-    clip: Option<&HashMap<String, Vec<Span>>>,
-) -> GatkResult<Vec<VcfRecord>> {
-    if inputs.is_empty() {
-        return Err(GatkError::argument("CombineGVCFs: no inputs"));
-    }
-    let sample_order: Vec<String> = inputs.iter().map(|g| g.sample_name.clone()).collect();
-    let mut by_contig: BTreeMap<String, Vec<(usize, &GvcfSite)>> = BTreeMap::new();
-    for (si, g) in inputs.iter().enumerate() {
-        for site in &g.sites {
-            by_contig
-                // CLONE: needed because owned HashMap entry key.
-                .entry(site.contig.clone())
-                .or_default()
-                .push((si, site));
+fn next_in_intervals(
+    input: &mut Input,
+    dict: &SequenceDictionary,
+    names: &ContigNames,
+    intervals: Option<&HashMap<usize, Vec<(u64, u64)>>>,
+) -> GatkResult<Option<Vc>> {
+    while let Some(vc) = input.read(dict, names)? {
+        if overlaps_intervals(intervals, &vc) {
+            return Ok(Some(vc));
         }
     }
-
-    let mut out = Vec::new();
-    for (contig, sites) in by_contig {
-        let clip_spans = clip.and_then(|m| m.get(&contig)).map(|v| v.as_slice());
-        if clip.is_some() && clip_spans.is_none() {
-            continue;
-        }
-        let breakpoints = collect_breakpoints(&sites, clip_spans);
-        if breakpoints.len() < 2 {
-            continue;
-        }
-        let mut contig_recs = Vec::new();
-        for w in breakpoints.windows(2) {
-            let loc_start = w[0];
-            let loc_end = w[1].saturating_sub(1);
-            if loc_end < loc_start {
-                continue;
-            }
-            if let Some(spans) = clip_spans {
-                if !spans
-                    .iter()
-                    .any(|s| overlaps(s.start, s.end, loc_start, loc_end))
-                {
-                    continue;
-                }
-            }
-
-            let covering = covering_sites(&sites, loc_start);
-            if covering.is_empty() {
-                continue;
-            }
-
-            let mut merge_inputs = Vec::with_capacity(covering.len());
-            let mut format_carry: HashMap<String, SampleData> = HashMap::new();
-            for &(si, site) in &covering {
-                let sample = &inputs[si].sample_name;
-                // CLONE: needed because owned HashMap/BTree/HashSet key or value.
-                format_carry.insert(sample.clone(), site.sample.clone());
-                merge_inputs.push(site_to_merge_input(site, sample));
-            }
-            // Java `CombineGVCFs.endPreviousStates` walks overlapping VCs from last→first
-            // before `ReferenceConfidenceVariantContextMerger.merge`, which fixes ALT order.
-            merge_inputs.reverse();
-
-            let ref_base = if merge_inputs.iter().any(|v| v.start == loc_start) {
-                None
-            } else {
-                match reference {
-                    Some(path) => Some(reference_base_at_1based(path, &contig, loc_start)?),
-                    None => {
-                        // Tests without FASTA: use first covering site's REF first base.
-                        Some(covering[0].1.ref_allele.as_bytes()[0].to_ascii_uppercase())
-                    }
-                }
-            };
-
-            let merged = match merge_reference_confidence(
-                &contig,
-                loc_start,
-                &merge_inputs,
-                ref_base,
-                false,
-                false,
-            )? {
-                Some(m) => m,
-                None => continue,
-            };
-
-            let rec = merge_result_to_record(&merged, loc_end, &sample_order, &format_carry)?;
-            contig_recs.push(rec);
-        }
-        coalesce_homref_blocks(&mut contig_recs);
-        out.extend(contig_recs);
-    }
-    Ok(out)
+    Ok(None)
 }
-
-/// Load a single-sample (or first-sample) gVCF from disk.
-pub fn load_gvcf(path: &Path) -> GatkResult<LoadedGvcf> {
-    let mut reader = VcfReader::from_file(path)?;
-    let header = reader.header().clone();
-    let sample_name =
-        header.samples.first().cloned().ok_or_else(|| {
-            GatkError::argument(format!("gVCF has no samples: {}", path.display()))
-        })?;
-    let mut sites = Vec::new();
-    while let Some(rec) = reader.read_next_record()? {
-        sites.push(record_to_site(rec, &sample_name, path)?);
-    }
-    Ok(LoadedGvcf {
-        path: path.to_path_buf(),
-        sample_name,
-        header,
-        sites,
-    })
-}
-
-/// Parse an in-memory VCF document (tests / fixtures).
-#[cfg(test)]
-pub fn load_gvcf_from_str(vcf_text: &str, label: &str) -> GatkResult<LoadedGvcf> {
-    let dir = tempfile::tempdir().map_err(|e| GatkError::io("tempdir", e))?;
-    let path = dir.path().join(format!("{label}.g.vcf"));
-    std::fs::write(&path, vcf_text).map_err(|e| GatkError::io("write temp gvcf", e))?;
-    let mut loaded = load_gvcf(&path)?;
-    loaded.path = PathBuf::from(label);
-    Ok(loaded)
-}
-
-fn resolve_clip_spans(
-    dictionary: &SequenceDictionary,
-    intervals: Option<&str>,
-) -> GatkResult<Option<HashMap<String, Vec<Span>>>> {
-    let Some(iv) = intervals else {
-        return Ok(None);
-    };
-    let specs = gatk_core::reference::parse_intervals_cli_string(dictionary, iv)?;
-    let mut map: HashMap<String, Vec<Span>> = HashMap::new();
-    for spec in specs {
-        let start = spec.start.unwrap_or(1);
-        let end = match spec.end {
-            Some(e) => e,
-            None => {
-                let c = dictionary.contig(&spec.contig).ok_or_else(|| {
-                    GatkError::argument(format!(
-                        "whole-contig -L {} needs contig length in dictionary",
-                        spec.contig
-                    ))
-                })?;
-                c.length
-            }
-        };
-        map.entry(spec.contig)
-            .or_default()
-            .push(Span { start, end });
-    }
-    Ok(Some(map))
-}
-
-fn overlaps(a0: u64, a1: u64, b0: u64, b1: u64) -> bool {
-    a0 <= b1 && b0 <= a1
-}
-
-fn record_end(rec: &VcfRecord) -> u64 {
-    for info in &rec.info {
-        if let InfoValue::Integer(id, vals) = info {
-            if id == "END" {
-                if let Some(&e) = vals.first() {
-                    return e as u64;
-                }
-            }
-        }
-    }
-    rec.position + rec.reference.len().saturating_sub(1) as u64
-}
-
-fn record_to_site(rec: VcfRecord, _sample_name: &str, path: &Path) -> GatkResult<GvcfSite> {
-    let end = record_end(&rec);
-    let sample = rec.samples.first().cloned().unwrap_or_else(|| SampleData {
-        gt: None,
-        gq: None,
-        dp: None,
-        ad: None,
-        pl: None,
-        other: Vec::new(),
-    });
-    Ok(GvcfSite {
-        contig: rec.chromosome,
-        start: rec.position,
-        end,
-        ref_allele: rec.reference,
-        alts: rec.alternate,
-        sample,
-        source: path.display().to_string(),
-    })
-}
-
-fn site_to_merge_input(site: &GvcfSite, sample: &str) -> MergeVcInput {
-    let mut alleles = Vec::with_capacity(1 + site.alts.len());
-    alleles.push(MergeAllele {
-        bases: site.ref_allele.clone(),
-        is_reference: true,
-    });
-    for alt in &site.alts {
-        alleles.push(MergeAllele {
-            // CLONE: needed because owned haplotypes for scoring call.
-            bases: alt.clone(),
-            is_reference: false,
-        });
-    }
-    let pl = site.sample.pl.as_ref().map(|v| {
-        v.iter()
-            .map(|&x| i32::try_from(x).unwrap_or(i32::MAX))
-            .collect()
-    });
-    let ad = site.sample.ad.as_ref().map(|v| {
-        v.iter()
-            .map(|&x| i32::try_from(x).unwrap_or(i32::MAX))
-            .collect()
-    });
-    MergeVcInput {
-        source: site.source.clone(),
-        start: site.start,
-        alleles,
-        genotypes: vec![MergeGenotype {
-            sample: sample.to_string(),
-            pl,
-            ad,
-        }],
-    }
-}
-
-fn collect_breakpoints(sites: &[(usize, &GvcfSite)], clip_spans: Option<&[Span]>) -> Vec<u64> {
-    let mut bp = BTreeSet::new();
-    for (_, s) in sites {
-        bp.insert(s.start);
-        bp.insert(s.end.saturating_add(1));
-        // Spanning variant bodies need per-base merges (`*` remapping).
-        let has_variant_alt = s.alts.iter().any(|a| a != NON_REF_ALLELE);
-        if has_variant_alt && s.end > s.start {
-            for p in (s.start + 1)..=s.end {
-                bp.insert(p);
-            }
-        }
-    }
-    if let Some(spans) = clip_spans {
-        for s in spans {
-            bp.insert(s.start);
-            bp.insert(s.end.saturating_add(1));
-        }
-    }
-    bp.into_iter().collect()
-}
-
-fn covering_sites<'a>(sites: &'a [(usize, &GvcfSite)], loc: u64) -> Vec<(usize, &'a GvcfSite)> {
-    let mut out = Vec::new();
-    let mut seen_sample = BTreeSet::new();
-    for &(si, site) in sites {
-        if site.start <= loc && loc <= site.end && seen_sample.insert(si) {
-            out.push((si, site));
-        }
-    }
-    out
-}
-
-fn is_homref_nonref_only(alts: &[String]) -> bool {
-    alts.len() == 1 && alts[0] == NON_REF_ALLELE
-}
-
-fn merge_result_to_record(
-    merged: &crate::ref_confidence_merger::RefConfidenceMergeResult,
-    interval_end: u64,
-    sample_order: &[String],
-    format_carry: &HashMap<String, SampleData>,
-) -> GatkResult<VcfRecord> {
-    let ref_allele = merged
-        .alleles
-        .first()
-        .cloned()
-        .ok_or_else(|| GatkError::argument("merged alleles empty"))?;
-    let alts: Vec<String> = merged.alleles.iter().skip(1).cloned().collect();
-    let n_alleles = merged.alleles.len();
-
-    let by_name: HashMap<&str, &crate::ref_confidence_merger::MergeGenotypeOut> = merged
-        .genotypes
-        .iter()
-        .map(|g| (g.name.as_str(), g))
-        .collect();
-
-    let mut samples = Vec::with_capacity(sample_order.len());
-    for name in sample_order {
-        if let Some(g) = by_name.get(name.as_str()) {
-            let carry = format_carry.get(name);
-            let pl_u32: Option<Vec<u32>> = g.pl.as_ref().map(|pl| {
-                pl.iter()
-                    .map(|&x| u32::try_from(x.max(0)).unwrap_or(u32::MAX))
-                    .collect()
-            });
-            let ad_u32: Option<Vec<u32>> = g.ad.as_ref().map(|ad| {
-                ad.iter()
-                    .map(|&x| u32::try_from(x.max(0)).unwrap_or(0))
-                    .collect()
-            });
-            let gt = pl_u32
-                .as_ref()
-                .and_then(|pl| best_diploid_gt_from_pl_u32(pl.as_slice(), n_alleles));
-            // CLONE: needed because multi-owner or ownership transfer into new structure.
-            let other = carry.map(|c| c.other.clone()).unwrap_or_default();
-            // Preserve MIN_DP and any non-standard FORMAT keys from the covering record.
-            samples.push(SampleData {
-                gt,
-                gq: carry.and_then(|c| c.gq),
-                dp: carry.and_then(|c| c.dp),
-                ad: ad_u32,
-                pl: pl_u32,
-                other,
-            });
-        } else {
-            samples.push(SampleData {
-                gt: None,
-                gq: None,
-                dp: None,
-                ad: None,
-                pl: None,
-                other: Vec::new(),
-            });
-        }
-    }
-
-    let mut info = Vec::new();
-    let block = is_homref_nonref_only(&alts) && ref_allele.len() == 1;
-    if block && interval_end > merged.pos {
-        info.push(InfoValue::Integer(
-            "END".to_string(),
-            vec![interval_end as i32],
-        ));
-    }
-
-    Ok(VcfRecord {
-        chromosome: merged.contig.clone(),
-        position: merged.pos,
-        id: ".".to_string(),
-        reference: ref_allele,
-        alternate: alts,
-        quality: None,
-        filter: vec![".".to_string()],
-        info,
-        format: vec![
-            "GT".to_string(),
-            "GQ".to_string(),
-            "DP".to_string(),
-            "AD".to_string(),
-            "PL".to_string(),
-            "MIN_DP".to_string(),
-        ],
-        samples,
-    })
-}
-
-fn best_diploid_gt_from_pl_u32(pl: &[u32], n_alleles: usize) -> Option<Genotype> {
-    if n_alleles == 0 || pl.is_empty() {
-        return None;
-    }
-    let mut pairs = Vec::new();
-    for j in 0..n_alleles {
-        for i in 0..=j {
-            pairs.push((i, j));
-        }
-    }
-    if pl.len() != pairs.len() {
-        return None;
-    }
-    let (best_idx, _) = pl.iter().enumerate().min_by_key(|(_, &v)| v)?;
-    let (a, b) = pairs[best_idx];
-    Some(Genotype {
-        alleles: vec![a as i32, b as i32],
-        phased: false,
-    })
-}
-
-/// Merge adjacent hom-ref `<NON_REF>` blocks with identical per-sample FORMAT payloads.
-fn coalesce_homref_blocks(recs: &mut Vec<VcfRecord>) {
-    if recs.len() < 2 {
-        return;
-    }
-    let mut out: Vec<VcfRecord> = Vec::with_capacity(recs.len());
-    for rec in recs.drain(..) {
-        let can_merge = out.last().is_some_and(|prev| {
-            is_homref_nonref_only(&prev.alternate)
-                && is_homref_nonref_only(&rec.alternate)
-                && prev.chromosome == rec.chromosome
-                && prev.reference == rec.reference
-                && samples_pl_ad_eq(&prev.samples, &rec.samples)
-                && record_end(prev) + 1 == rec.position
-        });
-        if can_merge {
-            let new_end = record_end(&rec);
-            if let Some(prev) = out.last_mut() {
-                set_end(prev, new_end);
-            }
-        } else {
-            out.push(rec);
-        }
-    }
-    *recs = out;
-}
-
-fn samples_pl_ad_eq(a: &[SampleData], b: &[SampleData]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b.iter()).all(|(x, y)| {
-        x.pl == y.pl && x.ad == y.ad && x.dp == y.dp && x.gq == y.gq && x.other == y.other
-    })
-}
-
-fn set_end(rec: &mut VcfRecord, end: u64) {
-    rec.info
-        .retain(|v| !matches!(v, InfoValue::Integer(id, _) if id == "END"));
-    if end > rec.position {
-        rec.info
-            .push(InfoValue::Integer("END".to_string(), vec![end as i32]));
-    }
-}
-
-fn build_combined_header(inputs: &[LoadedGvcf], reference: Option<&Path>) -> GatkResult<VcfHeader> {
-    let mut header = VcfHeader::default();
-    header.file_format = "VCFv4.2".to_string();
-    header.source = Some("gatk-rs CombineGVCFs".to_string());
-    if let Some(r) = reference {
-        header.reference = Some(r.display().to_string());
-    }
-
-    let mut contig_ids = BTreeSet::new();
-    for g in inputs {
-        for c in &g.header.contigs {
-            if c.id.is_empty() {
-                continue;
-            }
-            // CLONE: needed because owned HashMap/BTree/HashSet key or value.
-            if contig_ids.insert(c.id.clone()) {
-                // CLONE: needed because owned element into collection.
-                header.contigs.push(c.clone());
-            }
-        }
-    }
-    if header.contigs.is_empty() {
-        let mut seen = BTreeSet::new();
-        for g in inputs {
-            for s in &g.sites {
-                // CLONE: needed because owned HashMap/BTree/HashSet key or value.
-                if seen.insert(s.contig.clone()) {
-                    header.contigs.push(Contig {
-                        // CLONE: needed because VCF header contig id is owned separately from `seen`.
-                        id: s.contig.clone(),
-                        length: None,
-                        md5: None,
-                        assembly: None,
-                        species: None,
-                        uri: None,
-                    });
-                }
-            }
-        }
-    }
-
-    header.info_fields = vec![
-        InfoField {
-            id: "END".to_string(),
-            number: "1".to_string(),
-            type_field: "Integer".to_string(),
-            description: "Stop position of the interval".to_string(),
-            source: None,
-            version: None,
-        },
-        InfoField {
-            id: "DP".to_string(),
-            number: "1".to_string(),
-            type_field: "Integer".to_string(),
-            description: "Approximate read depth; some reads may have been filtered".to_string(),
-            source: None,
-            version: None,
-        },
-    ];
-    header.format_fields = vec![
-        FormatField {
-            id: "GT".to_string(),
-            number: "1".to_string(),
-            type_field: "String".to_string(),
-            description: "Genotype".to_string(),
-        },
-        FormatField {
-            id: "GQ".to_string(),
-            number: "1".to_string(),
-            type_field: "Integer".to_string(),
-            description: "Genotype Quality".to_string(),
-        },
-        FormatField {
-            id: "DP".to_string(),
-            number: "1".to_string(),
-            type_field: "Integer".to_string(),
-            description:
-                "Approximate read depth (reads with MQ=255 or with bad mates are filtered)"
-                    .to_string(),
-        },
-        FormatField {
-            id: "AD".to_string(),
-            number: "R".to_string(),
-            type_field: "Integer".to_string(),
-            description: "Allelic depths for the ref and alt alleles in the order listed"
-                .to_string(),
-        },
-        FormatField {
-            id: "PL".to_string(),
-            number: "G".to_string(),
-            type_field: "Integer".to_string(),
-            description: "Normalized, Phred-scaled likelihoods for genotypes".to_string(),
-        },
-        FormatField {
-            id: "MIN_DP".to_string(),
-            number: "1".to_string(),
-            type_field: "Integer".to_string(),
-            description: "Minimum DP observed within the GVCF block".to_string(),
-        },
-    ];
-    header.samples = inputs.iter().map(|g| g.sample_name.clone()).collect();
-    Ok(header)
-}
-
-// --------------------------------------------------------------------------
-// Tests
-// --------------------------------------------------------------------------
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::ref_confidence_merger::SPAN_DEL_ALLELE;
 
-    fn mini_header(sample: &str, contig: &str, contig_len: u64) -> String {
+    /// chr1, 40 bases: position p holds REF[p - 1].
+    const REF: &str = "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT";
+
+    fn header(sample: &str) -> String {
         format!(
             "##fileformat=VCFv4.2\n\
-             ##contig=<ID={contig},length={contig_len}>\n\
+             ##contig=<ID=chr1,length=40>\n\
              ##INFO=<ID=END,Number=1,Type=Integer,Description=\"Stop\">\n\
-             ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"GT\">\n\
-             ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"GQ\">\n\
-             ##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"DP\">\n\
-             ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"AD\">\n\
-             ##FORMAT=<ID=PL,Number=G,Type=Integer,Description=\"PL\">\n\
-             ##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description=\"MIN_DP\">\n\
+             ##INFO=<ID=DP,Number=1,Type=Integer,Description=\"DP\">\n\
+             ##INFO=<ID=BaseQRankSum,Number=1,Type=Float,Description=\"B\">\n\
+             ##INFO=<ID=RAW_MQandDP,Number=2,Type=Integer,Description=\"R\">\n\
+             ##INFO=<ID=MLEAC,Number=A,Type=Integer,Description=\"M\">\n\
              #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
         )
     }
 
-    fn load_two(a: &str, b: &str) -> (LoadedGvcf, LoadedGvcf) {
-        (
-            load_gvcf_from_str(a, "sA").unwrap(),
-            load_gvcf_from_str(b, "sB").unwrap(),
+    fn run(inputs: &[(&str, &str)]) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let fa = dir.path().join("ref.fa");
+        std::fs::write(&fa, format!(">chr1\n{REF}\n")).unwrap();
+        std::fs::write(
+            dir.path().join("ref.fa.fai"),
+            format!("chr1\t{}\t6\t{}\t{}\n", REF.len(), REF.len(), REF.len() + 1),
         )
-    }
-
-    fn pl_of<'a>(rec: &'a VcfRecord, sample_idx: usize) -> &'a [u32] {
-        rec.samples[sample_idx].pl.as_deref().unwrap_or(&[])
-    }
-
-    #[test]
-    fn t01_two_identical_ref_blocks_merge() {
-        let h = mini_header("S1", "chr1", 200);
-        let a = format!(
-            "{h}chr1\t10\t.\tA\t<NON_REF>\t.\t.\tEND=20\tGT:GQ:DP:MIN_DP:PL\t0/0:99:30:25:0,90,900\n"
-        );
-        let h2 = mini_header("S2", "chr1", 200);
-        let b = format!(
-            "{h2}chr1\t10\t.\tA\t<NON_REF>\t.\t.\tEND=20\tGT:GQ:DP:MIN_DP:PL\t0/0:80:20:18:0,60,600\n"
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        assert!(!out.is_empty());
-        assert_eq!(out[0].position, 10);
-        assert_eq!(record_end(&out[0]), 20);
-        assert_eq!(out[0].alternate, vec![NON_REF_ALLELE]);
-        assert_eq!(out[0].samples.len(), 2);
-        assert_eq!(pl_of(&out[0], 0), &[0, 90, 900]);
-        assert_eq!(pl_of(&out[0], 1), &[0, 60, 600]);
+        .unwrap();
+        let mut paths = Vec::new();
+        for (name, body) in inputs {
+            let p = dir.path().join(format!("{name}.g.vcf"));
+            std::fs::write(&p, format!("{}{body}", header(name))).unwrap();
+            paths.push(p);
+        }
+        let out = dir.path().join("out.g.vcf");
+        run_combine_gvcfs(&CombineGvcfsArgs {
+            reference: fa,
+            variant_paths: paths,
+            output: out.clone(),
+            intervals: None,
+        })
+        .unwrap();
+        std::fs::read_to_string(out)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(str::to_string)
+            .collect()
     }
 
     #[test]
-    fn t02_overlapping_ref_blocks_different_lengths() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=10\tGT:DP:PL\t0/0:10:0,30,300\n",
-            mini_header("A", "chr1", 100)
-        );
-        let b = format!(
-            "{}chr1\t5\t.\tC\t<NON_REF>\t.\t.\tEND=15\tGT:DP:PL\t0/0:12:0,36,360\n",
-            mini_header("B", "chr1", 100)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        // Breakpoints at 1,5,11,16 → intervals covering both overlap and exclusive tails.
-        assert!(out.iter().any(|r| r.position == 1));
-        assert!(out.iter().any(|r| r.position == 5));
-        let at5 = out.iter().find(|r| r.position == 5).unwrap();
-        assert_eq!(at5.samples.len(), 2);
-        // Sample A still covered (spanning), sample B starts here.
-        assert!(at5.samples[0].pl.is_some());
-        assert!(at5.samples[1].pl.is_some());
-    }
-
-    #[test]
-    fn t03_sample_without_coverage_is_nocall() {
-        let a = format!(
-            "{}chr1\t10\t.\tA\t<NON_REF>\t.\t.\tEND=12\tGT:DP:PL\t0/0:5:0,15,150\n",
-            mini_header("A", "chr1", 100)
-        );
-        let b = format!(
-            "{}chr1\t50\t.\tT\t<NON_REF>\t.\t.\tEND=52\tGT:DP:PL\t0/0:5:0,15,150\n",
-            mini_header("B", "chr1", 100)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let at10 = out.iter().find(|r| r.position == 10).unwrap();
-        assert!(at10.samples[0].pl.is_some());
-        assert!(at10.samples[1].pl.is_none());
-        assert!(at10.samples[1].gt.is_none());
-    }
-
-    #[test]
-    fn t04_different_snp_alts_unify_alleles() {
-        // Exact mini-cohort PL failure case (parity log 20260723T221851Z, chr1:10):
-        // SAMPLE1 A→G, SAMPLE2 A→T. Java `endPreviousStates` last→first ⇒ ALT order T,G,<NON_REF>.
-        // Hand-calculated remap (see ref_confidence_merger::pl_remap_tests::pl01):
-        // SAMPLE1 PL → 100,100,100,0,100,100,100,100,100,100 (zero at 0/2 = REF/G)
-        // SAMPLE2 PL → 90,0,90,90,90,90,90,90,90,90 (zero at 0/1 = REF/T)
-        let a = format!(
-            "{}chr1\t10\t.\tA\tG,<NON_REF>\t.\t.\t.\tGT:AD:DP:GQ:PL\t0/1:10,10,0:20:99:100,0,100,100,100,100\n",
-            mini_header("SAMPLE1", "chr1", 200)
-        );
-        let b = format!(
-            "{}chr1\t10\t.\tA\tT,<NON_REF>\t.\t.\t.\tGT:AD:DP:GQ:PL\t0/1:8,8,0:16:90:90,0,90,90,90,90\n",
-            mini_header("SAMPLE2", "chr1", 200)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let site = out.iter().find(|r| r.position == 10).unwrap();
+    fn overlapping_blocks_split_where_java_splits() {
+        let out = run(&[
+            ("A", "chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=10\tGT:DP:GQ:MIN_DP:PL\t0/0:10:30:9:0,30,300\n"),
+            ("B", "chr1\t5\t.\tA\t<NON_REF>\t.\t.\tEND=15\tGT:DP:GQ:MIN_DP:PL\t0/0:12:36:11:0,36,360\n"),
+        ]);
         assert_eq!(
-            site.alternate,
-            vec!["T".to_string(), "G".to_string(), NON_REF_ALLELE.to_string()]
+            out,
+            vec![
+                "chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=4\tGT:DP:GQ:MIN_DP:PL\t./.:10:30:9:0,30,300\t./.",
+                "chr1\t5\t.\tA\t<NON_REF>\t.\t.\tEND=10\tGT:DP:GQ:MIN_DP:PL\t./.:10:30:9:0,30,300\t./.:12:36:11:0,36,360",
+                "chr1\t11\t.\tG\t<NON_REF>\t.\t.\tEND=15\tGT:DP:GQ:MIN_DP:PL\t./.\t./.:12:36:11:0,36,360",
+            ]
         );
+    }
+
+    #[test]
+    fn snp_merges_against_a_reference_block() {
+        let out = run(&[
+            (
+                "A",
+                "chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=4\tGT:DP:GQ:MIN_DP:PL\t0/0:8:24:8:0,24,240\n\
+                 chr1\t5\trs1\tA\tG,<NON_REF>\t50.00\t.\tBaseQRankSum=-1.5;DP=20;MLEAC=1,0;RAW_MQandDP=72000,20\tGT:AD:DP:GQ:PL:SB\t0/1:10,10,0:20:99:500,0,400,530,430,960:5,5,5,5\n\
+                 chr1\t6\t.\tC\t<NON_REF>\t.\t.\tEND=10\tGT:DP:GQ:MIN_DP:PL\t0/0:8:24:8:0,24,240\n",
+            ),
+            ("B", "chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=10\tGT:DP:GQ:MIN_DP:PL\t0/0:12:3:11:0,3,30\n"),
+        ]);
         assert_eq!(
-            pl_of(site, 0),
-            &[100, 100, 100, 0, 100, 100, 100, 100, 100, 100]
+            out,
+            vec![
+                "chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=4\tGT:DP:GQ:MIN_DP:PL\t./.:8:24:8:0,24,240\t./.:12:3:11:0,3,30",
+                "chr1\t5\trs1\tA\tG,<NON_REF>\t.\t.\tBaseQRankSum=-1.500e+00;DP=31;RAW_MQandDP=72000,20\tGT:AD:DP:GQ:MIN_DP:PL:SB\t./.:10,10,0:20:99:.:500,0,400,530,430,960:5,5,5,5\t./.:.:12:3:11:0,3,30,3,30,30",
+                "chr1\t6\t.\tC\t<NON_REF>\t.\t.\tEND=10\tGT:DP:GQ:MIN_DP:PL\t./.:8:24:8:0,24,240\t./.:12:3:11:0,3,30",
+            ]
         );
-        assert_eq!(pl_of(site, 1), &[90, 0, 90, 90, 90, 90, 90, 90, 90, 90]);
-    }
-
-    #[test]
-    fn t05_indel_spanning_into_ref_block() {
-        // A: deletion ACG→A at 10 (spans 10-12). B: ref block covering 10-20.
-        let a = format!(
-            "{}chr1\t10\t.\tACG\tA,<NON_REF>\t.\t.\t.\tGT:AD:DP:PL\t0/1:5,5,0:10:50,0,50,50,50,50\n",
-            mini_header("A", "chr1", 100)
-        );
-        let b = format!(
-            "{}chr1\t10\t.\tA\t<NON_REF>\t.\t.\tEND=20\tGT:DP:PL\t0/0:8:0,24,240\n",
-            mini_header("B", "chr1", 100)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let at10 = out.iter().find(|r| r.position == 10).unwrap();
-        assert!(at10
-            .alternate
-            .iter()
-            .any(|a| a == "A" || a.starts_with('A')));
-        // Interior of deletion should appear as subsequent breakpoints.
-        assert!(out.iter().any(|r| r.position == 11 || r.position == 12));
-    }
-
-    #[test]
-    fn t06_spanning_deletion_emits_star_allele() {
-        let a = format!(
-            "{}chr1\t10\t.\tACG\tA,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/1:4,4,0:40,0,40,40,40,40\n",
-            mini_header("A", "chr1", 100)
-        );
-        let b = format!(
-            "{}chr1\t11\t.\tC\tT,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/1:3,3,0:30,0,30,30,30,30\n",
-            mini_header("B", "chr1", 100)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let at11 = out.iter().find(|r| r.position == 11).unwrap();
-        assert!(
-            at11.alternate.iter().any(|a| a == SPAN_DEL_ALLELE),
-            "expected * from spanning indel, got {:?}",
-            at11.alternate
-        );
-    }
-
-    #[test]
-    fn t07_preserves_min_dp_in_other() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=5\tGT:DP:MIN_DP:PL\t0/0:40:22:0,99,999\n",
-            mini_header("A", "chr1", 50)
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=5\tGT:DP:MIN_DP:PL\t0/0:10:7:0,30,300\n",
-            mini_header("B", "chr1", 50)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let min_dp = |s: &SampleData| -> Option<String> {
-            s.other
-                .iter()
-                .find(|(k, _)| k == "MIN_DP")
-                .map(|(_, v)| v.clone())
-        };
-        assert_eq!(min_dp(&out[0].samples[0]).as_deref(), Some("22"));
-        assert_eq!(min_dp(&out[0].samples[1]).as_deref(), Some("7"));
-    }
-
-    #[test]
-    fn t08_three_samples_union() {
-        let mk = |sample: &str, dp: u32| {
-            format!(
-                "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=3\tGT:DP:PL\t0/0:{dp}:0,10,100\n",
-                mini_header(sample, "chr1", 20)
-            )
-        };
-        let inputs = [
-            load_gvcf_from_str(&mk("X", 1), "X").unwrap(),
-            load_gvcf_from_str(&mk("Y", 2), "Y").unwrap(),
-            load_gvcf_from_str(&mk("Z", 3), "Z").unwrap(),
-        ];
-        let out = combine_loaded_gvcfs(&inputs, None, None).unwrap();
-        assert_eq!(out[0].samples.len(), 3);
-        assert_eq!(out[0].samples[0].dp, Some(1));
-        assert_eq!(out[0].samples[2].dp, Some(3));
-    }
-
-    #[test]
-    fn t09_clip_interval_excludes_outside() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=100\tGT:DP:PL\t0/0:5:0,15,150\n",
-            mini_header("A", "chr1", 200)
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=100\tGT:DP:PL\t0/0:5:0,15,150\n",
-            mini_header("B", "chr1", 200)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let mut clip = HashMap::new();
-        clip.insert("chr1".to_string(), vec![Span { start: 50, end: 60 }]);
-        let out = combine_loaded_gvcfs(&[la, lb], None, Some(&clip)).unwrap();
-        assert!(out.iter().all(|r| r.position >= 50 && record_end(r) <= 60));
-    }
-
-    #[test]
-    fn t10_coalesce_adjacent_identical_homref() {
-        // Two abutting blocks with same FORMAT → one coalesced END.
-        let a = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=5\tGT:DP:PL\t0/0:5:0,15,150\n\
-             chr1\t6\t.\tC\t<NON_REF>\t.\t.\tEND=10\tGT:DP:PL\t0/0:5:0,15,150\n",
-            mini_header("A", "chr1", 50)
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=5\tGT:DP:PL\t0/0:5:0,15,150\n\
-             chr1\t6\t.\tC\t<NON_REF>\t.\t.\tEND=10\tGT:DP:PL\t0/0:5:0,15,150\n",
-            mini_header("B", "chr1", 50)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        // After coalesce, prefer fewer hom-ref rows than raw breakpoints.
-        let homref = out
-            .iter()
-            .filter(|r| is_homref_nonref_only(&r.alternate))
-            .count();
-        assert!(homref >= 1);
-        assert!(out.iter().any(|r| record_end(r) >= 5));
-    }
-
-    #[test]
-    fn t11_allele_remap_maps_missing_alt_to_nonref_pl() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\tG,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/0:10,0,0:0,100,1000,100,1000,1000\n",
-            mini_header("A", "chr1", 10)
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=1\tGT:DP:PL\t0/0:10:0,30,300\n",
-            mini_header("B", "chr1", 10)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let site = &out[0];
-        assert!(site.alternate.contains(&"G".to_string()));
-        // B had 3 PL values; remapped onto REF,G,<NON_REF> → 6 PLs.
-        assert_eq!(pl_of(site, 1).len(), 6);
-    }
-
-    #[test]
-    fn t12_empty_inputs_error() {
-        let err = combine_loaded_gvcfs(&[], None, None).unwrap_err();
-        assert!(format!("{err}").contains("no inputs"));
-    }
-
-    #[test]
-    fn t13_record_end_from_info_and_ref_len() {
-        let with_end = format!(
-            "{}chr1\t10\t.\tA\t<NON_REF>\t.\t.\tEND=42\tGT:PL\t0/0:0,1,2\n",
-            mini_header("A", "chr1", 100)
-        );
-        let indel = format!(
-            "{}chr1\t10\t.\tACGT\tA,<NON_REF>\t.\t.\t.\tGT:PL\t0/1:10,0,10,10,10,10\n",
-            mini_header("B", "chr1", 100)
-        );
-        let la = load_gvcf_from_str(&with_end, "A").unwrap();
-        let lb = load_gvcf_from_str(&indel, "B").unwrap();
-        assert_eq!(la.sites[0].end, 42);
-        assert_eq!(lb.sites[0].end, 13); // 10 + 4 - 1
-    }
-
-    #[test]
-    fn t14_gq_dp_carried_from_input() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=2\tGT:GQ:DP:PL\t0/0:55:17:0,20,200\n",
-            mini_header("A", "chr1", 10)
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=2\tGT:GQ:DP:PL\t0/0:40:9:0,12,120\n",
-            mini_header("B", "chr1", 10)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        assert_eq!(out[0].samples[0].gq, Some(55.0));
-        assert_eq!(out[0].samples[0].dp, Some(17));
-        assert_eq!(out[0].samples[1].gq, Some(40.0));
-        assert_eq!(out[0].samples[1].dp, Some(9));
-    }
-
-    #[test]
-    fn t15_variant_site_has_no_end_when_alts_present() {
-        let a = format!(
-            "{}chr1\t10\t.\tA\tG,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/1:5,5,0:50,0,50,50,50,50\n",
-            mini_header("A", "chr1", 50)
-        );
-        let b = format!(
-            "{}chr1\t10\t.\tA\tG,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/1:4,4,0:40,0,40,40,40,40\n",
-            mini_header("B", "chr1", 50)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let site = out.iter().find(|r| r.position == 10).unwrap();
-        assert!(site.alternate.contains(&"G".to_string()));
-        assert!(!site
-            .info
-            .iter()
-            .any(|i| matches!(i, InfoValue::Integer(id, _) if id == "END")));
-    }
-
-    #[test]
-    fn t16_ad_remapped_length_matches_alleles() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\tC,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/1:7,3,0:30,0,90,90,90,90\n",
-            mini_header("A", "chr1", 10)
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\tG,<NON_REF>\t.\t.\t.\tGT:AD:PL\t0/1:6,4,0:40,0,80,80,80,80\n",
-            mini_header("B", "chr1", 10)
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let n_alleles = 1 + out[0].alternate.len();
-        assert_eq!(out[0].samples[0].ad.as_ref().unwrap().len(), n_alleles);
-        assert_eq!(out[0].samples[1].ad.as_ref().unwrap().len(), n_alleles);
-    }
-
-    #[test]
-    fn t17_multi_contig_keeps_order() {
-        let a = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=2\tGT:PL\t0/0:0,1,2\n\
-             chr2\t1\t.\tT\t<NON_REF>\t.\t.\tEND=2\tGT:PL\t0/0:0,1,2\n",
-            mini_header("A", "chr1", 10).replace(
-                "##contig=<ID=chr1,length=10>",
-                "##contig=<ID=chr1,length=10>\n##contig=<ID=chr2,length=10>"
-            )
-        );
-        let b = format!(
-            "{}chr1\t1\t.\tA\t<NON_REF>\t.\t.\tEND=2\tGT:PL\t0/0:0,1,2\n\
-             chr2\t1\t.\tT\t<NON_REF>\t.\t.\tEND=2\tGT:PL\t0/0:0,1,2\n",
-            mini_header("B", "chr1", 10).replace(
-                "##contig=<ID=chr1,length=10>",
-                "##contig=<ID=chr1,length=10>\n##contig=<ID=chr2,length=10>"
-            )
-        );
-        let (la, lb) = load_two(&a, &b);
-        let out = combine_loaded_gvcfs(&[la, lb], None, None).unwrap();
-        let contigs: Vec<_> = out.iter().map(|r| r.chromosome.as_str()).collect();
-        assert!(contigs.contains(&"chr1"));
-        assert!(contigs.contains(&"chr2"));
-        let first_chr2 = contigs.iter().position(|c| *c == "chr2").unwrap();
-        let last_chr1 = contigs.iter().rposition(|c| *c == "chr1").unwrap();
-        assert!(last_chr1 < first_chr2);
     }
 }

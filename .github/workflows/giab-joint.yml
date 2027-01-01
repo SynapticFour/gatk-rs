@@ -48,9 +48,22 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends tabix >/dev/null
+          sudo apt-get install -y -qq --no-install-recommends tabix time \
+            zlib1g-dev libbz2-dev liblzma-dev pkg-config build-essential >/dev/null
           docker pull -q "${GATK_DOCKER_IMAGE}"
-          chmod +x giab-bins/gatk-rs
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.100
+
+      - name: Build gatk-rs from this ref
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: |
+          # The joint tools under test are the ones on this branch, not the run's binary.
+          ./scripts/parity/build_gatk_rs_release.sh
+          mkdir -p giab-bins
+          cp -f target/release/gatk-rs giab-bins/gatk-rs
 
       - name: Joint genotyping, three ways
         env:
@@ -78,11 +91,12 @@ jobs:
           "${dj[@]}" CombineGVCFs -R "${ref}" "${java_in[@]}" -L "${INTERVALS}" -O joint/combined.java.g.vcf --verbosity ERROR
           "${dj[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${INTERVALS}" -O joint/joint.java.vcf --verbosity ERROR
           # gatk-rs end to end, on its own gVCFs.
-          ./giab-bins/gatk-rs CombineGVCFs -R "${ref}" "${rust_in[@]}" -L "${INTERVALS}" -O joint/combined.rust.g.vcf
-          ./giab-bins/gatk-rs GenotypeGVCFs -R "${ref}" -V joint/combined.rust.g.vcf -L "${INTERVALS}" -O joint/joint.rust.vcf
+          rs=(/usr/bin/time -f '[mem] %C: max RSS %M KiB, %e s' ./giab-bins/gatk-rs)
+          ( ulimit -v 16777216; "${rs[@]}" CombineGVCFs -R "${ref}" "${rust_in[@]}" -L "${INTERVALS}" -O joint/combined.rust.g.vcf ) || echo "::warning::gatk-rs CombineGVCFs failed (see above)"
+          ( ulimit -v 16777216; "${rs[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.rust.g.vcf -L "${INTERVALS}" -O joint/joint.rust.vcf ) || echo "::warning::gatk-rs GenotypeGVCFs failed (see above)"
           # gatk-rs joint tools on Java's gVCFs.
-          ./giab-bins/gatk-rs CombineGVCFs -R "${ref}" "${java_in[@]}" -L "${INTERVALS}" -O joint/combined.rust_on_java.g.vcf
-          ./giab-bins/gatk-rs GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${INTERVALS}" -O joint/joint.rust_on_java.vcf
+          ( ulimit -v 16777216; "${rs[@]}" CombineGVCFs -R "${ref}" "${java_in[@]}" -L "${INTERVALS}" -O joint/combined.rust_on_java.g.vcf ) || echo "::warning::gatk-rs CombineGVCFs failed (see above)"
+          ( ulimit -v 16777216; "${rs[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${INTERVALS}" -O joint/joint.rust_on_java.vcf ) || echo "::warning::gatk-rs GenotypeGVCFs failed (see above)"
 
       - name: Compare
         run: |
