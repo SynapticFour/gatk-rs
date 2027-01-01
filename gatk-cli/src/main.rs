@@ -324,6 +324,10 @@ enum Tool {
         /// Minimum QUAL to emit (GATK: `--standard-min-confidence-threshold-for-calling`)
         #[arg(long = "stand-call-conf", default_value_t = DEFAULT_STAND_CALL_CONF)]
         stand_call_conf: f64,
+
+        /// Emit every covered site, variant or not (GATK: `--include-non-variant-sites`, `-all-sites`)
+        #[arg(long = "include-non-variant-sites", visible_alias = "all-sites")]
+        include_non_variant_sites: bool,
     },
 
     /// Dump band-pass smoothed per-base activity (for parity with GATK `--assembly-region-out` analysis).
@@ -718,6 +722,7 @@ gatk-rs is a native Rust binary and does not start a JVM \
                 output,
                 intervals,
                 stand_call_conf,
+                include_non_variant_sites,
             } => {
                 info!("Starting GenotypeGVCFs");
                 info!("Reference: {}", reference);
@@ -729,7 +734,7 @@ gatk-rs is a native Rust binary and does not start a JVM \
                     output: PathBuf::from(output),
                     intervals: join_interval_cli_args(&intervals),
                     stand_call_conf,
-                    include_non_variant_sites: false,
+                    include_non_variant_sites,
                 })
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
                 Ok(())

@@ -472,6 +472,8 @@ struct Call {
 
 struct Engine {
     stand_call_conf: f64,
+    /// OutputMode.EMIT_ALL_ACTIVE_SITES (the force-output engine of `--include-non-variant-sites`).
+    emit_all_active_sites: bool,
     /// `upstreamDeletionsLoc`: (contig, start, end) of emitted deletions.
     upstream_deletions: Vec<(usize, u64, u64)>,
     rng: GatkJavaRng,
@@ -557,17 +559,24 @@ impl Engine {
         let first_not_non_ref = out_alts
             .first()
             .is_none_or(|&i| reduced_alleles[i] != NON_REF_ALLELE);
-        if !passes_emit && first_not_non_ref {
+        if !passes_emit && !self.emit_all_active_sites && first_not_non_ref {
             return None;
         }
-        if out_alts.len() == 1 && reduced_alleles[out_alts[0]] == SPAN_DEL_ALLELE {
+        if !self.emit_all_active_sites
+            && out_alts.len() == 1
+            && reduced_alleles[out_alts[0]] == SPAN_DEL_ALLELE
+        {
             return None;
         }
         let mut out_alleles = vec![alleles[0].clone()];
         out_alleles.extend(out_alts.iter().map(|&i| reduced_alleles[i].clone()));
         self.record_deletions(contig, start, alleles[0].len(), &out_alleles);
         let low_qual = phred < self.stand_call_conf;
-        let gts = subset_alleles(genotypes, alleles, &out_alleles, Assignment::PreferPls);
+        let gts = if out_alleles.len() == 1 {
+            subset_to_ref_only(genotypes)
+        } else {
+            subset_alleles(genotypes, alleles, &out_alleles, Assignment::PreferPls)
+        };
         let an = gts
             .iter()
             .flat_map(|g| g.gt.iter())
@@ -584,6 +593,23 @@ impl Engine {
             mleaf,
         })
     }
+}
+
+/// `GATKVariantContextUtils.subsetToRefOnly`: REF genotypes that keep only DP and GQ.
+fn subset_to_ref_only(genotypes: &[JGt]) -> Vec<JGt> {
+    genotypes
+        .iter()
+        .map(|g| JGt {
+            name: g.name.clone(),
+            gt: vec![Some(0); if g.ploidy() == 0 { 2 } else { g.ploidy() }],
+            phased: false,
+            gls: None,
+            gq: g.gq,
+            dp: g.dp,
+            ad: None,
+            extra: Vec::new(),
+        })
+        .collect()
 }
 
 /// `GATKVariantContextUtils.isProperlyPolymorphic`.
@@ -722,7 +748,7 @@ struct Out {
     start: u64,
     id: String,
     alleles: Vec<String>,
-    qual: f64,
+    qual: Option<f64>,
     low_qual: bool,
     info: BTreeMap<String, Attr>,
     genotypes: Vec<JGt>,
@@ -742,7 +768,7 @@ fn write_record(
         r.id,
         r.alleles[0],
         r.alleles[1..].join(","),
-        htsjdk_format_qual(r.qual),
+        r.qual.map(htsjdk_format_qual).unwrap_or_else(|| ".".into()),
         if r.low_qual { "LowQual" } else { "." }
     ));
     if r.info.is_empty() {
@@ -876,188 +902,241 @@ fn parse_gt(g: &Gt) -> (Vec<Option<usize>>, bool) {
     }
 }
 
-fn genotype_record(
+/// `GenotypeGVCFs.apply(loc, variants)` → `GenotypeGVCFsEngine.callRegion` / `regenotypeVC`.
+/// `vcs` are the contexts to merge at `loc` (`getVariantSubsetToProcess`).
+fn call_locus(
     engine: &mut Engine,
-    vc: &Vc,
+    vcs: &[Vc],
+    loc: u64,
     ref_base: u8,
     info_types: &HashMap<String, String>,
+    include_non_variants: bool,
 ) -> GatkResult<Option<Out>> {
-    // merger.merge([vc], loc, refBase, removeNonRefSymbolicAllele = true, false)
-    let input = to_merge_input(vc);
-    let Some(merged) = merge_reference_confidence(
-        &vc.contig,
-        vc.start,
-        std::slice::from_ref(&input),
-        Some(ref_base),
-        true,
-        false,
-    )?
+    let first = &vcs[0];
+    // merger.merge(vcs, loc, refBase, removeNonRefSymbolicAllele = true, false)
+    let inputs: Vec<MergeVcInput> = vcs.iter().map(to_merge_input).collect();
+    let Some(merged) =
+        merge_reference_confidence(&first.contig, loc, &inputs, Some(ref_base), true, false)?
     else {
         return Ok(None);
     };
-    let alleles = merged.alleles.clone();
-    if alleles.len() < 2 {
-        return Ok(None); // not a variant: a reference block
+    let merged_alleles = merged.alleles.clone();
+    let is_variant = merged_alleles.len() >= 2;
+    if !is_variant && !include_non_variants {
+        return Ok(None); // a reference block
     }
-    let (id, mut info) = merge_attributes(std::slice::from_ref(vc), vc.start, info_types);
+    let (id, mut info) = merge_attributes(vcs, loc, info_types);
     let depth: i64 = match info.get("DP") {
         Some(Attr::Str(s)) => s.parse().unwrap_or(0),
         Some(Attr::Int(i)) => *i,
         _ => 0,
     };
-    if depth <= 0 {
-        return Ok(None);
-    }
     // Merged genotypes: PL/AD remapped; GT by BEST_MATCH_TO_ORIGINAL when the genotype should
     // be called (callGTAlleles), else no-call.
-    let mut genotypes: Vec<JGt> = Vec::with_capacity(vc.genotypes.len());
-    for (g, m) in vc.genotypes.iter().zip(&merged.genotypes) {
-        let (gt, phased) = parse_gt(g);
-        let pl = m.pl.clone();
-        let non_informative = pl.as_ref().is_none_or(|p| p.iter().all(|&x| x == 0));
-        let gq = parse_int(g.get("GQ"));
-        let should_call = !non_informative || gq.is_some();
-        let gt = gt
-            .iter()
-            .map(|a| {
-                if !should_call {
-                    return None;
-                }
-                a.map(|i| {
-                    let allele = &vc.alleles[i];
-                    alleles.iter().position(|x| x == allele).unwrap_or(0)
-                })
-            })
-            .collect();
-        genotypes.push(JGt {
-            name: g.name.clone(),
-            gt,
-            phased,
-            gls: pl.map(|p| p.iter().map(|&x| x as f64 / -10.0).collect()),
-            gq,
-            dp: parse_int(g.get("DP")),
-            ad: m.ad.clone(),
-            extra: g
-                .fields
+    let mut genotypes: Vec<JGt> = Vec::new();
+    let mut k = 0;
+    for vc in vcs {
+        for g in &vc.genotypes {
+            let m = &merged.genotypes[k];
+            k += 1;
+            let (gt, phased) = parse_gt(g);
+            let pl = m.pl.clone();
+            let non_informative = pl.as_ref().is_none_or(|p| p.iter().all(|&x| x == 0));
+            let gq = parse_int(g.get("GQ"));
+            let should_call = !non_informative || gq.is_some();
+            let gt = gt
                 .iter()
-                .filter(|(k, _)| !matches!(&**k, "GT" | "AD" | "DP" | "GQ" | "PL"))
-                .cloned()
-                .collect(),
-        });
+                .map(|a| {
+                    if !should_call {
+                        return None;
+                    }
+                    a.map(|i| {
+                        let allele = vc.alleles.get(i).map(String::as_str).unwrap_or("");
+                        merged_alleles.iter().position(|x| x == allele).unwrap_or(0)
+                    })
+                })
+                .collect();
+            genotypes.push(JGt {
+                name: g.name.clone(),
+                gt,
+                phased,
+                gls: pl.map(|p| p.iter().map(|&x| x as f64 / -10.0).collect()),
+                gq,
+                dp: parse_int(g.get("DP")),
+                ad: m.ad.clone(),
+                extra: g
+                    .fields
+                    .iter()
+                    .filter(|(k, _)| !matches!(&**k, "GT" | "AD" | "DP" | "GQ" | "PL"))
+                    .cloned()
+                    .collect(),
+            });
+        }
     }
 
-    let Some(call) = engine.calculate_genotypes(vc.contig_idx, vc.start, &alleles, &genotypes)
-    else {
+    // regenotypeVC
+    let (alleles, result_gts, qual, low_qual) = if is_variant && depth > 0 {
+        let Some(call) =
+            engine.calculate_genotypes(first.contig_idx, loc, &merged_alleles, &genotypes)
+        else {
+            return Ok(None);
+        };
+        if !(is_properly_polymorphic(&call.alleles) || include_non_variants) {
+            return Ok(None);
+        }
+        // addGenotypingAnnotations + finalizeAnnotations (RMSMappingQuality).
+        let list = |v: Vec<String>| {
+            if v.is_empty() {
+                Attr::Str(".".into())
+            } else {
+                Attr::Str(v.join(","))
+            }
+        };
+        info.insert(
+            "MLEAC".into(),
+            list(call.mleac.iter().map(|c| c.to_string()).collect()),
+        );
+        info.insert(
+            "MLEAF".into(),
+            list(call.mleaf.iter().map(|&f| format_vcf_double(f)).collect()),
+        );
+        if let Some(Attr::Str(raw)) = info.remove("RAW_MQandDP") {
+            let v: Vec<i64> = raw
+                .split(',')
+                .filter_map(|x| x.trim().parse().ok())
+                .collect();
+            if v.len() == 2 {
+                let rms = (v[0] as f64 / v[1] as f64).sqrt();
+                info.insert("MQ".into(), Attr::Str(java_fixed(rms, 2)));
+            }
+        }
+        for k in ["AS_QUAL", "QUALapprox", "VarDP", "RAW_GT_COUNT"] {
+            info.remove(k);
+        }
+        (
+            reverse_trim_alleles(&call.alleles),
+            call.genotypes,
+            Some(-10.0 * call.log10_confidence),
+            call.low_qual,
+        )
+    } else {
+        (merged_alleles, genotypes, None, false)
+    };
+    let n_alleles = alleles.len();
+    let result_is_variant = n_alleles >= 2;
+    let polymorphic = result_gts
+        .iter()
+        .any(|g| g.gt.iter().any(|a| matches!(a, Some(i) if *i > 0)));
+
+    let genotypes = if polymorphic && depth > 0 {
+        // assignNoCallsAnnotationExcludedGenotypes, then annotateContext.
+        let ann_gts: Vec<JGt> = result_gts
+            .iter()
+            .map(|g| {
+                let exclude = g.is_hom_ref()
+                    && g.gls.is_none()
+                    && g.dp.is_none_or(|d| d == 0)
+                    && g.gq == Some(0);
+                let mut g = g.clone();
+                if exclude {
+                    g.gt = vec![None; g.ploidy()];
+                }
+                g
+            })
+            .collect();
+        chromosome_counts(&mut info, &ann_gts, n_alleles);
+        if let Some(q) = qual {
+            let d = qd_depth(&ann_gts);
+            if d != 0 {
+                let qd = qual_by_depth_with_rng(q, d, &mut engine.rng);
+                info.insert("QD".into(), Attr::Str(java_fixed(qd, 2)));
+            }
+        }
+        if result_is_variant {
+            strand_and_het(&mut info, &ann_gts, n_alleles);
+        }
+        cleanup_genotypes(result_gts, n_alleles, result_is_variant, false)
+    } else if include_non_variants {
+        // cleanupGenotypeAnnotations(result, createRefGTs = true), then annotateContext
+        // without the rank-sum and mapping-quality annotations.
+        let cleaned = cleanup_genotypes(result_gts, n_alleles, result_is_variant, true);
+        chromosome_counts(&mut info, &cleaned, n_alleles);
+        if let Some(q) = qual {
+            let d = qd_depth(&cleaned);
+            if d != 0 {
+                let qd = qual_by_depth_with_rng(q, d, &mut engine.rng);
+                info.insert("QD".into(), Attr::Str(java_fixed(qd, 2)));
+            }
+        }
+        if result_is_variant {
+            strand_and_het(&mut info, &cleaned, n_alleles);
+        }
+        cleaned
+    } else {
         return Ok(None);
     };
-    if !is_properly_polymorphic(&call.alleles) {
-        return Ok(None);
+    Ok(Some(Out {
+        contig: first.contig.clone(),
+        start: loc,
+        id,
+        alleles,
+        qual,
+        low_qual,
+        info,
+        genotypes,
+    }))
+}
+
+/// `ChromosomeCounts` (`VariantContextUtils.calculateChromosomeCounts(vc, map, true, {})`).
+fn chromosome_counts(info: &mut BTreeMap<String, Attr>, gts: &[JGt], n_alleles: usize) {
+    let an: usize = gts
+        .iter()
+        .flat_map(|g| g.gt.iter())
+        .filter(|a| a.is_some())
+        .count();
+    if an == 0 {
+        info.remove("AC");
+        info.remove("AF");
+        info.remove("AN");
+        return;
     }
-    // addGenotypingAnnotations + finalizeAnnotations (RMSMappingQuality).
+    info.insert("AN".into(), Attr::Int(an as i64));
+    if n_alleles < 2 {
+        info.remove("AC");
+        info.remove("AF");
+        return;
+    }
+    let ac: Vec<usize> = (1..n_alleles)
+        .map(|i| {
+            gts.iter()
+                .flat_map(|g| g.gt.iter())
+                .filter(|a| **a == Some(i))
+                .count()
+        })
+        .collect();
     info.insert(
-        "MLEAC".into(),
+        "AC".into(),
         Attr::Str(
-            call.mleac
-                .iter()
+            ac.iter()
                 .map(|c| c.to_string())
                 .collect::<Vec<_>>()
                 .join(","),
         ),
     );
     info.insert(
-        "MLEAF".into(),
+        "AF".into(),
         Attr::Str(
-            call.mleaf
-                .iter()
-                .map(|&f| format_vcf_double(f))
+            ac.iter()
+                .map(|&c| format_vcf_double(c as f64 / an as f64))
                 .collect::<Vec<_>>()
                 .join(","),
         ),
     );
-    if let Some(Attr::Str(raw)) = info.remove("RAW_MQandDP") {
-        let v: Vec<i64> = raw
-            .split(',')
-            .filter_map(|x| x.trim().parse().ok())
-            .collect();
-        if v.len() == 2 {
-            let rms = (v[0] as f64 / v[1] as f64).sqrt();
-            info.insert("MQ".into(), Attr::Str(java_fixed(rms, 2)));
-        }
-    }
-    for k in ["AS_QUAL", "QUALapprox", "VarDP", "RAW_GT_COUNT"] {
-        info.remove(k);
-    }
-    let alleles = reverse_trim_alleles(&call.alleles);
-    let result_gts = call.genotypes;
-    // Polymorphic in samples and DP > 0: annotate.
-    let polymorphic = result_gts
-        .iter()
-        .any(|g| g.gt.iter().any(|a| matches!(a, Some(i) if *i > 0)));
-    if !polymorphic {
-        return Ok(None);
-    }
-    let qual = -10.0 * call.log10_confidence;
-    // assignNoCallsAnnotationExcludedGenotypes
-    let ann_gts: Vec<JGt> = result_gts
-        .iter()
-        .map(|g| {
-            let exclude =
-                g.is_hom_ref() && g.gls.is_none() && g.dp.is_none_or(|d| d == 0) && g.gq == Some(0);
-            let mut g = g.clone();
-            if exclude {
-                g.gt = vec![None; g.ploidy()];
-            }
-            g
-        })
-        .collect();
-    // ChromosomeCounts
-    let an: usize = ann_gts
-        .iter()
-        .flat_map(|g| g.gt.iter())
-        .filter(|a| a.is_some())
-        .count();
-    if an > 0 {
-        let ac: Vec<usize> = (1..alleles.len())
-            .map(|i| {
-                ann_gts
-                    .iter()
-                    .flat_map(|g| g.gt.iter())
-                    .filter(|a| **a == Some(i))
-                    .count()
-            })
-            .collect();
-        info.insert("AN".into(), Attr::Int(an as i64));
-        info.insert(
-            "AC".into(),
-            Attr::Str(
-                ac.iter()
-                    .map(|c| c.to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
-        );
-        info.insert(
-            "AF".into(),
-            Attr::Str(
-                ac.iter()
-                    .map(|&c| format_vcf_double(c as f64 / an as f64))
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
-        );
-    } else {
-        info.remove("AC");
-        info.remove("AF");
-        info.remove("AN");
-    }
-    // QualByDepth
-    let d = qd_depth(&ann_gts);
-    if d != 0 {
-        let qd = qual_by_depth_with_rng(qual, d, &mut engine.rng);
-        info.insert("QD".into(), Attr::Str(java_fixed(qd, 2)));
-    }
-    // FisherStrand / StrandOddsRatio from the per-sample SB.
-    if let Some(t) = sb_table(&ann_gts, 2) {
+}
+
+/// FisherStrand / StrandOddsRatio from the per-sample SB, and ExcessHet (variant contexts only).
+fn strand_and_het(info: &mut BTreeMap<String, Attr>, gts: &[JGt], n_alleles: usize) {
+    if let Some(t) = sb_table(gts, 2) {
         info.insert(
             "FS".into(),
             Attr::Str(java_fixed(
@@ -1066,20 +1145,25 @@ fn genotype_record(
             )),
         );
     }
-    if let Some(t) = sb_table(&ann_gts, 0) {
+    if let Some(t) = sb_table(gts, 0) {
         info.insert(
             "SOR".into(),
             Attr::Str(java_fixed(strand_odds_ratio(t[0], t[1], t[2], t[3]), 3)),
         );
     }
-    // ExcessHet
-    if let Some(eh) = excess_het(&ann_gts, alleles.len()) {
+    if let Some(eh) = excess_het(gts, n_alleles) {
         info.insert("ExcessHet".into(), Attr::Str(java_fixed(eh, 4)));
     }
-    // cleanupGenotypeAnnotations(result, false, keepSB = false)
-    let n_alleles = alleles.len();
-    let genotypes = result_gts
-        .into_iter()
+}
+
+/// `GenotypeGVCFsEngine.cleanupGenotypeAnnotations(vc, createRefGTs, keepSB = false)`.
+fn cleanup_genotypes(
+    gts: Vec<JGt>,
+    n_alleles: usize,
+    vc_is_variant: bool,
+    create_ref_gts: bool,
+) -> Vec<JGt> {
+    gts.into_iter()
         .map(|mut g| {
             let mut depth = g.dp.unwrap_or(0);
             if let Some(m) = parse_int(g.extra("MIN_DP")) {
@@ -1087,6 +1171,7 @@ fn genotype_record(
                 g.dp = Some(m);
             }
             g.extra.retain(|(k, _)| &**k != "MIN_DP" && &**k != "SB");
+            // hasExtendedAttribute(PGT): a missing value ('.') is not an attribute.
             if g.is_hom_var() {
                 for (k, v) in g.extra.iter_mut() {
                     if &**k == "PGT" && v != "." {
@@ -1094,24 +1179,24 @@ fn genotype_record(
                     }
                 }
             }
-            if g.ad.is_none() {
+            if g.ad.is_none() && vc_is_variant {
                 let mut ad = vec![0; n_alleles];
                 ad[0] = depth;
                 g.ad = Some(ad);
             }
+            if create_ref_gts {
+                if let Some(gq) = g.gq.take() {
+                    g.extra.push((Rc::from("RGQ"), gq.to_string()));
+                    if depth > 0 && gq > 0 {
+                        let ploidy = g.ploidy();
+                        g.gt = vec![Some(0); ploidy];
+                    }
+                }
+                g.gls = None;
+            }
             g
         })
-        .collect();
-    Ok(Some(Out {
-        contig: vc.contig.clone(),
-        start: vc.start,
-        id,
-        alleles,
-        qual,
-        low_qual: call.low_qual,
-        info,
-        genotypes,
-    }))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1179,11 +1264,6 @@ fn write_header(out: &mut dyn Write, input: &Input, args: &GenotypeGvcfsArgs) ->
 }
 
 pub fn run_genotype_gvcfs(args: &GenotypeGvcfsArgs) -> GatkResult<()> {
-    if args.include_non_variant_sites {
-        return Err(GatkError::argument(
-            "GenotypeGVCFs --include-non-variant-sites is not supported yet",
-        ));
-    }
     let dict = SequenceDictionary::from_fasta_path(&args.reference)?;
     let names = Rc::new(ContigNames {
         names: dict.contig_names().map(Rc::from).collect(),
@@ -1212,21 +1292,83 @@ pub fn run_genotype_gvcfs(args: &GenotypeGvcfsArgs) -> GatkResult<()> {
     };
     let mut engine = Engine {
         stand_call_conf: args.stand_call_conf,
+        emit_all_active_sites: args.include_non_variant_sites,
         upstream_deletions: Vec::new(),
         rng: GatkJavaRng::reset_gatk_default(),
     };
     let mut line = String::new();
-    while let Some(vc) = next_in_intervals(&mut input, &dict, &names, intervals.as_ref())? {
-        // Reference blocks have only <NON_REF>: no variant once it is removed.
-        if !vc.alleles[1..].iter().any(|a| a != NON_REF_ALLELE) {
-            continue;
-        }
-        let ref_base = reference.base(vc.contig_idx, vc.start)?;
-        if let Some(rec) = genotype_record(&mut engine, &vc, ref_base, &info_types)? {
-            // isSpanningDeletionOnly records are not written.
-            if !(rec.alleles.len() == 2 && rec.alleles[1] == SPAN_DEL_ALLELE) {
-                write_record(&mut *out, &samples, &rec, &mut line)?;
+    if !args.include_non_variant_sites {
+        // By variant: apply(vc, [vc]) for every record.
+        while let Some(vc) = next_in_intervals(&mut input, &dict, &names, intervals.as_ref())? {
+            // Reference blocks have only <NON_REF>: no variant once it is removed.
+            if !vc.alleles[1..].iter().any(|a| a != NON_REF_ALLELE) {
+                continue;
             }
+            let ref_base = reference.base(vc.contig_idx, vc.start)?;
+            let start = vc.start;
+            if let Some(rec) = call_locus(
+                &mut engine,
+                std::slice::from_ref(&vc),
+                start,
+                ref_base,
+                &info_types,
+                false,
+            )? {
+                // isSpanningDeletionOnly records are not written.
+                if !(rec.alleles.len() == 2 && rec.alleles[1] == SPAN_DEL_ALLELE) {
+                    write_record(&mut *out, &samples, &rec, &mut line)?;
+                }
+            }
+        }
+    } else {
+        // By locus: every position of the traversal intervals that a record overlaps.
+        let within = |contig: usize, pos: u64| -> bool {
+            match intervals.as_ref() {
+                None => true,
+                Some(m) => m.get(&contig).is_some_and(|v| {
+                    let i = v.partition_point(|&(_, e)| e < pos);
+                    i < v.len() && v[i].0 <= pos
+                }),
+            }
+        };
+        let mut active: Vec<Vc> = Vec::new();
+        let mut next = next_in_intervals(&mut input, &dict, &names, intervals.as_ref())?;
+        let mut pos: (usize, u64) = (0, 0);
+        loop {
+            if active.is_empty() {
+                let Some(n) = next.as_ref() else { break };
+                pos = (n.contig_idx, n.start);
+            }
+            while let Some(n) = next.as_ref() {
+                if n.contig_idx == pos.0 && n.start <= pos.1 {
+                    active.push(next.take().expect("peeked"));
+                    next = next_in_intervals(&mut input, &dict, &names, intervals.as_ref())?;
+                } else {
+                    break;
+                }
+            }
+            active.retain(|v| v.contig_idx == pos.0 && v.end >= pos.1);
+            if active.is_empty() {
+                continue;
+            }
+            if within(pos.0, pos.1) {
+                let starting: Vec<&Vc> = active.iter().filter(|v| v.start == pos.1).collect();
+                let vcs: Vec<Vc> = match starting.len() {
+                    0 => active.clone(),
+                    1 => vec![starting[0].clone()],
+                    _ => return Err(GatkError::argument(format!(
+                        "Variant input contains more than one variant starting at location: {}:{}",
+                        active[0].contig, pos.1
+                    ))),
+                };
+                let ref_base = reference.base(pos.0, pos.1)?;
+                if let Some(rec) =
+                    call_locus(&mut engine, &vcs, pos.1, ref_base, &info_types, true)?
+                {
+                    write_record(&mut *out, &samples, &rec, &mut line)?;
+                }
+            }
+            pos.1 += 1;
         }
     }
     out.flush()
