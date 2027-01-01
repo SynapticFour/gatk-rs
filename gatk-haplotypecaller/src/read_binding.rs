@@ -107,6 +107,31 @@ pub fn record_overlaps_closed_interval_1based(
     half_open_overlaps(r0, r1, i0, i1)
 }
 
+/// [`record_overlaps_closed_interval_1based`] against a list of spans: true when the record
+/// overlaps any of them. `spans` must be sorted and pairwise disjoint (a read shard's merged
+/// spans), so the first span ending after the read's start is the only candidate — a binary
+/// search instead of a scan over every span for every read.
+pub fn record_overlaps_any_sorted_closed_interval_1based(
+    record: &bam::Record,
+    header: &bam::HeaderView,
+    contig: &str,
+    spans: &[(u64, u64)],
+    filters: &ReadFilterParams,
+) -> bool {
+    debug_assert!(spans.windows(2).all(|w| w[0].1 < w[1].0));
+    if spans.is_empty() || header.tid2name(record.tid() as u32) != contig.as_bytes() {
+        return false;
+    }
+    let Some((r0, r1)) = reference_span0(record, header, filters) else {
+        return false;
+    };
+    let idx = spans.partition_point(|&(s, e)| closed_interval_1based_to_ref_span0(s, e).1 <= r0);
+    spans.get(idx).is_some_and(|&(s, e)| {
+        let (i0, i1) = closed_interval_1based_to_ref_span0(s, e);
+        half_open_overlaps(r0, r1, i0, i1)
+    })
+}
+
 /// Deterministic filtered ingress order for reads with aligned reference span.
 /// The returned order follows file iteration order from HTSlib and is used as a
 /// contract for ingress reproducibility checks.
@@ -194,6 +219,57 @@ mod tests {
         let n = count_reads_overlapping_tile(&sample_bam(), &tile, &ReadFilterParams::default())
             .unwrap();
         assert!(n >= 1);
+    }
+
+    /// The binary search gives the linear scan's answer for every read and many span layouts.
+    #[test]
+    fn sorted_span_lookup_matches_linear_scan() {
+        let mut reader = bam::Reader::from_path(sample_bam()).unwrap();
+        let header = reader.header().clone();
+        let records: Vec<bam::Record> = reader.records().map(|r| r.unwrap()).collect();
+        let filters = ReadFilterParams::default();
+        let max_end = records
+            .iter()
+            .map(|r| r.cigar().end_pos())
+            .max()
+            .unwrap_or(0) as u64
+            + 10;
+        for contig in ["chr1", "chr2", "nope"] {
+            for step in [1u64, 2, 3, 5, 7, 13, 50] {
+                for len in [1u64, 2, 4, 9, 30] {
+                    if len >= step + len {
+                        continue;
+                    }
+                    // Disjoint spans [s, s+len-1] every `step+len` bases, all offsets.
+                    for off in 1..=step.min(4) {
+                        let mut spans = Vec::new();
+                        let mut s1 = off;
+                        while s1 <= max_end {
+                            spans.push((s1, s1 + len - 1));
+                            s1 += len + step;
+                        }
+                        for r in &records {
+                            let linear = spans.iter().any(|&(a, b)| {
+                                record_overlaps_closed_interval_1based(
+                                    r, &header, contig, a, b, &filters,
+                                )
+                            });
+                            let fast = record_overlaps_any_sorted_closed_interval_1based(
+                                r, &header, contig, &spans, &filters,
+                            );
+                            assert_eq!(linear, fast, "{contig} step {step} len {len} off {off}");
+                        }
+                    }
+                }
+            }
+            assert!(!record_overlaps_any_sorted_closed_interval_1based(
+                &records[0],
+                &header,
+                contig,
+                &[],
+                &filters
+            ));
+        }
     }
 
     #[test]
