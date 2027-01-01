@@ -889,3 +889,7 @@ mod post_repair_simplify_tests;
 #[cfg(test)]
 #[path = "seq_graph_path_bases_probe_test.rs"]
 mod path_bases_probe_tests;
+
+#[cfg(test)]
+#[path = "seq_graph_replay_test.rs"]
+mod seq_graph_replay_test;
