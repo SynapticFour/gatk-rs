@@ -767,7 +767,11 @@ fn write_record(
         r.start,
         r.id,
         r.alleles[0],
-        r.alleles[1..].join(","),
+        if r.alleles.len() > 1 {
+            r.alleles[1..].join(",")
+        } else {
+            ".".to_string()
+        },
         r.qual.map(htsjdk_format_qual).unwrap_or_else(|| ".".into()),
         if r.low_qual { "LowQual" } else { "." }
     ));
@@ -1356,10 +1360,12 @@ pub fn run_genotype_gvcfs(args: &GenotypeGvcfsArgs) -> GatkResult<()> {
                 let vcs: Vec<Vc> = match starting.len() {
                     0 => active.clone(),
                     1 => vec![starting[0].clone()],
-                    _ => return Err(GatkError::argument(format!(
+                    _ => {
+                        return Err(GatkError::argument(format!(
                         "Variant input contains more than one variant starting at location: {}:{}",
                         active[0].contig, pos.1
-                    ))),
+                    )))
+                    }
                 };
                 let ref_base = reference.base(pos.0, pos.1)?;
                 if let Some(rec) =
