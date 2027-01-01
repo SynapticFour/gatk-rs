@@ -282,6 +282,27 @@ fn assemble_from_ref_and_reads_seq_graph(
             "seq_kbest_begin",
             &format!("kmer={kmer} seq_nodes={}", seq.node_count()),
         );
+        if let Ok(dump) = std::env::var("GATK_RS_GRAPH_DUMP") {
+            // Diagnostics: the seq graph k-best runs on (GATK `--graph-output` on Java).
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dump)
+            {
+                let _ = writeln!(f, "graph\tkmer={kmer}");
+                for e in seq.edges() {
+                    let _ = writeln!(
+                        f,
+                        "e\t{}\t{}\t{}\t{}",
+                        String::from_utf8_lossy(seq.vertex_sequence(e.from)),
+                        String::from_utf8_lossy(seq.vertex_sequence(e.to)),
+                        e.support,
+                        e.is_ref
+                    );
+                }
+            }
+        }
         let paths = find_best_haplotypes_seq_graph(&seq, args.num_best_haplotypes_per_graph)?;
         crate::runtime_config::rss_trace_checkpoint(
             "seq_kbest_done",

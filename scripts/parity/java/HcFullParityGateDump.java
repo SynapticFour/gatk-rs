@@ -3455,6 +3455,11 @@ public final class HcFullParityGateDump {
                             + padded.getStart()
                             + "-"
                             + padded.getEnd());
+            final String graphOut = System.getenv("GATK_RS_JAVA_GRAPH_OUT");
+            if (graphOut != null) {
+                // GATK's own --graph-output: the seq graphs k-best ran on, for this region.
+                assembler.setGraphWriter(new java.io.File(graphOut));
+            }
             final AssemblyResultSet ars =
                     AssemblyBasedCallerUtils.assembleReads(
                             covering,
