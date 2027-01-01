@@ -323,10 +323,14 @@ fn collect_target_alleles(
     alleles
 }
 
-/// GATK `AlleleSubsettingUtils.getIndexesOfRelevantAllelesForGVCF` (diploid, non-somatic).
+/// GATK `AlleleSubsettingUtils.getIndexesOfRelevantAllelesForGVCF` (diploid, non-somatic):
+/// each target allele maps to the same remapped allele, else to `<NON_REF>`; when the
+/// remapped alleles hold more than one `*` and the genotype has PLs, `*` maps to the one
+/// whose homozygous genotype has the lowest PL (`indexOfBestDel`).
 fn indexes_of_relevant_alleles_for_gvcf(
     remapped: &[MergeAllele],
     target: &[MergeAllele],
+    pl: Option<&[i32]>,
 ) -> GatkResult<Vec<usize>> {
     let non_ref_idx = remapped
         .iter()
@@ -334,12 +338,29 @@ fn indexes_of_relevant_alleles_for_gvcf(
         .ok_or_else(|| GatkError::argument("remapped alleles must contain <NON_REF>"))?;
     let mut map = vec![0usize; target.len()];
     for (i, t) in target.iter().enumerate().skip(1) {
+        if is_span_del(t) {
+            if let Some(pl) = pl {
+                if remapped.iter().filter(|a| is_span_del(a)).count() > 1 {
+                    let mut best: Option<(usize, i32)> = None;
+                    for (j, a) in remapped.iter().enumerate() {
+                        if is_span_del(a) {
+                            // GenotypeLikelihoods.calculatePLindex(j, j)
+                            let v = pl.get(j * (j + 1) / 2 + j).copied().unwrap_or(i32::MAX);
+                            if best.is_none_or(|(_, b)| v < b) {
+                                best = Some((j, v));
+                            }
+                        }
+                    }
+                    map[i] = best.map(|(j, _)| j).unwrap_or(non_ref_idx);
+                    continue;
+                }
+            }
+        }
         let key = allele_key(t);
-        let idx = remapped
+        map[i] = remapped
             .iter()
             .position(|a| allele_key(a) == key)
             .unwrap_or(non_ref_idx);
-        map[i] = idx;
     }
     Ok(map)
 }
@@ -389,8 +410,9 @@ fn merge_genotypes(
     samples_are_uniquified: bool,
 ) -> GatkResult<Vec<MergeGenotypeOut>> {
     let mut out = Vec::new();
-    let per_sample = indexes_of_relevant_alleles_for_gvcf(&vc.remapped, target)?;
     for g in &vc.vc.genotypes {
+        let per_sample =
+            indexes_of_relevant_alleles_for_gvcf(&vc.remapped, target, g.pl.as_deref())?;
         let name = if samples_are_uniquified {
             format!("{}.{}", g.sample, vc.vc.source)
         } else {
