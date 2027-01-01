@@ -1,10 +1,10 @@
 {
   "run_dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci",
-  "scope": "CI-SUBSET (default \u201cgenome-wide\u201d in this repo): FULL chr20 + FULL chr21 + one 50kb probe on each other autosome. Not all bases of chr1\u201319/22.\n",
+  "scope": "GRCH38-WES: whole exome, IDT capture targets (no padding), NovaSeq 100x.\n",
   "samples": [
     {
-      "sample": "HG001",
-      "mode": "ci-subset",
+      "sample": "HG003",
+      "mode": "grch38-wes",
       "equiv_exit": 0,
       "gate_passed": true,
       "java_perf": {
@@ -15,26 +15,26 @@
         "wall_sec": null,
         "max_rss_kb": null
       },
-      "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001",
+      "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2026-12-31T18:57:08.977819389+00:00",
+          "created_utc": "2027-01-01T17:56:36.915170360+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
-          "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/hs37d5.simple.fa",
-          "bam": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/hc/HG001.ci-subset.bam",
-          "truth_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/truth/HG001_GRCh37_1_22_v4.2.1_benchmark.vcf.gz",
-          "confident_regions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/confident.scoped.bed",
+          "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/GRCh38_no_alt.fa",
+          "bam": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/hc/HG003.grch38-wes.bam",
+          "truth_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/truth/HG003_GRCh38_1_22_v4.2.1_benchmark.vcf.gz",
+          "confident_regions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/confident.scoped.bed",
           "interval": null,
           "f1_delta_threshold": 0.02,
-          "java_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/java.vcf",
-          "rust_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/rust.vcf",
-          "java_happy_prefix": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/eval/java",
-          "rust_happy_prefix": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/eval/rust",
+          "java_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/java.vcf",
+          "rust_vcf": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/rust.vcf",
+          "java_happy_prefix": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/eval/java",
+          "rust_happy_prefix": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/eval/rust",
           "stratification_beds": {
-            "AllTandemRepeatsandHomopolymers_slop5": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/strat/GRCh37_AllTandemRepeatsandHomopolymers_slop5.bed",
-            "alldifficultregions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/strat/GRCh37_alldifficultregions.bed",
-            "segdups": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG001/equiv/strat/GRCh37_segdups.bed"
+            "AllTandemRepeatsandHomopolymers_slop5": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/strat/GRCh38_AllTandemRepeatsandHomopolymers_slop5.bed",
+            "alldifficultregions": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/strat/GRCh38_alldifficultregions.bed",
+            "segdups": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003/equiv/strat/GRCh38_segdups.bed"
           }
         },
         "java_vs_truth": [
@@ -42,20 +42,20 @@
             "query_label": "java",
             "stratum": "*",
             "snp": {
-              "precision": 0.965161,
-              "recall": 0.995442,
-              "f1": 0.980067,
-              "truth_tp": 115082,
-              "truth_fn": 527,
-              "query_fp": 4155
+              "precision": 0.970755,
+              "recall": 0.987577,
+              "f1": 0.979094,
+              "truth_tp": 24961,
+              "truth_fn": 314,
+              "query_fp": 752
             },
             "indel": {
-              "precision": 0.973582,
-              "recall": 0.987128,
-              "f1": 0.980308,
-              "truth_tp": 16948,
-              "truth_fn": 221,
-              "query_fp": 475
+              "precision": 0.739421,
+              "recall": 0.922495,
+              "f1": 0.820874,
+              "truth_tp": 976,
+              "truth_fn": 82,
+              "query_fp": 351
             },
             "all": null
           }
@@ -65,20 +65,20 @@
             "query_label": "rust",
             "stratum": "*",
             "snp": {
-              "precision": 0.965161,
-              "recall": 0.995442,
-              "f1": 0.980067,
-              "truth_tp": 115082,
-              "truth_fn": 527,
-              "query_fp": 4155
+              "precision": 0.970755,
+              "recall": 0.987577,
+              "f1": 0.979094,
+              "truth_tp": 24961,
+              "truth_fn": 314,
+              "query_fp": 752
             },
             "indel": {
-              "precision": 0.973582,
-              "recall": 0.987128,
-              "f1": 0.980308,
-              "truth_tp": 16948,
-              "truth_fn": 221,
-              "query_fp": 475
+              "precision": 0.739421,
+              "recall": 0.922495,
+              "f1": 0.820874,
+              "truth_tp": 976,
+              "truth_fn": 82,
+              "query_fp": 351
             },
             "all": null
           }
@@ -87,8 +87,8 @@
           {
             "stratum": "*",
             "class": "SNP",
-            "java_f1": 0.980067,
-            "rust_f1": 0.980067,
+            "java_f1": 0.979094,
+            "rust_f1": 0.979094,
             "delta": 0.0,
             "abs_delta": 0.0,
             "within_threshold": true
@@ -96,17 +96,17 @@
           {
             "stratum": "*",
             "class": "INDEL",
-            "java_f1": 0.980308,
-            "rust_f1": 0.980308,
+            "java_f1": 0.820874,
+            "rust_f1": 0.820874,
             "delta": 0.0,
             "abs_delta": 0.0,
             "within_threshold": true
           }
         ],
         "direct_compare": {
-          "java_sites": 203108,
-          "rust_sites": 203108,
-          "identical_sites": 203108,
+          "java_sites": 31642,
+          "rust_sites": 31642,
+          "identical_sites": 31642,
           "allele_match_gt_mismatch": 0,
           "format_mismatch_same_gt": 0,
           "java_only": 0,
