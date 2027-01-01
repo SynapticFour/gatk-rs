@@ -35,7 +35,7 @@ if command -v docker >/dev/null 2>&1 && [[ -n "${GATK_DOCKER_IMAGE:-}" ]]; then
   if [[ -n "${GATK_RS_DANGLING_TRACE:-}" ]]; then
     docker_args+=(-e GATK_RS_DANGLING_TRACE)
   fi
-  for v in GATK_RS_KBEST_ONLY GATK_RS_JAVA_GRAPH_OUT GATK_RS_JAVA_GRAPH_DEBUG_DIR; do
+  for v in GATK_RS_KBEST_ONLY GATK_RS_JAVA_GRAPH_OUT GATK_RS_JAVA_GRAPH_DEBUG_DIR GATK_RS_HQ_TRACE_POS; do
     [[ -n "${!v:-}" ]] && docker_args+=(-e "${v}")
   done
   docker "${docker_args[@]}" \

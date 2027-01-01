@@ -5309,6 +5309,10 @@ public final class HcFullParityGateDump {
                                     formatProb(raw.isActiveProb()),
                                     formatProb(raw.isActiveProb()),
                                     formatKind(raw.getResultState()));
+                            final String tp = System.getenv("GATK_RS_HQ_TRACE_POS");
+                            if (tp != null && Integer.parseInt(tp) == loc.getStart()) {
+                                System.err.println("HQT " + loc.getStart() + " mean=" + raw.getResultValue());
+                            }
                         }
 
                         @Override

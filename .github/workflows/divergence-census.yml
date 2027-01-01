@@ -213,8 +213,14 @@ jobs:
           STAGE_LADDER: ${{ inputs.stage_ladder }}
           ERC: ${{ inputs.erc }}
           LADDER_INTERVAL: ${{ inputs.ladder_interval }}
+          PRINT_SITES: ${{ inputs.print_sites }}
         run: |
           set -euo pipefail
+          # The first print_sites position also gets the HQ soft-clip activity trace (both engines).
+          if [[ -n "${PRINT_SITES}" ]]; then
+            first_site="${PRINT_SITES%%,*}"
+            export GATK_RS_HQ_TRACE_POS="${first_site##*:}"
+          fi
           case "${SAMPLE}" in
             HG001) bam_url="${GIAB_FTP}/NA12878/NIST_NA12878_HG001_HiSeq_300x/RMNISTHS_30xdownsample.bam" ;;
             HG002|HG003|HG004) bam_url="https://storage.googleapis.com/deepvariant/case-study-testdata/${SAMPLE}.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam" ;;

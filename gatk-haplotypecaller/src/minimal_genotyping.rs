@@ -44,6 +44,17 @@ pub fn haplotype_caller_activity_profile_state_minimal_genotyping(
 
     let hq_soft_clip_running_mean =
         crate::activity_scoring::hq_soft_clip_running_mean_rcm_path(pileup, params);
+    if std::env::var("GATK_RS_HQ_TRACE_POS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(pos) {
+        // Diagnostics: the pileup elements behind the HQ soft-clip mean at one position.
+        for (i, o) in pileup.iter().enumerate() {
+            eprintln!(
+                "HQT {pos} {i} base={} qual={} del={} alt={} next_sc={} hq_sc={}",
+                o.read_base as char, o.qual, o.is_deletion, o.is_alt, o.is_next_to_soft_clip,
+                o.read_hq_soft_clip_base_count
+            );
+        }
+        eprintln!("HQT {pos} mean={hq_soft_clip_running_mean} depth={}", pileup.len());
+    }
 
     let gl_raw =
         calc_ref_vs_any_log10_genotype_likelihoods(params.sample_ploidy.as_u32(), pileup, params);

@@ -75,6 +75,10 @@ for entry in "${stages[@]}"; do
       "GATK_RS_SEQGRAPH_STAGES=${out}/rust_seqgraph_stages.txt")
   timeout 900 "${trace[@]}" "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
   timeout 900 "${trace[@]}" bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
+  if [[ "${stage}" == raw-activity && -n "${GATK_RS_HQ_TRACE_POS:-}" ]]; then
+    { grep -h '^HQT' "${out}/java_${stage}.err" | sed 's/^/J /'
+      grep -h '^HQT' "${out}/rust_${stage}.err" | sed 's/^/R /'; } >&2 || true
+  fi
   jn=$(wc -l < "${out}/java_${stage}.tsv"); rn=$(wc -l < "${out}/rust_${stage}.tsv")
   if [[ "${jn}" -eq 0 || "${rn}" -eq 0 ]]; then
     status="error"; dn=0
