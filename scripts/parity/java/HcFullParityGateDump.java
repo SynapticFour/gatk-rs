@@ -5273,7 +5273,7 @@ public final class HcFullParityGateDump {
                                         + " del=" + pe.isDeletion()
                                         + " next_sc=" + pe.isNextToSoftClip()
                                         + " hq_sc=" + org.broadinstitute.hellbender.utils.read.AlignmentUtils
-                                                .calcNumHighQualitySoftClips(pe.getRead(), (byte) 28));
+                                                .countHighQualitySoftClips(pe.getRead(), (byte) 28));
                     }
                 }
                 final ActivityProfileState raw =
