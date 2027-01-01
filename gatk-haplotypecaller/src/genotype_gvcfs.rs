@@ -127,6 +127,11 @@ impl JGt {
     }
 }
 
+/// htsjdk `GenotypeBuilder.log10PError`: GQ = round(min(-10 * log10PError, 99)).
+fn gq_from_log10(log10_p_error: f64) -> i32 {
+    crate::java_math::round((log10_p_error * -10.0).min(99.0)) as i32
+}
+
 fn parse_int(s: Option<&str>) -> Option<i32> {
     s.filter(|v| *v != ".").and_then(|v| v.parse().ok())
 }
@@ -363,7 +368,7 @@ fn subset_alleles(
             let mut out = g.clone();
             out.gq = None;
             if new_log10_gq != f64::NEG_INFINITY && g.gq.is_some() {
-                out.gq = Some(crate::java_math::round(new_log10_gq * -10.0) as i32);
+                out.gq = Some(gq_from_log10(new_log10_gq));
             }
             out.gls = new_gls.clone();
             // makeGenotypeCall
@@ -407,10 +412,7 @@ fn make_genotype_call(
                 let best = max_element_index(gls);
                 let (a, b) = diploid_genotypes(keep.len())[best];
                 if keep.len() > 1 {
-                    *gq = Some(
-                        crate::java_math::round(gq_log10_from_likelihoods(best, gls) * -10.0)
-                            as i32,
-                    );
+                    *gq = Some(gq_from_log10(gq_log10_from_likelihoods(best, gls)));
                 }
                 vec![Some(a), Some(b)]
             }
@@ -1087,7 +1089,7 @@ fn genotype_record(
             g.extra.retain(|(k, _)| &**k != "MIN_DP" && &**k != "SB");
             if g.is_hom_var() {
                 for (k, v) in g.extra.iter_mut() {
-                    if &**k == "PGT" {
+                    if &**k == "PGT" && v != "." {
                         *v = "1|1".to_string();
                     }
                 }
