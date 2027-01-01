@@ -67,10 +67,12 @@ pub fn java_fixed(d: f64, decimals: usize) -> String {
     }
     let neg = d.is_sign_negative() && d != 0.0;
     if d == 0.0 {
+        // Java keeps the sign of negative zero: String.format("%.2f", -0.0) is "-0.00".
+        let sign = if d.is_sign_negative() { "-" } else { "" };
         return if decimals == 0 {
-            "0".into()
+            format!("{sign}0")
         } else {
-            format!("0.{}", "0".repeat(decimals))
+            format!("{sign}0.{}", "0".repeat(decimals))
         };
     }
     let (digits, exp) = shortest_digits(d);
@@ -173,6 +175,13 @@ pub fn format_vcf_double(d: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negative_zero_keeps_its_sign_like_java() {
+        assert_eq!(java_fixed(-0.0, 2), "-0.00");
+        assert_eq!(java_fixed(0.0, 2), "0.00");
+        assert_eq!(java_fixed(-0.0, 0), "-0");
+    }
 
     #[test]
     fn fixed_rounds_shortest_digits_half_up() {
