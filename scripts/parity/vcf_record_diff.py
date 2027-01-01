@@ -242,6 +242,11 @@ def main():
     ap.add_argument("--ratchet")
     ap.add_argument("--ratchet-key", default="default")
     ap.add_argument("--update-ratchet", action="store_true")
+    ap.add_argument(
+        "--require-identical",
+        action="store_true",
+        help="fail unless every record is present on both sides and byte-identical",
+    )
     a = ap.parse_args()
     res = compare(a.java, a.rust, a.examples)
     print(
@@ -271,6 +276,12 @@ def main():
         with open(a.json, "w") as fh:
             json.dump(res, fh, indent=1)
     rc = 0
+    if a.require_identical and (
+        res["identical_records"] != res["union_records"]
+        or res["byte_identical_records"] != res["union_records"]
+    ):
+        print("[record-diff] NOT IDENTICAL (--require-identical)", file=sys.stderr)
+        rc = 4
     if a.ratchet:
         try:
             ratchet = json.load(open(a.ratchet))
