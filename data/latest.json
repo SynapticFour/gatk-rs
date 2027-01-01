@@ -1,103 +1,28 @@
 {
-  "id": "genomewide-7aaf3d993561966ff43b7121322116e1bdbbb341-grch38-wes",
+  "id": "genomewide-8395108f8d64e647cb18a2ae2d4bf493dac95c7e-grch38-chr20",
   "workflow": "giab-genomewide",
-  "generated_utc": "2027-01-01T19:35:15Z",
-  "commit_sha": "7aaf3d993561966ff43b7121322116e1bdbbb341",
-  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53173287548",
+  "generated_utc": "2027-01-01T19:47:00Z",
+  "commit_sha": "8395108f8d64e647cb18a2ae2d4bf493dac95c7e",
+  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53173244086",
   "scope": {
     "kind": "hc_genomewide",
     "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
     "samples": [
-      "HG003"
+      "HG002",
+      "HG003",
+      "HG004"
     ],
     "regions": [
-      "chr1:69091-70008",
-      "chr1:450740-451678",
-      "chr1:685716-686654",
-      "chr1:925942-926013",
-      "chr1:930155-930336",
-      "chr1:931039-931089",
-      "chr1:935772-935896",
-      "chr1:939040-939129",
-      "chr1:939272-939460",
-      "chr1:941144-941306",
-      "chr1:942136-942251",
-      "chr1:942410-942488",
-      "chr1:942559-943058",
-      "chr1:943253-943377",
-      "chr1:943698-944326",
-      "chr1:944694-944800",
-      "chr1:945042-945146",
-      "chr1:945518-945653",
-      "chr1:946173-946286",
-      "chr1:946402-946545",
-      "chr1:948131-948232",
-      "chr1:948490-948603",
-      "chr1:951127-951238",
-      "chr1:952000-952139",
-      "chr1:952412-952600",
-      "chr1:953175-953288",
-      "chr1:953782-953892",
-      "chr1:954004-954082",
-      "chr1:955923-956013",
-      "chr1:956095-956215",
-      "chr1:956894-957025",
-      "chr1:957099-957273",
-      "chr1:958929-959081",
-      "chr1:959215-959240",
-      "chr1:960694-960800",
-      "chr1:960838-960921",
-      "chr1:961293-961552",
-      "chr1:961629-961750",
-      "chr1:961826-962047",
-      "chr1:962286-962471",
-      "\u2026"
+      "chr20:1-64444167"
     ],
-    "mode_description": "GRCH38-WES: whole exome, IDT capture targets (no padding), NovaSeq 100x.",
+    "mode_description": "GRCH38-CHR20: GRCh38 chr20 in full, NovaSeq PCR-free 35x (precisionFDA Truth Challenge V2 reads).",
     "assembly": "hs37d5 (GRCh37)",
     "truth": "GIAB NISTv4.2.1 per sample (confident BED)",
     "eval_engine": "gatk-rs-equiv (hap.py preferred, RTG fallback)",
     "java_gatk_version": "4.4.0.0",
     "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
     "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
-    "honesty": "GIAB_MODE=grch38-wes. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
+    "honesty": "GIAB_MODE=grch38-chr20. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
   },
-  "metrics": [
-    {
-      "region": "grch38-wes:HG003",
-      "sample": "HG003",
-      "engine": "rust",
-      "variant_type": "SNP",
-      "precision": 0.970755,
-      "recall": 0.987577,
-      "f1": 0.979094
-    },
-    {
-      "region": "grch38-wes:HG003",
-      "sample": "HG003",
-      "engine": "rust",
-      "variant_type": "INDEL",
-      "precision": 0.739421,
-      "recall": 0.922495,
-      "f1": 0.820874
-    },
-    {
-      "region": "grch38-wes:HG003",
-      "sample": "HG003",
-      "engine": "java",
-      "variant_type": "SNP",
-      "precision": 0.970755,
-      "recall": 0.987577,
-      "f1": 0.979094
-    },
-    {
-      "region": "grch38-wes:HG003",
-      "sample": "HG003",
-      "engine": "java",
-      "variant_type": "INDEL",
-      "precision": 0.739421,
-      "recall": 0.922495,
-      "f1": 0.820874
-    }
-  ]
+  "metrics": []
 }
