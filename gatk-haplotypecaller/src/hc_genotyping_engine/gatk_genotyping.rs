@@ -133,7 +133,7 @@ thread_local! {
 
 /// `MathUtils.log10SumLog10(double, double)`.
 #[inline]
-fn log10_sum_log10_2(a: f64, b: f64) -> f64 {
+pub(crate) fn log10_sum_log10_2(a: f64, b: f64) -> f64 {
     if a > b {
         a + (1.0 + 10f64.powf(b - a)).java_log10()
     } else {
@@ -142,7 +142,7 @@ fn log10_sum_log10_2(a: f64, b: f64) -> f64 {
 }
 
 /// `MathUtils.log10SumLog10(double[])`.
-fn log10_sum_log10(values: &[f64]) -> f64 {
+pub(crate) fn log10_sum_log10(values: &[f64]) -> f64 {
     if values.is_empty() {
         return f64::NEG_INFINITY;
     }
@@ -162,7 +162,7 @@ fn log10_sum_log10(values: &[f64]) -> f64 {
 }
 
 /// `MathUtils.maxElementIndex` (first maximum).
-fn max_element_index(values: &[f64]) -> usize {
+pub(crate) fn max_element_index(values: &[f64]) -> usize {
     let mut best = 0;
     for i in 1..values.len() {
         if values[i] > values[best] {
@@ -173,7 +173,7 @@ fn max_element_index(values: &[f64]) -> usize {
 }
 
 /// `MathUtils.log10OneMinusPow10`.
-fn log10_one_minus_pow10(a: f64) -> f64 {
+pub(crate) fn log10_one_minus_pow10(a: f64) -> f64 {
     if a > 0.0 {
         return f64::NAN;
     }
@@ -542,7 +542,7 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
 // --------------------------------------------------------------- reverse trim
 
 /// `GATKVariantContextUtils.reverseTrimAlleles` (trimAlleles with trimForward=false).
-fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
+pub(crate) fn reverse_trim_alleles(alleles: &[String]) -> Vec<String> {
     if alleles.len() <= 1 || alleles.iter().any(|a| a.len() == 1 && a != SPAN_DEL) {
         return alleles.to_vec();
     }
