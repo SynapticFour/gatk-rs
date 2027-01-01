@@ -42,23 +42,23 @@ pub struct CombineGvcfsArgs {
 
 /// One sample column: the FORMAT keys of its row and their text values.
 #[derive(Debug, Clone)]
-struct Gt {
-    name: Rc<str>,
-    fields: Vec<(Rc<str>, String)>,
+pub(crate) struct Gt {
+    pub(crate) name: Rc<str>,
+    pub(crate) fields: Vec<(Rc<str>, String)>,
 }
 
 impl Gt {
-    fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.fields
             .iter()
             .find(|(k, _)| &**k == key)
             .map(|(_, v)| v.as_str())
     }
-    fn has(&self, key: &str) -> bool {
+    pub(crate) fn has(&self, key: &str) -> bool {
         self.get(key).is_some_and(|v| v != ".")
     }
     /// Ploidy and phasing of the GT field (diploid unphased when absent).
-    fn ploidy_phased(&self) -> (usize, bool) {
+    pub(crate) fn ploidy_phased(&self) -> (usize, bool) {
         match self.get("GT") {
             Some(gt) if gt != "." => (
                 gt.split(['/', '|']).count(),
@@ -68,7 +68,7 @@ impl Gt {
             None => (2, false),
         }
     }
-    fn int_list(&self, key: &str) -> Option<Vec<i32>> {
+    pub(crate) fn int_list(&self, key: &str) -> Option<Vec<i32>> {
         let v = self.get(key)?;
         if v == "." {
             return None;
@@ -78,28 +78,28 @@ impl Gt {
 }
 
 #[derive(Debug, Clone)]
-struct Vc {
-    contig: Rc<str>,
-    contig_idx: usize,
-    start: u64,
-    end: u64,
-    id: String,
+pub(crate) struct Vc {
+    pub(crate) contig: Rc<str>,
+    pub(crate) contig_idx: usize,
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+    pub(crate) id: String,
     /// REF first.
-    alleles: Vec<String>,
+    pub(crate) alleles: Vec<String>,
     /// INFO in file order; `None` for a flag.
-    info: Vec<(String, Option<String>)>,
-    genotypes: Vec<Gt>,
-    source: usize,
+    pub(crate) info: Vec<(String, Option<String>)>,
+    pub(crate) genotypes: Vec<Gt>,
+    pub(crate) source: usize,
 }
 
 impl Vc {
-    fn n_alleles(&self) -> usize {
+    pub(crate) fn n_alleles(&self) -> usize {
         self.alleles.len()
     }
-    fn sample_names(&self) -> impl Iterator<Item = &Rc<str>> {
+    pub(crate) fn sample_names(&self) -> impl Iterator<Item = &Rc<str>> {
         self.genotypes.iter().map(|g| &g.name)
     }
-    fn info(&self, key: &str) -> Option<&str> {
+    pub(crate) fn info(&self, key: &str) -> Option<&str> {
         self.info
             .iter()
             .find(|(k, _)| k == key)
@@ -111,23 +111,23 @@ impl Vc {
 // Input
 // ---------------------------------------------------------------------------------------
 
-struct Header {
-    meta: Vec<String>,
-    samples: Vec<Rc<str>>,
-    info_types: HashMap<String, String>,
+pub(crate) struct Header {
+    pub(crate) meta: Vec<String>,
+    pub(crate) samples: Vec<Rc<str>>,
+    pub(crate) info_types: HashMap<String, String>,
 }
 
-struct Input {
-    lines: Box<dyn BufRead>,
-    header: Header,
-    source: usize,
-    peeked: Option<Vc>,
-    buf: String,
-    line_no: u64,
-    path: PathBuf,
+pub(crate) struct Input {
+    pub(crate) lines: Box<dyn BufRead>,
+    pub(crate) header: Header,
+    pub(crate) source: usize,
+    pub(crate) peeked: Option<Vc>,
+    pub(crate) buf: String,
+    pub(crate) line_no: u64,
+    pub(crate) path: PathBuf,
 }
 
-fn open_text(path: &Path) -> GatkResult<Box<dyn BufRead>> {
+pub(crate) fn open_text(path: &Path) -> GatkResult<Box<dyn BufRead>> {
     let file = std::fs::File::open(path)
         .map_err(|e| GatkError::io(format!("open {}", path.display()), e))?;
     let gz = path
@@ -153,7 +153,7 @@ fn header_type(line: &str) -> Option<&str> {
 }
 
 impl Input {
-    fn open(path: &Path, source: usize) -> GatkResult<Self> {
+    pub(crate) fn open(path: &Path, source: usize) -> GatkResult<Self> {
         let mut lines = open_text(path)?;
         let mut meta = Vec::new();
         let samples;
@@ -200,7 +200,11 @@ impl Input {
         })
     }
 
-    fn read(&mut self, dict: &SequenceDictionary, contigs: &ContigNames) -> GatkResult<Option<Vc>> {
+    pub(crate) fn read(
+        &mut self,
+        dict: &SequenceDictionary,
+        contigs: &ContigNames,
+    ) -> GatkResult<Option<Vc>> {
         loop {
             self.buf.clear();
             let n = self
@@ -225,9 +229,9 @@ impl Input {
 }
 
 /// Interned contig names, in dictionary order.
-struct ContigNames {
-    names: Vec<Rc<str>>,
-    index: HashMap<String, usize>,
+pub(crate) struct ContigNames {
+    pub(crate) names: Vec<Rc<str>>,
+    pub(crate) index: HashMap<String, usize>,
 }
 
 fn parse_record(
@@ -364,15 +368,15 @@ impl JavaPriorityQueue {
 // Reference
 // ---------------------------------------------------------------------------------------
 
-struct Reference {
-    cache: ReferenceWindowCache,
-    dict: SequenceDictionary,
-    contig: Option<(usize, Vec<u8>)>,
-    names: Rc<ContigNames>,
+pub(crate) struct Reference {
+    pub(crate) cache: ReferenceWindowCache,
+    pub(crate) dict: SequenceDictionary,
+    pub(crate) contig: Option<(usize, Vec<u8>)>,
+    pub(crate) names: Rc<ContigNames>,
 }
 
 impl Reference {
-    fn contig_bases(&mut self, idx: usize) -> GatkResult<&[u8]> {
+    pub(crate) fn contig_bases(&mut self, idx: usize) -> GatkResult<&[u8]> {
         if self.contig.as_ref().map(|(i, _)| *i) != Some(idx) {
             let name = self.names.names[idx].clone();
             let len = self.dict.contig(&name).map(|c| c.length).unwrap_or(0);
@@ -385,7 +389,7 @@ impl Reference {
         Ok(&self.contig.as_ref().expect("loaded").1)
     }
     /// Base at a 1-based position; 0 past the contig ends (Java `Arrays.copyOfRange` pads with 0).
-    fn base(&mut self, idx: usize, pos: u64) -> GatkResult<u8> {
+    pub(crate) fn base(&mut self, idx: usize, pos: u64) -> GatkResult<u8> {
         let b = self.contig_bases(idx)?;
         Ok(if pos >= 1 && (pos as usize) <= b.len() {
             b[pos as usize - 1]
@@ -401,14 +405,14 @@ impl Reference {
 
 /// A Java attribute value: written as `Integer.toString`, `VCFEncoder.formatVCFDouble` or as is.
 #[derive(Debug, Clone)]
-enum Attr {
+pub(crate) enum Attr {
     Int(i64),
     Double(f64),
     Str(String),
 }
 
 impl Attr {
-    fn write(&self) -> String {
+    pub(crate) fn write(&self) -> String {
         match self {
             Attr::Int(i) => i.to_string(),
             Attr::Double(d) => format_vcf_double(*d),
@@ -768,85 +772,96 @@ impl Combiner<'_> {
                 genotypes.push(no_call_genotype(g, m.pl.as_deref(), m.ad.as_deref()));
             }
         }
-        // rsIDs and attributes of the contexts that start here.
-        let mut ids: Vec<&str> = Vec::new();
-        let mut depth: i64 = 0;
-        let mut raw_mq: Option<(i64, i64)> = None;
-        let mut values: Vec<(String, Vec<Attr>)> = Vec::new();
-        for vc in vcs {
-            depth += vc_depth(vc);
-            if vc.start != loc {
-                continue;
-            }
-            if vc.id != "." && !ids.contains(&vc.id.as_str()) {
-                ids.push(&vc.id);
-            }
-            for (key, value) in &vc.info {
-                if key == "RAW_MQandDP" {
-                    // RMSMappingQuality.combineRawData: sums of squares and depths.
-                    if let Some(v) = value {
-                        let mut it = v
-                            .split(',')
-                            .map(|x| x.parse::<f64>().map(|d| d as i64).unwrap_or(0));
-                        let (a, b) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
-                        let acc = raw_mq.get_or_insert((0, 0));
-                        acc.0 += a;
-                        acc.1 += b;
-                    }
-                    continue;
-                }
-                let slot = match values.iter().position(|(k, _)| k == key) {
-                    Some(p) => p,
-                    None => {
-                        values.push((key.clone(), Vec::new()));
-                        values.len() - 1
-                    }
-                };
-                let text = value.as_deref().unwrap_or("true");
-                for part in text.split(['[', ',', ']']).filter(|p| !p.is_empty()) {
-                    if let Some(a) =
-                        parse_numeric(self.info_types.get(key).map(String::as_str), part)
-                    {
-                        values[slot].1.push(a);
-                    }
-                }
-            }
-        }
-        let mut info: BTreeMap<String, Attr> = BTreeMap::new();
-        if let Some((a, b)) = raw_mq {
-            info.insert("RAW_MQandDP".to_string(), Attr::Str(format!("{a},{b}")));
-        }
-        for (key, mut vals) in values {
-            match vals.len() {
-                0 => {}
-                1 => {
-                    info.insert(key, vals.pop().expect("one"));
-                }
-                n => {
-                    vals.sort_by(java_compare);
-                    info.insert(key, vals.swap_remove(n / 2));
-                }
-            }
-        }
-        if depth > 0 {
-            info.insert("DP".to_string(), Attr::Str(depth.to_string()));
-        }
-        for stale in ["AC", "AF", "AN", "MLEAC", "MLEAF", "END", "ECNT"] {
-            info.remove(stale);
-        }
+        let (ids, info) = merge_attributes(vcs, loc, self.info_types);
         Ok(Some(OutRecord {
             contig: contig_name,
             start: loc,
-            id: if ids.is_empty() {
-                ".".to_string()
-            } else {
-                ids.join(",")
-            },
+            id: ids,
             alleles: merged.alleles,
             info,
             genotypes,
         }))
     }
+}
+
+/// `ReferenceConfidenceVariantContextMerger.merge` attributes: rsIDs and INFO of the contexts
+/// that start at `loc` (RAW_MQandDP summed, other numeric values by upper median), DP from
+/// every context (`calculateVCDepth`), stale keys removed.
+pub(crate) fn merge_attributes(
+    vcs: &[Vc],
+    loc: u64,
+    info_types: &HashMap<String, String>,
+) -> (String, BTreeMap<String, Attr>) {
+    // rsIDs and attributes of the contexts that start here.
+    let mut ids: Vec<&str> = Vec::new();
+    let mut depth: i64 = 0;
+    let mut raw_mq: Option<(i64, i64)> = None;
+    let mut values: Vec<(String, Vec<Attr>)> = Vec::new();
+    for vc in vcs {
+        depth += vc_depth(vc);
+        if vc.start != loc {
+            continue;
+        }
+        if vc.id != "." && !ids.contains(&vc.id.as_str()) {
+            ids.push(&vc.id);
+        }
+        for (key, value) in &vc.info {
+            if key == "RAW_MQandDP" {
+                // RMSMappingQuality.combineRawData: sums of squares and depths.
+                if let Some(v) = value {
+                    let mut it = v
+                        .split(',')
+                        .map(|x| x.parse::<f64>().map(|d| d as i64).unwrap_or(0));
+                    let (a, b) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
+                    let acc = raw_mq.get_or_insert((0, 0));
+                    acc.0 += a;
+                    acc.1 += b;
+                }
+                continue;
+            }
+            let slot = match values.iter().position(|(k, _)| k == key) {
+                Some(p) => p,
+                None => {
+                    values.push((key.clone(), Vec::new()));
+                    values.len() - 1
+                }
+            };
+            let text = value.as_deref().unwrap_or("true");
+            for part in text.split(['[', ',', ']']).filter(|p| !p.is_empty()) {
+                if let Some(a) = parse_numeric(info_types.get(key).map(String::as_str), part) {
+                    values[slot].1.push(a);
+                }
+            }
+        }
+    }
+    let mut info: BTreeMap<String, Attr> = BTreeMap::new();
+    if let Some((a, b)) = raw_mq {
+        info.insert("RAW_MQandDP".to_string(), Attr::Str(format!("{a},{b}")));
+    }
+    for (key, mut vals) in values {
+        match vals.len() {
+            0 => {}
+            1 => {
+                info.insert(key, vals.pop().expect("one"));
+            }
+            n => {
+                vals.sort_by(java_compare);
+                info.insert(key, vals.swap_remove(n / 2));
+            }
+        }
+    }
+    if depth > 0 {
+        info.insert("DP".to_string(), Attr::Str(depth.to_string()));
+    }
+    for stale in ["AC", "AF", "AN", "MLEAC", "MLEAF", "END", "ECNT"] {
+        info.remove(stale);
+    }
+    let id = if ids.is_empty() {
+        ".".to_string()
+    } else {
+        ids.join(",")
+    };
+    (id, info)
 }
 
 /// `Comparable.compareTo` of the parsed values (`Integer` or `Double`, as the header says).
@@ -872,7 +887,7 @@ fn java_double_compare(x: f64, y: f64) -> std::cmp::Ordering {
 
 /// `parseNumericInfoAttributeValue`: the header type decides Integer or Double; a value of
 /// another type is not numeric and is left out.
-fn parse_numeric(header_type: Option<&str>, s: &str) -> Option<Attr> {
+pub(crate) fn parse_numeric(header_type: Option<&str>, s: &str) -> Option<Attr> {
     match header_type {
         Some("Integer") => s.parse::<i64>().ok().map(Attr::Int),
         Some("Float") => s.parse::<f64>().ok().map(Attr::Double),
@@ -934,7 +949,7 @@ fn to_merge_input(vc: &Vc) -> MergeVcInput {
 // ---------------------------------------------------------------------------------------
 
 /// Merged `-L` intervals per contig index (inclusive, 1-based).
-fn resolve_intervals(
+pub(crate) fn resolve_intervals(
     dict: &SequenceDictionary,
     names: &ContigNames,
     intervals: Option<&str>,
@@ -967,7 +982,7 @@ fn resolve_intervals(
     Ok(Some(map))
 }
 
-fn overlaps_intervals(map: Option<&HashMap<usize, Vec<(u64, u64)>>>, vc: &Vc) -> bool {
+pub(crate) fn overlaps_intervals(map: Option<&HashMap<usize, Vec<(u64, u64)>>>, vc: &Vc) -> bool {
     match map {
         None => true,
         Some(m) => m
@@ -1155,7 +1170,7 @@ pub fn run_combine_gvcfs(args: &CombineGvcfsArgs) -> GatkResult<()> {
     Ok(())
 }
 
-fn next_in_intervals(
+pub(crate) fn next_in_intervals(
     input: &mut Input,
     dict: &SequenceDictionary,
     names: &ContigNames,
