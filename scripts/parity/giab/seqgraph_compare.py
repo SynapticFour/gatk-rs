@@ -79,3 +79,10 @@ for kmer, r in rg:
     print(f"G rust {kmer} ~ java graph {best}: edges java {sum(map(len, j.values()))} rust {sum(map(len, r.values()))} differing keys {len(diff)}")
     for k in sorted(diff)[:40]:
         print(f"G  {short(k[0])} -> {short(k[1])}: java {j.get(k)} (out {out_totals(j, k[0])}) rust {r.get(k)} (out {out_totals(r, k[0])})")
+
+# Both graphs in full (small after simplification), for reading the structure.
+if jg and rg:
+    for side, g in (("J", jg[best]), ("R", rg[-1][1])):
+        for (f, t), v in sorted(g.items()):
+            for m, ref in v:
+                print(f"GE {side} {f} -> {t} {m} {'ref' if ref else ''}")
