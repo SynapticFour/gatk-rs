@@ -1,14 +1,16 @@
 {
-  "id": "genomewide-0849b1cab5742504cac129e09901b70621b83965-grch38-chr20",
+  "id": "genomewide-ca9d8be67bfbbfb2ce4d5b4952b1f7e0d1f24585-grch38-chr20",
   "workflow": "giab-genomewide",
-  "generated_utc": "2027-01-01T11:33:07Z",
-  "commit_sha": "0849b1cab5742504cac129e09901b70621b83965",
-  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53121507983",
+  "generated_utc": "2027-01-01T13:37:31Z",
+  "commit_sha": "ca9d8be67bfbbfb2ce4d5b4952b1f7e0d1f24585",
+  "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53135327324",
   "scope": {
     "kind": "hc_genomewide",
     "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
     "samples": [
-      "HG002"
+      "HG002",
+      "HG003",
+      "HG004"
     ],
     "regions": [
       "chr20:1-64444167"
@@ -22,42 +24,5 @@
     "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
     "honesty": "GIAB_MODE=grch38-chr20. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
   },
-  "metrics": [
-    {
-      "region": "grch38-chr20:HG002",
-      "sample": "HG002",
-      "engine": "rust",
-      "variant_type": "SNP",
-      "precision": 0.990159,
-      "recall": 0.994056,
-      "f1": 0.992104
-    },
-    {
-      "region": "grch38-chr20:HG002",
-      "sample": "HG002",
-      "engine": "rust",
-      "variant_type": "INDEL",
-      "precision": 0.993142,
-      "recall": 0.991382,
-      "f1": 0.992262
-    },
-    {
-      "region": "grch38-chr20:HG002",
-      "sample": "HG002",
-      "engine": "java",
-      "variant_type": "SNP",
-      "precision": 0.990159,
-      "recall": 0.994056,
-      "f1": 0.992104
-    },
-    {
-      "region": "grch38-chr20:HG002",
-      "sample": "HG002",
-      "engine": "java",
-      "variant_type": "INDEL",
-      "precision": 0.993142,
-      "recall": 0.991382,
-      "f1": 0.992262
-    }
-  ]
+  "metrics": []
 }
