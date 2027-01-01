@@ -287,10 +287,18 @@ stage_bam_for_interval_list() {
   # A failed slice is discarded whole and read again; nothing partial is kept.
   local attempt ok=0
   for attempt in 1 2 3 4; do
+    # htslib's libcurl negotiates HTTP/2 over https and hits HTTP/2 framing errors on the
+    # long multi-region reads of the WES BAM; htslib has no switch for the HTTP version.
+    # GCS serves public objects over plain http too, where libcurl stays on HTTP/1.1, so the
+    # last two attempts use that (BGZF blocks carry CRCs, so a damaged transfer still fails).
+    local url="${bam_url}"
+    if [[ "${attempt}" -ge 3 && "${url}" == https://storage.googleapis.com/* ]]; then
+      url="http://${url#https://}"
+    fi
     if [[ -n "${bed}" ]]; then
-      samtools view -b -M -L "${bed}" -X "${bam_url}" "${bai_local}" > "${out_bam}.partial" && ok=1
+      samtools view -b -M -L "${bed}" -X "${url}" "${bai_local}" > "${out_bam}.partial" && ok=1
     else
-      samtools view -b -X "${bam_url}" "${bai_local}" "${ivs[@]}" > "${out_bam}.partial" && ok=1
+      samtools view -b -X "${url}" "${bai_local}" "${ivs[@]}" > "${out_bam}.partial" && ok=1
     fi
     [[ "${ok}" -eq 1 ]] && samtools quickcheck "${out_bam}.partial" && break
     ok=0
