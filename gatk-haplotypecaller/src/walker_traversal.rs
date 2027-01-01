@@ -321,16 +321,13 @@ pub fn for_each_assembly_region_interleaved(
         })?;
         // The downsampler sees the shard's read stream: reads overlapping its padded spans.
         records.retain(|r| {
-            shard.padded_spans.iter().any(|&(rs, re)| {
-                crate::read_binding::record_overlaps_closed_interval_1based(
-                    r,
-                    &header,
-                    &shard.contig,
-                    rs,
-                    re,
-                    read_filters,
-                )
-            })
+            crate::read_binding::record_overlaps_any_sorted_closed_interval_1based(
+                r,
+                &header,
+                &shard.contig,
+                &shard.padded_spans,
+                read_filters,
+            )
         });
         let groups = if cap > 0 {
             high_depth_starts(&records, &header, cap)
