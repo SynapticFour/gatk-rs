@@ -30,6 +30,7 @@ bench = false
 # Workspace dependencies
 rust-htslib.workspace = true
 rayon.workspace = true
+flate2 = "1.0"
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
