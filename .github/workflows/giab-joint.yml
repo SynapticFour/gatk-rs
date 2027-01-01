@@ -17,6 +17,9 @@ on:
       intervals:
         description: "Intervals for CombineGVCFs / GenotypeGVCFs"
         default: "chr20"
+      all_sites_intervals:
+        description: "Interval for GenotypeGVCFs --include-non-variant-sites on Java's combined gVCF (empty to skip)"
+        default: "chr20:1-2000000"
 
 permissions:
   contents: read
@@ -69,6 +72,7 @@ jobs:
         env:
           SAMPLES: ${{ inputs.samples }}
           INTERVALS: ${{ inputs.intervals }}
+          ALL_SITES_INTERVALS: ${{ inputs.all_sites_intervals }}
         run: |
           set -euo pipefail
           ref="${PWD}/parity/realworld/assets/GRCh38_no_alt.fa"
@@ -97,18 +101,29 @@ jobs:
           # gatk-rs joint tools on Java's gVCFs.
           ( ulimit -v 16777216; "${rs[@]}" CombineGVCFs -R "${ref}" "${java_in[@]}" -L "${INTERVALS}" -O joint/combined.rust_on_java.g.vcf ) || echo "::warning::gatk-rs CombineGVCFs failed (see above)"
           ( ulimit -v 16777216; "${rs[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${INTERVALS}" -O joint/joint.rust_on_java.vcf ) || echo "::warning::gatk-rs GenotypeGVCFs failed (see above)"
+          # All sites (one record per covered position) on a shorter interval.
+          if [[ -n "${ALL_SITES_INTERVALS}" ]]; then
+            "${dj[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${ALL_SITES_INTERVALS}" --include-non-variant-sites -O joint/allsites.java.vcf --verbosity ERROR
+            ( ulimit -v 16777216; "${rs[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${ALL_SITES_INTERVALS}" --include-non-variant-sites -O joint/allsites.rust_on_java.vcf ) || echo "::warning::gatk-rs GenotypeGVCFs --include-non-variant-sites failed (see above)"
+          fi
 
       - name: Compare
         run: |
           set -uo pipefail
           rc=0
-          for pair in "combined.java.g.vcf combined.rust_on_java.g.vcf CombineGVCFs-on-Java-gVCFs" \
-                      "joint.java.vcf joint.rust_on_java.vcf GenotypeGVCFs-on-Java-combined" \
-                      "combined.java.g.vcf combined.rust.g.vcf CombineGVCFs-end-to-end" \
-                      "joint.java.vcf joint.rust.vcf GenotypeGVCFs-end-to-end"; do
+          # The joint tools on Java's inputs must match Java exactly (gate); end to end they also
+          # carry the per-sample gVCF differences of HaplotypeCaller (reported).
+          for pair in "combined.java.g.vcf combined.rust_on_java.g.vcf CombineGVCFs-on-Java-gVCFs gate" \
+                      "joint.java.vcf joint.rust_on_java.vcf GenotypeGVCFs-on-Java-combined gate" \
+                      "allsites.java.vcf allsites.rust_on_java.vcf GenotypeGVCFs-all-sites-on-Java-combined gate" \
+                      "combined.java.g.vcf combined.rust.g.vcf CombineGVCFs-end-to-end report" \
+                      "joint.java.vcf joint.rust.vcf GenotypeGVCFs-end-to-end report"; do
             set -- ${pair}
-            echo "=== $3"
-            python3 scripts/parity/vcf_record_diff.py "joint/$1" "joint/$2" --examples 4 --json "joint/$3.json" || rc=1
+            [[ -f "joint/$1" ]] || continue
+            echo "=== $3 ($4)"
+            gate=()
+            [[ "$4" == gate ]] && gate=(--require-identical)
+            python3 scripts/parity/vcf_record_diff.py "joint/$1" "joint/$2" --examples 4 --json "joint/$3.json" "${gate[@]}" || rc=1
           done
           exit ${rc}
 
