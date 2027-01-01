@@ -1,11 +1,28 @@
 {
  "ci-subset-HG001": {
+  "min_byte_identical_records": 200890,
   "min_identical_records": 200890,
   "union_records": 200890
  },
  "ci-subset-HG001-gvcf": {
-  "min_identical_records": 16492006,
-  "union_records": 16492050
+  "min_identical_records": 16492049,
+  "union_records": 16492049
+ },
+ "grch38-chr20-HG002": {
+  "min_identical_records": 134057,
+  "union_records": 134060
+ },
+ "grch38-chr20-HG002-gvcf": {
+  "min_identical_records": 9226509,
+  "union_records": 9226515
+ },
+ "grch38-chr20-HG003-gvcf": {
+  "min_identical_records": 9663255,
+  "union_records": 9663255
+ },
+ "grch38-chr20-HG004-gvcf": {
+  "min_identical_records": 9246732,
+  "union_records": 9246827
  },
  "holdout-HG001": {
   "min_identical_records": 128875,
