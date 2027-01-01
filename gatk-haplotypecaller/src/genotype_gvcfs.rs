@@ -772,7 +772,9 @@ fn write_record(
         } else {
             ".".to_string()
         },
-        r.qual.map(htsjdk_format_qual).unwrap_or_else(|| ".".into()),
+        r.qual
+            .map(|q| htsjdk_format_qual(q + 0.0))
+            .unwrap_or_else(|| ".".into()),
         if r.low_qual { "LowQual" } else { "." }
     ));
     if r.info.is_empty() {
@@ -1061,21 +1063,10 @@ fn call_locus(
         }
         cleanup_genotypes(result_gts, n_alleles, result_is_variant, false)
     } else if include_non_variants {
-        // cleanupGenotypeAnnotations(result, createRefGTs = true), then annotateContext
-        // without the rank-sum and mapping-quality annotations.
-        let cleaned = cleanup_genotypes(result_gts, n_alleles, result_is_variant, true);
-        chromosome_counts(&mut info, &cleaned, n_alleles);
-        if let Some(q) = qual {
-            let d = qd_depth(&cleaned);
-            if d != 0 {
-                let qd = qual_by_depth_with_rng(q, d, &mut engine.rng);
-                info.insert("QD".into(), Attr::Str(java_fixed(qd, 2)));
-            }
-        }
-        if result_is_variant {
-            strand_and_het(&mut info, &cleaned, n_alleles);
-        }
-        cleaned
+        // cleanupGenotypeAnnotations(result, createRefGTs = true), then annotateContext with
+        // `annotationShouldBeSkippedForHomRefSites` as the *add* predicate: only the rank-sum and
+        // mapping-quality annotations run, and without reads they add nothing.
+        cleanup_genotypes(result_gts, n_alleles, result_is_variant, true)
     } else {
         return Ok(None);
     };
