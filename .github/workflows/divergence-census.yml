@@ -52,6 +52,10 @@ on:
         description: "Comma-separated contig:pos; print both engines' AD allele lists and genotyper debug there"
         required: false
         default: ""
+      rust_repeats:
+        description: "Also run gatk-rs N more times on each fixture (RAYON_NUM_THREADS=2, no dumps) and report whether the outputs differ (determinism check)"
+        required: false
+        default: "0"
 
 permissions:
   contents: read
@@ -214,6 +218,7 @@ jobs:
           ERC: ${{ inputs.erc }}
           LADDER_INTERVAL: ${{ inputs.ladder_interval }}
           PRINT_SITES: ${{ inputs.print_sites }}
+          RUST_REPEATS: ${{ inputs.rust_repeats }}
         run: |
           set -euo pipefail
           # The first print_sites position also gets the HQ soft-clip activity trace (both engines).
@@ -270,6 +275,18 @@ jobs:
             rust_env+=("GATK_RS_RANKSUM_DUMP=${PWD}/${d}/rust_ranksum.tsv")
             "${rust_env[@]}" ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" -O "${d}/rust.vcf" -L "${region}" "${rust_erc_args[@]}" \
               > "${d}/rust.log" 2>&1 || echo "rust failed: ${fx}"
+            if [[ "${RUST_REPEATS:-0}" -gt 0 ]]; then
+              for rep in $(seq 1 "${RUST_REPEATS}"); do
+                env RAYON_NUM_THREADS=2 ./giab-bins/gatk-rs HaplotypeCaller -R "${ref}" -I "${d}/reads.bam" \
+                  -O "${d}/rust_rep${rep}.vcf" -L "${region}" "${rust_erc_args[@]}" > "${d}/rust_rep${rep}.log" 2>&1 \
+                  || echo "rust repeat ${rep} failed: ${fx}"
+              done
+              echo "--- ${fx}: determinism (${RUST_REPEATS} repeats, RAYON_NUM_THREADS=2) ---"
+              for f in "${d}"/rust_rep*.vcf; do grep -v '^##' "$f" | md5sum | sed "s|-|$(basename "$f")|"; done
+              for f in "${d}"/rust_rep*.vcf; do
+                diff <(grep -v '^##' "${d}/rust_rep1.vcf") <(grep -v '^##' "$f") | head -n 6 || true
+              done
+            fi
             if [[ "${AD_READS}" == "true" ]]; then
               bash scripts/parity/run_hc_full_parity_java_dump.sh ad-annotation-call "${ref}" "${PWD}/${d}/reads.bam" "${region}" \
                 > "${d}/java_ad_reads.txt" 2> "${d}/java_ad_reads.log" || echo "java ad dump failed: ${fx}"
