@@ -15,6 +15,7 @@ use crate::af_calc::{
 use crate::genotyping::{
     compute_core_variant_annotations, gq_phred_from_pl, SampleAnnotationInput,
 };
+use crate::java_math::JavaLog10 as _;
 use crate::ref_confidence_merger::NON_REF_ALLELE;
 use gatk_common::{GatkError, GatkResult};
 use gatk_core::io::vcf::{
@@ -222,7 +223,7 @@ fn genotype_one_record(
     let log10_af: Vec<f64> = af
         .allele_frequencies
         .iter()
-        .map(|&f| f.max(1e-300).log10())
+        .map(|&f| f.max(1e-300).java_log10())
         .collect();
 
     let mut out_samples = Vec::with_capacity(rec.samples.len());
@@ -476,7 +477,7 @@ fn genotype_posteriors_hwe(
         let log10_hwe = if a == b {
             2.0 * log10_af[a]
         } else {
-            (2.0_f64).log10() + log10_af[a] + log10_af[b]
+            (2.0_f64).java_log10() + log10_af[a] + log10_af[b]
         };
         log10_post[gi] = log10_likelihoods[gi] + log10_hwe;
     }

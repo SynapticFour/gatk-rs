@@ -21,6 +21,7 @@ use crate::event_map::{build_per_haplotype_variation_events, VariationEvent};
 use crate::genome_loc::GenomePosition;
 use crate::genotyping::{GenotypeFormatFields, HaplotypeLikelihoodAggregation};
 use crate::haplotype::Haplotype;
+use crate::java_math::JavaLog10 as _;
 use crate::region_read_likelihood::RegionReadLikelihood;
 use crate::shared_bam::SharedBamRecord;
 use std::cell::RefCell;
@@ -134,9 +135,9 @@ thread_local! {
 #[inline]
 fn log10_sum_log10_2(a: f64, b: f64) -> f64 {
     if a > b {
-        a + (1.0 + 10f64.powf(b - a)).log10()
+        a + (1.0 + 10f64.powf(b - a)).java_log10()
     } else {
-        b + (1.0 + 10f64.powf(a - b)).log10()
+        b + (1.0 + 10f64.powf(a - b)).java_log10()
     }
 }
 
@@ -157,7 +158,7 @@ fn log10_sum_log10(values: &[f64]) -> f64 {
         }
         sum += 10f64.powf(v - max);
     }
-    max + if sum != 1.0 { sum.log10() } else { 0.0 }
+    max + if sum != 1.0 { sum.java_log10() } else { 0.0 }
 }
 
 /// `MathUtils.maxElementIndex` (first maximum).
@@ -230,7 +231,7 @@ pub(crate) fn gq_log10_from_likelihoods(chosen: usize, gls: &[f64]) -> f64 {
     if qual < 0.0 {
         let total = log10_sum_log10(gls);
         let chosen_p = 10f64.powf(gls[chosen] - total);
-        (1.0 - chosen_p).log10()
+        (1.0 - chosen_p).java_log10()
     } else {
         -qual
     }
@@ -403,7 +404,7 @@ fn log10_normalized_posteriors(gls: &[f64], log10_af: &[f64], gts: &[(usize, usi
         .iter()
         .enumerate()
         .map(|(gi, &(a, b))| {
-            let comb = if a == b { 0.0 } else { 2f64.log10() };
+            let comb = if a == b { 0.0 } else { 2f64.java_log10() };
             let prior = if a == b {
                 2.0 * log10_af[a]
             } else {
@@ -472,14 +473,14 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
         })
         .collect();
     let mut counts = vec![0.0f64; n];
-    let mut log10_af = vec![-(n as f64).log10(); n];
+    let mut log10_af = vec![-(n as f64).java_log10(); n];
     loop {
         // effectiveAlleleCounts
         let post = log10_normalized_posteriors(gls, &log10_af, &gts);
         let mut log10_res = vec![f64::NEG_INFINITY; n];
         for (gi, &(a, b)) in gts.iter().enumerate() {
             if a == b {
-                log10_res[a] = log10_sum_log10_2(log10_res[a], post[gi] + 2f64.log10());
+                log10_res[a] = log10_sum_log10_2(log10_res[a], post[gi] + 2f64.java_log10());
             } else {
                 log10_res[a] = log10_sum_log10_2(log10_res[a], post[gi]);
                 log10_res[b] = log10_sum_log10_2(log10_res[b], post[gi]);
@@ -494,7 +495,7 @@ fn af_calculate(gls: &[f64], alleles: &[String]) -> AfResult {
         counts = new_counts;
         let pseudo: Vec<f64> = prior.iter().zip(&counts).map(|(p, c)| p + c).collect();
         let sum: f64 = pseudo.iter().sum();
-        log10_af = pseudo.iter().map(|x| (x / sum).log10()).collect();
+        log10_af = pseudo.iter().map(|x| (x / sum).java_log10()).collect();
         if diff <= AF_CONVERGENCE {
             break;
         }
@@ -678,7 +679,7 @@ fn diploid_genotype_log10_likelihoods(
     rows: &[(usize, Vec<f64>)],
     gts: &[(usize, usize)],
 ) -> Vec<f64> {
-    let log10_2 = 2f64.log10();
+    let log10_2 = 2f64.java_log10();
     let mut gl = vec![0.0f64; gts.len()];
     for (_, row) in rows {
         for (gi, &(a, b)) in gts.iter().enumerate() {
@@ -1435,7 +1436,7 @@ mod phase_tests {
         ];
         let gts = super::diploid_genotypes(2);
         let gl = super::diploid_genotype_log10_likelihoods(&rows, &gts);
-        let l2 = 2f64.log10();
+        let l2 = 2f64.java_log10();
         let het = crate::activity_scoring::approximate_log10_sum_log10_pair(-1.23456, -1.0)
             + crate::activity_scoring::approximate_log10_sum_log10_pair(-0.5, -3.1)
             - 2.0 * l2;

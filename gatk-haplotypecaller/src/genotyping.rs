@@ -1,6 +1,7 @@
 //! Genotyping implementation
 
 use crate::activity_scoring::normalize_from_log10_to_linear_space;
+use crate::java_math::JavaLog10 as _;
 use gatk_common::{GatkError, GatkResult};
 
 /// One read's log10 likelihoods across candidate haplotypes.
@@ -140,9 +141,9 @@ pub fn biallelic_diploid_log10_priors(model: BiallelicDiploidPriorModel) -> Gatk
         ));
     }
     Ok([
-        hom_ref_prior.log10(),
-        model.het_prior.log10(),
-        model.hom_var_prior.log10(),
+        hom_ref_prior.java_log10(),
+        model.het_prior.java_log10(),
+        model.hom_var_prior.java_log10(),
     ])
 }
 

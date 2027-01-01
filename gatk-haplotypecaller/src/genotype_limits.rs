@@ -1,12 +1,13 @@
 //! GATK `GenotypeLikelihoodCalculators.computeMaxAcceptableAlleleCount`.
 
+use crate::java_math::JavaLog10 as _;
 use gatk_common::{GatkError, GatkResult};
 
 fn log10_factorial(n: u32) -> f64 {
     if n <= 1 {
         return 0.0;
     }
-    (2..=n).map(|i| (i as f64).log10()).sum()
+    (2..=n).map(|i| (i as f64).java_log10()).sum()
 }
 
 fn log10_binomial(n: u32, k: u32) -> f64 {
@@ -27,7 +28,7 @@ pub fn compute_max_acceptable_allele_count(
     if ploidy == 1 {
         return Ok(max_genotype_count);
     }
-    let log10_max = (max_genotype_count as f64).log10();
+    let log10_max = (max_genotype_count as f64).java_log10();
     let x = 10_f64.powf((log10_factorial(ploidy) + log10_max) / (ploidy as f64));
     let lower = ((x.floor() as i32) - (ploidy as i32) - 1).max(2) as u32;
     let upper = x.ceil().max(2.0) as u32;
