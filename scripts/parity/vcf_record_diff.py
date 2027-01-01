@@ -7,7 +7,7 @@ numbers are compared after parsing (so "1.00" == "1.0"); no tolerance is applied
 
 A record is *byte-identical* when, in addition, QUAL through the sample column are the same text:
 INFO and FORMAT key order, the GT separator and number formatting included. Byte identity is
-reported (text:* rows) but not gated yet.
+reported (text:* rows) and gated where the ratchet sets min_byte_identical_records.
 
 usage: vcf_record_diff.py JAVA.vcf RUST.vcf [--json OUT.json] [--examples N]
            [--ratchet RATCHET.json [--update-ratchet]]
@@ -251,7 +251,7 @@ def main():
     )
     print(
         f"[record-diff] byte-identical {res['byte_identical_records']}/{res['union_records']} "
-        "(QUAL..SAMPLE as written; reported, not yet gated)"
+        "(QUAL..SAMPLE as written; gated where the ratchet sets min_byte_identical_records)"
     )
     if res["out_of_order_records"]:
         print(f"[record-diff] out-of-order records: {res['out_of_order_records']}")
@@ -284,6 +284,16 @@ def main():
                 file=sys.stderr,
             )
             rc = 3
+        byte_floor = ratchet.get(a.ratchet_key, {}).get("min_byte_identical_records")
+        if byte_floor is not None and res["byte_identical_records"] < byte_floor:
+            print(
+                f"[record-diff] RATCHET FAILED ({a.ratchet_key}): {res['byte_identical_records']} "
+                f"byte-identical < floor {byte_floor}",
+                file=sys.stderr,
+            )
+            rc = 3
+        if rc == 3:
+            pass
         elif a.update_ratchet and (floor is None or res["identical_records"] > floor):
             ratchet[a.ratchet_key] = {
                 "min_identical_records": res["identical_records"],
