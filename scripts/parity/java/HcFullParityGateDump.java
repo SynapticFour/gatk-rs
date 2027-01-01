@@ -5259,6 +5259,23 @@ public final class HcFullParityGateDump {
                 final ReferenceContext refCtx =
                         new ReferenceContext(ctx.reference, pileupInterval);
                 final FeatureContext featCtx = featureContextForLocus(ctx, pileupInterval);
+                final String hqTracePos = System.getenv("GATK_RS_HQ_TRACE_POS");
+                if (hqTracePos != null && Integer.parseInt(hqTracePos) == pileup.getStart()) {
+                    int i = 0;
+                    for (final org.broadinstitute.hellbender.utils.pileup.PileupElement pe
+                            : pileup.getBasePileup()) {
+                        System.err.println(
+                                "HQT " + pileup.getStart() + " " + (i++)
+                                        + " name=" + pe.getRead().getName()
+                                        + " start=" + pe.getRead().getStart()
+                                        + " base=" + (char) pe.getBase()
+                                        + " qual=" + pe.getQual()
+                                        + " del=" + pe.isDeletion()
+                                        + " next_sc=" + pe.isNextToSoftClip()
+                                        + " hq_sc=" + org.broadinstitute.hellbender.utils.read.AlignmentUtils
+                                                .calcNumHighQualitySoftClips(pe.getRead(), (byte) 28));
+                    }
+                }
                 final ActivityProfileState raw =
                         ctx.engine.isActive(pileup, refCtx, featCtx);
                 writer.onRaw(pileupInterval, raw);
