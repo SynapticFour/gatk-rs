@@ -11,7 +11,7 @@ import collections
 import re
 import sys
 
-EDGE = re.compile(r'^\s*SeqVertex_id_(-?\d+)_seq_(\S*) -> SeqVertex_id_(-?\d+)_seq_(\S*) \[(?:style=dotted,color=grey,)?label="(\d+)"\];')
+EDGE = re.compile(r'^\s*SeqVertex_id_(-?\d+)_seq_(\S*) -> SeqVertex_id_(-?\d+)_seq_(\S*) \[(?:style=dotted,color=grey,)?label="(\d+)(?:/\d+)?"\];')
 REF = re.compile(r'^\s*SeqVertex_id_(-?\d+)_seq_(\S*) -> SeqVertex_id_(-?\d+)_seq_(\S*)\s+\[color=red\];')
 
 
