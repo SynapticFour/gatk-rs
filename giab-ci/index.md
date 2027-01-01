@@ -1,7 +1,7 @@
 # GIAB genome-wide equivalence dashboard
 
 - **Run dir:** `/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci`
-- **Generated (UTC):** 2027-01-01T17:56:37Z
+- **Generated (UTC):** 2027-01-01T19:34:42Z
 - **Scope:** GRCH38-WES: whole exome, IDT capture targets (no padding), NovaSeq 100x.
 
 ## Samples

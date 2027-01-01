@@ -18,7 +18,7 @@
       "dir": "/home/runner/work/gatk-rs/gatk-rs/parity/giab/runs/ci/HG003",
       "equiv_results": {
         "manifest": {
-          "created_utc": "2027-01-01T17:56:36.915170360+00:00",
+          "created_utc": "2027-01-01T19:34:41.989496616+00:00",
           "tool_version": "0.1.0",
           "engine": "hap.py",
           "reference": "/home/runner/work/gatk-rs/gatk-rs/parity/realworld/assets/GRCh38_no_alt.fa",
