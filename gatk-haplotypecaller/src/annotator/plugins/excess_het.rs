@@ -1,5 +1,6 @@
 //! GATK `ExcessHet` exact test (I-D03 production parity).
 
+use crate::java_math::JavaLog10 as _;
 const MIN_NEEDED_VALUE: f64 = 1.0e-16;
 /// GATK `ExcessHet.PHRED_SCALED_MIN_P_VALUE` (-10 * log10(1e-16)).
 const PHRED_SCALED_MIN_P_VALUE: f64 = 160.0;
@@ -86,7 +87,7 @@ pub fn excess_heterozygosity_phred(ref_count: u32, het_count: u32, hom_count: u3
     if pval < 1.0e-60 {
         return PHRED_SCALED_MIN_P_VALUE;
     }
-    let phred = -10.0 * pval.log10();
+    let phred = -10.0 * pval.java_log10();
     if phred == 0.0 {
         0.0
     } else {

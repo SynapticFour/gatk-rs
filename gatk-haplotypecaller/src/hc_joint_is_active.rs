@@ -9,6 +9,7 @@ use crate::activity_scoring::{
     genotype_log10_likelihoods_after_java_genotype_pl_roundtrip, log10_sum_log10,
     HaplotypeCallerActivityScoringParams, PileupObservation,
 };
+use crate::java_math::JavaLog10 as _;
 use crate::minimal_genotyping::{
     haplotype_caller_activity_profile_state_minimal_genotyping, max_element_index,
 };
@@ -59,7 +60,7 @@ fn qual_to_prob_from_nonnegative_qual(qual: f64) -> f64 {
 
 fn dirichlet_log10_mean_weights(alpha: &[f64]) -> Vec<f64> {
     let sum: f64 = alpha.iter().sum();
-    alpha.iter().map(|a| (a / sum).log10()).collect()
+    alpha.iter().map(|a| (a / sum).java_log10()).collect()
 }
 
 /// Heterozygous genotype log₁₀ combination multiplier (`MathUtils.log10Factorial(ploidy) − ∑log10(count!)`).
@@ -211,7 +212,7 @@ fn joint_active_prob_via_af_em_and_qual(
     let prior_counts = [ref_pc, alt_pc_prior];
 
     let n_allele = 2_usize;
-    let flat_freq = -(n_allele as f64).log10();
+    let flat_freq = -(n_allele as f64).java_log10();
 
     let mut log10_af = [flat_freq, flat_freq];
     let mut allele_counts = [0.0_f64; 2];

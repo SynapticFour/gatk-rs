@@ -10,6 +10,7 @@
 //! fallback `haplotype_caller_activity_profile_state_single_sample`-style pooling when only one nonzero pileup survives split.
 
 use crate::activity_profile::ActivityProfileState;
+use crate::java_math::JavaLog10 as _;
 use statrs::function::gamma::ln_gamma;
 use std::sync::OnceLock;
 
@@ -168,7 +169,7 @@ pub(crate) fn qual_to_prob_log10_byte(qual: u8) -> f64 {
         let mut a = [0.0_f64; 256];
         for i in 0..=254u16 {
             let e = 10_f64.powf(-(i as f64) / 10.0);
-            a[i as usize] = (1.0 - e).log10();
+            a[i as usize] = (1.0 - e).java_log10();
         }
         a
     });
@@ -196,7 +197,7 @@ fn jacobian_log_table_get(diff: f64) -> f64 {
     let cache = CACHE.get_or_init(|| {
         let n = (MAX_TOLERANCE / TABLE_STEP) as usize + 1;
         (0..n)
-            .map(|k| (1.0 + 10_f64.powf(-(k as f64) * TABLE_STEP)).log10())
+            .map(|k| (1.0 + 10_f64.powf(-(k as f64) * TABLE_STEP)).java_log10())
             .collect::<Vec<_>>()
     });
     let inv_step = 1.0 / TABLE_STEP;
@@ -280,7 +281,7 @@ pub fn log10_sum_log10(values: &[f64]) -> f64 {
         }
         sum += 10_f64.powf(cur_val - max_v);
     }
-    max_v + if sum != 1.0 { sum.log10() } else { 0.0 }
+    max_v + if sum != 1.0 { sum.java_log10() } else { 0.0 }
 }
 
 /// GATK `MathUtils.normalizeFromLog10ToLinearSpace` (returns probabilities summing to 1).
@@ -447,7 +448,7 @@ pub fn calc_ref_vs_any_log10_genotype_likelihoods(
 ) -> Vec<f64> {
     let lc = (ploidy + 1) as usize;
     let mut gl = vec![0.0_f64; lc];
-    let log10_ploidy = (ploidy as f64).log10();
+    let log10_ploidy = (ploidy as f64).java_log10();
     let mut read_count: u32 = 0;
 
     for obs in pileup {
@@ -479,8 +480,8 @@ pub fn calc_ref_vs_any_log10_genotype_likelihoods(
         let mut j = lc.saturating_sub(2);
         while i < lc - 1 {
             let term = approximate_log10_sum_log10_pair(
-                reference_likelihood + (j as f64).log10(),
-                non_ref_likelihood + (i as f64).log10(),
+                reference_likelihood + (j as f64).java_log10(),
+                non_ref_likelihood + (i as f64).java_log10(),
             );
             gl[i] += read_weight * term;
             i += 1;
@@ -564,7 +565,7 @@ mod tests {
         let a = -3.0;
         let b = -2.0;
         let s = log10_sum_log10(&[a, b]);
-        let expected = b + (1.0 + 10_f64.powf(a - b)).log10();
+        let expected = b + (1.0 + 10_f64.powf(a - b)).java_log10();
         assert!((s - expected).abs() < 1e-12, "s={s} exp={expected}");
     }
 

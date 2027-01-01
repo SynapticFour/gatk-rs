@@ -3,6 +3,7 @@
 
 use super::datum::{qual_to_error_prob, MAX_RECALIBRATED_Q_SCORE};
 use super::engine::RecalTables;
+use crate::java_math::JavaLog10 as _;
 
 /// `QualityUtils.MIN_USABLE_Q_SCORE`.
 const MIN_INTERESTING_QUAL: i32 = 6;
@@ -47,7 +48,7 @@ struct Interval {
 fn error_prob_to_qual(p: f64) -> u8 {
     // `final double d = Math.round(...)`, then `(int) d`: long → double → int saturates, so
     // an error rate of 0 (+inf) bounds to the maximum, not to 1.
-    let d = crate::java_math::round(-10.0 * p.log10()) as f64;
+    let d = crate::java_math::round(-10.0 * p.java_log10()) as f64;
     (d as i32).clamp(1, i32::from(MAX_RECALIBRATED_Q_SCORE)) as u8
 }
 
@@ -86,7 +87,8 @@ impl Arena {
                 if it.q_end <= MIN_INTERESTING_QUAL {
                     0.0
                 } else {
-                    (self.error_rate(i).log10() - global.log10()).abs() * it.n_observations as f64
+                    (self.error_rate(i).java_log10() - global.java_log10()).abs()
+                        * it.n_observations as f64
                 }
             }
             Some((a, b)) => self.penalty_with(a, global) + self.penalty_with(b, global),

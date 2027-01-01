@@ -4,6 +4,7 @@ use crate::activity_scoring::{
     log10_sum_log10, HaplotypeCallerActivityScoringParams,
     DEFAULT_HETEROZYGOSITY_STANDARD_DEVIATION, DEFAULT_SNP_HETEROZYGOSITY,
 };
+use crate::java_math::JavaLog10 as _;
 use gatk_common::GatkResult;
 
 /// MLE allele frequency result (biallelic diploid parity v1).
@@ -71,7 +72,7 @@ fn log10_dirichlet_mean_weights(pseudocounts: &[f64]) -> Vec<f64> {
     let sum: f64 = pseudocounts.iter().sum();
     pseudocounts
         .iter()
-        .map(|c| (c / sum).max(1e-300).log10())
+        .map(|c| (c / sum).max(1e-300).java_log10())
         .collect()
 }
 
@@ -120,11 +121,11 @@ fn effective_allele_counts_biallelic(
             let [ref_c, alt_c] = diploid_genotype_allele_counts(gi);
             if ref_c > 0 {
                 log10_counts[0] =
-                    log10_sum_log10(&[log10_counts[0], log_p + (ref_c as f64).log10()]);
+                    log10_sum_log10(&[log10_counts[0], log_p + (ref_c as f64).java_log10()]);
             }
             if alt_c > 0 {
                 log10_counts[1] =
-                    log10_sum_log10(&[log10_counts[1], log_p + (alt_c as f64).log10()]);
+                    log10_sum_log10(&[log10_counts[1], log_p + (alt_c as f64).java_log10()]);
             }
         }
     }
@@ -167,7 +168,7 @@ pub fn calculate_biallelic_af_em_with_alt_pseudocount(
     alt_pseudocount: f64,
 ) -> GatkResult<AfCalculationResult> {
     const THRESHOLD: f64 = 0.1;
-    let flat = -(2.0_f64).log10();
+    let flat = -(2.0_f64).java_log10();
     let mut log10_af = [flat, flat];
     let mut allele_counts = [0.0_f64, 0.0];
     let mut iterations = 0usize;
@@ -255,7 +256,7 @@ fn log10_normalized_genotype_posteriors_multi(
         let log10_hwe = if a == b {
             2.0 * log10_allele_frequencies[a]
         } else {
-            (2.0_f64).log10() + log10_allele_frequencies[a] + log10_allele_frequencies[b]
+            (2.0_f64).java_log10() + log10_allele_frequencies[a] + log10_allele_frequencies[b]
         };
         log10_post[gi] = log10_likelihoods[gi] + log10_hwe;
     }
@@ -318,7 +319,7 @@ pub fn calculate_multiallelic_af_em(
     }
 
     let pairs = diploid_genotype_pairs(n_alleles);
-    let flat = -(n_alleles as f64).log10();
+    let flat = -(n_alleles as f64).java_log10();
     let mut log10_af = vec![flat; n_alleles];
     let mut allele_counts = vec![0.0_f64; n_alleles];
     let mut iterations = 0usize;
@@ -442,7 +443,7 @@ pub fn diploid_af_log10_prob_only_ref_allele_exists(
         ));
     }
     let priors = prior_pseudocounts_for_alleles(alleles, config);
-    let flat = -(n_alleles as f64).log10();
+    let flat = -(n_alleles as f64).java_log10();
     let mut log10_af = vec![flat; n_alleles];
     let mut allele_counts = vec![0.0_f64; n_alleles];
     let mut iterations = 0usize;
@@ -497,7 +498,7 @@ mod six_r40_af_calculator_tests {
         config: &AfCalculatorConfig,
     ) -> AfCalculationResult {
         const THRESHOLD: f64 = 0.1;
-        let flat = -(2.0_f64).log10();
+        let flat = -(2.0_f64).java_log10();
         let mut log10_af = [flat, flat];
         let mut allele_counts = [0.0_f64, 0.0];
         let mut iterations = 0usize;
