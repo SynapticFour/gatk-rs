@@ -3455,6 +3455,12 @@ public final class HcFullParityGateDump {
                             + padded.getStart()
                             + "-"
                             + padded.getEnd());
+            final String debugDir = System.getenv("GATK_RS_JAVA_GRAPH_DEBUG_DIR");
+            if (debugDir != null) {
+                // GATK's own --debug-graph-transformations: each cleanupSeqGraph stage as DOT.
+                assembler.setDebugGraphTransformations(true);
+                assembler.setDebugGraphOutputPath(new java.io.File(debugDir));
+            }
             final String graphOut = System.getenv("GATK_RS_JAVA_GRAPH_OUT");
             if (graphOut != null) {
                 // GATK's own --graph-output: the seq graphs k-best ran on, for this region.

@@ -70,7 +70,9 @@ for entry in "${stages[@]}"; do
   # Production k-best haplotypes with their path scores (Rust: written while assembling).
   [[ "${stage}" == assembly-region-haplotypes ]] && rm -f "${out}/rust_kbest.txt" \
     && rm -f "${out}/rust_graph.txt" \
-    && trace=(env "GATK_RS_KBEST_DUMP=${out}/rust_kbest.txt" "GATK_RS_GRAPH_DUMP=${out}/rust_graph.txt")
+    && rm -f "${out}/rust_seqgraph_stages.txt" \
+    && trace=(env "GATK_RS_KBEST_DUMP=${out}/rust_kbest.txt" "GATK_RS_GRAPH_DUMP=${out}/rust_graph.txt" \
+      "GATK_RS_SEQGRAPH_STAGES=${out}/rust_seqgraph_stages.txt")
   timeout 900 "${trace[@]}" "${rust_dump}" "${stage}" "${args[@]}" > "${out}/rust_${stage}.tsv" 2> "${out}/rust_${stage}.err"
   timeout 900 "${trace[@]}" bash "${java_dump}" "${stage}" "${args[@]}" > "${out}/java_${stage}.tsv" 2> "${out}/java_${stage}.err"
   jn=$(wc -l < "${out}/java_${stage}.tsv"); rn=$(wc -l < "${out}/rust_${stage}.tsv")
@@ -112,11 +114,21 @@ for entry in "${stages[@]}"; do
   if [[ "${status}" == "diff" && "${stage}" == assembly-region-haplotypes ]]; then
     loc="${GATK_RS_DUMP_REGION_START:-}"
     [[ -z "${loc}" && "${pairhmm_interval}" =~ :([0-9]+)- ]] && loc=$(( BASH_REMATCH[1] + 150 ))
+    mkdir -p "${out}/java_graph_debug"
+    GATK_RS_JAVA_GRAPH_DEBUG_DIR="$(cd "${out}/java_graph_debug" && pwd)" \
     GATK_RS_KBEST_ONLY=1 GATK_RS_JAVA_GRAPH_OUT="$(cd "${out}" && pwd)/java_graph.dot" timeout 900 bash "${java_dump}" seqgraph-kbest-at-loc "${ref}" "${bam}" "${pairhmm_interval}" "${loc}" \
       > "${out}/java_kbest.txt" 2> "${out}/java_kbest.err" || true
     python3 "${here}/giab/kbest_compare.py" "${out}/java_kbest.txt" "${out}/rust_kbest.txt" >&2 || true
     python3 "${here}/giab/seqgraph_compare.py" "${out}/java_graph.dot" "${out}/rust_graph.txt" >&2 || true
-    { wc -l "${out}/java_graph.dot"; cut -c1-400 "${out}/java_graph.dot" | head -n 60 | sed 's/^/GD /'; } >&2 || true
+    # k=25 seq-graph stages, both sides, one record per line (replayed offline).
+    { ls "${out}/java_graph_debug" | sed 's/^/GL /'
+      for f in "${out}"/java_graph_debug/*sequenceGraph.25.1.*.dot; do
+        [[ -f "${f}" ]] || continue
+        echo "GF $(basename "${f}")"
+        sed 's/\];\t/];\n\t/g' "${f}" | sed 's/^/GJ /'
+      done
+      awk '$1=="stage"{p=($2==25)} p' "${out}/rust_seqgraph_stages.txt" 2>/dev/null | sed 's/^/GR /'
+    } >&2 || true
     { echo "--- ${fx}: haplotypes that only one side has ---"
       python3 "${here}/giab/hap_diff.py" "${out}/java_${stage}.tsv" "${out}/rust_${stage}.tsv" --max 8 2>&1 | cut -c1-400
       # Region status lines and the per-k assembly probe (Java side; Rust's matched or is

@@ -747,11 +747,35 @@ impl SeqGraph {
         self.incoming_of(v).to_vec()
     }
 
+    /// Diagnostics: the graph in vertex and edge order (Java `--debug-graph-transformations`).
+    fn dump_stage(&self, stage: &str) {
+        let Ok(path) = std::env::var("GATK_RS_SEQGRAPH_STAGES") else {
+            return;
+        };
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "stage\t{}\t{stage}", self.kmer_size);
+            for (i, v) in self.vertices.iter().enumerate() {
+                let _ = writeln!(f, "v\t{i}\t{}", String::from_utf8_lossy(&v.sequence));
+            }
+            for e in &self.edges {
+                let _ = writeln!(f, "e\t{}\t{}\t{}\t{}", e.from, e.to, e.support, e.is_ref);
+            }
+        }
+    }
+
     pub fn cleanup_seq_graph(&mut self) -> SeqGraphCleanupStatus {
+        self.dump_stage("1.0.non_ref_removed");
         self.zip_linear_chains();
         self.remove_singleton_orphan_vertices();
         self.remove_vertices_not_connected_to_ref_regardless_of_direction();
+        self.dump_stage("1.2.pruned");
         self.simplify_graph();
+        self.dump_stage("1.3.merged");
         if self.reference_source_vertex().is_none() || self.reference_sink_vertex().is_none() {
             return SeqGraphCleanupStatus::JustAssembledReference;
         }
@@ -774,6 +798,7 @@ impl SeqGraph {
             });
             self.rebuild_index();
         }
+        self.dump_stage("1.4.final");
         SeqGraphCleanupStatus::AssembledSomeVariation
     }
 }
