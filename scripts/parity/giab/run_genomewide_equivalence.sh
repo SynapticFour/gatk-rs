@@ -277,13 +277,38 @@ stage_bam_for_interval_list() {
     mv -f "${bai_local}.partial" "${bai_local}"
   fi
   echo "[giab] slicing remote BAM for ${sample} (${#ivs[@]} intervals)…"
+  local bed=""
   if [[ "${#ivs[@]}" -gt 200 ]]; then
     # Many targets (exome): one BED and the multi-region iterator instead of argv regions.
-    local bed="${out_bam}.targets.bed"
+    bed="${out_bam}.targets.bed"
     printf '%s\n' "${ivs[@]}" | awk -F'[:-]' 'BEGIN{OFS="\t"} {print $1, $2 - 1, $3}' > "${bed}"
-    samtools view -b -M -L "${bed}" -X "${bam_url}" "${bai_local}" > "${out_bam}.partial"
-  else
-    samtools view -b -X "${bam_url}" "${bai_local}" "${ivs[@]}" > "${out_bam}.partial"
+  fi
+  # Remote reads over HTTP/2 fail now and then (libcurl error 16, a truncated BGZF block).
+  # A failed slice is discarded whole and read again; nothing partial is kept.
+  local attempt ok=0
+  for attempt in 1 2 3 4; do
+    # htslib's libcurl negotiates HTTP/2 over https and hits HTTP/2 framing errors on the
+    # long multi-region reads of the WES BAM; htslib has no switch for the HTTP version.
+    # GCS serves public objects over plain http too, where libcurl stays on HTTP/1.1, so the
+    # last two attempts use that (BGZF blocks carry CRCs, so a damaged transfer still fails).
+    local url="${bam_url}"
+    if [[ "${attempt}" -ge 3 && "${url}" == https://storage.googleapis.com/* ]]; then
+      url="http://${url#https://}"
+    fi
+    if [[ -n "${bed}" ]]; then
+      samtools view -b -M -L "${bed}" -X "${url}" "${bai_local}" > "${out_bam}.partial" && ok=1
+    else
+      samtools view -b -X "${url}" "${bai_local}" "${ivs[@]}" > "${out_bam}.partial" && ok=1
+    fi
+    [[ "${ok}" -eq 1 ]] && samtools quickcheck "${out_bam}.partial" && break
+    ok=0
+    echo "[giab] slice attempt ${attempt} for ${sample} failed; retrying" >&2
+    rm -f "${out_bam}.partial"
+    sleep $(( attempt * 20 ))
+  done
+  if [[ "${ok}" -ne 1 ]]; then
+    echo "[giab] slicing ${sample} failed after 4 attempts" >&2
+    return 1
   fi
   mv -f "${out_bam}.partial" "${out_bam}"
   samtools index "${out_bam}" "${out_bai}"

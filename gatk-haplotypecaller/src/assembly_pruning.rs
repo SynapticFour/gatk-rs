@@ -1,6 +1,7 @@
 //! GATK `ChainPruner`, `LowWeightChainPruner`, and `AdaptiveChainPruner` on [`crate::assembly::AssemblyGraph`].
 
 use crate::assembly::{AssemblyGraph, AssemblyGraphPruningParams};
+use crate::java_math::JavaLog10 as _;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 
@@ -93,7 +94,7 @@ fn qual_to_error_prob(qual: u8) -> f64 {
 }
 
 fn error_prob_to_qual(p: f64) -> u8 {
-    let q = (-10.0 * p.max(1e-300).log10()).round() as i32;
+    let q = (-10.0 * p.max(1e-300).java_log10()).round() as i32;
     q.clamp(0, 254) as u8
 }
 

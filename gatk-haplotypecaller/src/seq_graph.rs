@@ -329,7 +329,8 @@ impl SeqGraph {
         while i < starts.len() {
             let start = starts[i];
             i += 1;
-            if start >= self.vertices.len() || !self.is_linear_chain_start(start) {
+            // Java traces from every start collected up front, without testing it again.
+            if start >= self.vertices.len() {
                 continue;
             }
             let chain = self.trace_linear_chain(start);
@@ -409,76 +410,90 @@ impl SeqGraph {
         self.merge_linear_chain_map(chain).is_some()
     }
 
-    /// GATK `mergeLinearChainVertex`: splice `chain[0]`+…+`last` into `keep`, then copy
-    /// outgoing edges of `last` onto `keep` (Java `outgoingEdgesOf(last)` → merged vertex).
-    /// Returns old-id → new-id so remaining zip starts can be retranslated after compact.
+    /// GATK `SeqGraph.mergeLinearChainVertex`.
+    ///
+    /// Java adds the merged vertex at the end of the vertex set, then adds copies of the
+    /// outgoing edges of `last` and of the incoming edges of `first` at the end of the edge
+    /// set, and removes the chain (with its edges). Later simplification steps iterate in
+    /// that order (`vertexSet()`, `outgoingEdgesOf`) and apply the first transform that fits,
+    /// so the merged vertex must not take the first chain vertex's place.
+    /// Returns old-id → new-id for the surviving vertices, with `first` → the merged vertex.
     fn merge_linear_chain_map(&mut self, chain: &[usize]) -> Option<HashMap<usize, usize>> {
         if chain.len() < 2 {
             return None;
         }
-        let keep = chain[0];
+        let first = chain[0];
         let last = chain[chain.len() - 1];
         let chain_set: HashSet<usize> = chain.iter().copied().collect();
-        // Java copies last's outgoing onto the merged vertex before removing the chain.
-        // Without this, compact drops `last → successor` (e.g. last → join) and disconnects.
-        for e in &mut self.edges {
-            if e.from == last && !chain_set.contains(&e.to) {
-                e.from = keep;
-            }
-        }
-        let remove: HashSet<usize> = chain[1..].iter().copied().collect();
-        // Take keep sequence then extend — avoid cloning every vertex seq on the chain.
-        let mut merged_seq = std::mem::take(&mut self.vertices[keep].sequence);
-        for &v in &chain[1..] {
+
+        let mut merged_seq = Vec::new();
+        for &v in chain {
             merged_seq.extend_from_slice(&self.vertices[v].sequence);
         }
 
         let kept: Vec<usize> = (0..self.vertices.len())
-            .filter(|i| !remove.contains(i))
+            .filter(|i| !chain_set.contains(i))
             .collect();
-        let old_to_new: HashMap<usize, usize> = kept
+        let mut old_to_new: HashMap<usize, usize> = kept
             .iter()
             .enumerate()
             .map(|(new_id, &old_id)| (old_id, new_id))
             .collect();
+        let added = kept.len();
 
-        let mut new_vertices = Vec::with_capacity(kept.len());
+        let mut new_vertices = Vec::with_capacity(kept.len() + 1);
         for &old_id in &kept {
-            let sequence = if old_id == keep {
-                std::mem::take(&mut merged_seq)
-            } else {
-                std::mem::take(&mut self.vertices[old_id].sequence)
-            };
             new_vertices.push(SeqVertex {
                 id: old_to_new[&old_id],
-                sequence,
+                sequence: std::mem::take(&mut self.vertices[old_id].sequence),
             });
         }
+        new_vertices.push(SeqVertex {
+            id: added,
+            sequence: merged_seq,
+        });
 
-        let mut new_edges = Vec::new();
-        let mut seen: HashSet<(usize, usize, bool)> = HashSet::new();
+        // Edges between surviving vertices keep their order; `removeAllVertices(chain)`
+        // drops every edge that touches the chain.
+        let mut new_edges: Vec<SeqEdge> = self
+            .edges
+            .iter()
+            .filter(|e| !chain_set.contains(&e.from) && !chain_set.contains(&e.to))
+            .map(|e| SeqEdge {
+                from: old_to_new[&e.from],
+                to: old_to_new[&e.to],
+                support: e.support,
+                is_ref: e.is_ref,
+            })
+            .collect();
+        // `addEdge(addedVertex, target, copy)` for the outgoing edges of `last`, then
+        // `addEdge(source, addedVertex, copy)` for the incoming edges of `first`. An edge into
+        // the chain itself (a cycle) is removed together with the chain.
         for e in &self.edges {
-            let Some(&from) = old_to_new.get(&e.from) else {
-                continue;
-            };
-            let Some(&to) = old_to_new.get(&e.to) else {
-                continue;
-            };
-            if from == to {
-                continue;
-            }
-            if seen.insert((from, to, e.is_ref)) {
+            if e.from == last && !chain_set.contains(&e.to) {
                 new_edges.push(SeqEdge {
-                    from,
-                    to,
+                    from: added,
+                    to: old_to_new[&e.to],
                     support: e.support,
                     is_ref: e.is_ref,
                 });
             }
         }
+        for e in &self.edges {
+            if e.to == first && !chain_set.contains(&e.from) {
+                new_edges.push(SeqEdge {
+                    from: old_to_new[&e.from],
+                    to: added,
+                    support: e.support,
+                    is_ref: e.is_ref,
+                });
+            }
+        }
+
         self.vertices = new_vertices;
         self.edges = new_edges;
         self.rebuild_index();
+        old_to_new.insert(first, added);
         Some(old_to_new)
     }
 
@@ -893,3 +908,63 @@ mod path_bases_probe_tests;
 #[cfg(test)]
 #[path = "seq_graph_replay_test.rs"]
 mod seq_graph_replay_test;
+
+#[cfg(test)]
+mod java_cleanup_parity_tests {
+    use super::SeqGraph;
+
+    type Graph = (Vec<String>, Vec<(usize, usize, u32, bool)>);
+
+    fn load(name: &str) -> Graph {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(name);
+        let text = std::fs::read_to_string(path).expect("fixture");
+        let (mut v, mut e) = (Vec::new(), Vec::new());
+        for line in text.lines().filter(|l| !l.starts_with('#')) {
+            let f: Vec<&str> = line.split('\t').collect();
+            match f[0] {
+                "v" => v.push(f.get(2).copied().unwrap_or("").to_string()),
+                "e" => e.push((
+                    f[1].parse().unwrap(),
+                    f[2].parse().unwrap(),
+                    f[3].parse().unwrap(),
+                    f[4] == "true",
+                )),
+                _ => {}
+            }
+        }
+        (v, e)
+    }
+
+    fn snapshot(g: &SeqGraph) -> Graph {
+        let v = (0..g.node_count())
+            .map(|i| String::from_utf8_lossy(g.vertex_sequence(i)).into_owned())
+            .collect();
+        let e = g
+            .edges()
+            .iter()
+            .map(|e| (e.from, e.to, e.support, e.is_ref))
+            .collect();
+        (v, e)
+    }
+
+    /// `ReadThreadingAssembler.cleanupSeqGraph` on a real GATK 4.4 graph: the result has
+    /// Java's vertices, edges, multiplicities and order. Merging linear chains in place
+    /// (instead of appending the merged vertex, as Java does) changed which diamond or suffix
+    /// transform fired first and left one edge at multiplicity 1 instead of 50.
+    #[test]
+    fn cleanup_matches_gatk_on_chr20_28835231_k25() {
+        let (verts, edges) = load("java_seqgraph_chr20_28835231_k25_non_ref_removed.tsv");
+        let mut g = SeqGraph::empty_for_test(25);
+        for s in &verts {
+            g.add_seq_vertex(s.as_bytes().to_vec());
+        }
+        for &(f, t, m, r) in &edges {
+            g.add_or_update_edge(f, t, m, r);
+        }
+        g.cleanup_seq_graph();
+        let want = load("java_seqgraph_chr20_28835231_k25_final.tsv");
+        assert_eq!(snapshot(&g), want);
+    }
+}

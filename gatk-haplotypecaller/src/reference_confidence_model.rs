@@ -4,6 +4,7 @@
 //! PLs are the less confident of the SNP model (`calcGenotypeLikelihoodsOfRefVsAny`, capped by the
 //! hom-ref likelihood) and the indel model (`getIndelPLs` over the reads with no plausible indel).
 
+use crate::java_math::JavaLog10 as _;
 use std::collections::HashMap;
 
 use rust_htslib::bam::record::Cigar;
@@ -70,7 +71,7 @@ pub fn calc_genotype_likelihoods_of_ref_vs_any(
     ref_base: u8,
 ) -> RefVsAny {
     let likelihood_count = ploidy + 1;
-    let log10_ploidy = (ploidy as f64).log10();
+    let log10_ploidy = (ploidy as f64).java_log10();
     let mut gl = vec![0.0f64; likelihood_count];
     let (mut ref_depth, mut non_ref_depth) = (0i32, 0i32);
     let mut read_count = 0usize;
@@ -104,8 +105,8 @@ pub fn calc_genotype_likelihoods_of_ref_vs_any(
         let (mut i, mut j) = (1usize, likelihood_count.saturating_sub(2));
         while i + 1 < likelihood_count {
             gl[i] += approximate_log10_sum_log10_pair(
-                reference_likelihood + (j as f64).log10(),
-                non_ref_likelihood + (i as f64).log10(),
+                reference_likelihood + (j as f64).java_log10(),
+                non_ref_likelihood + (i as f64).java_log10(),
             );
             i += 1;
             j = j.saturating_sub(1);
@@ -131,11 +132,11 @@ pub fn indel_log10_likelihoods(ploidy: usize, n_informative_reads: usize) -> Vec
     }
     let no_indel = qual_to_prob_log10_byte(INDEL_QUAL);
     let indel = qual_to_error_prob_log10_byte(INDEL_QUAL);
-    let denominator = -(ploidy as f64).log10();
+    let denominator = -(ploidy as f64).java_log10();
     out[0] = n * no_indel;
     for alt_count in 1..=ploidy {
-        let ref_acc = no_indel + ((ploidy - alt_count) as f64).log10();
-        let alt_acc = indel + (alt_count as f64).log10();
+        let ref_acc = no_indel + ((ploidy - alt_count) as f64).java_log10();
+        let alt_acc = indel + (alt_count as f64).java_log10();
         out[alt_count] = n * (approximate_log10_sum_log10_pair(ref_acc, alt_acc) + denominator);
     }
     out

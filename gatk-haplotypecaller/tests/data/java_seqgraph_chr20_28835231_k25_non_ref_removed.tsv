@@ -1,0 +1,1816 @@
+# GATK 4.4.0.0 SeqGraph (--debug-graph-transformations), HG002 GRCh38 chr20:28835231-28835648, k=25.
+# v <index> <sequence> in vertexSet() order; e <from> <to> <multiplicity> <isRef> in edgeSet() order.
+v	0	GCAAGTGAATATTTGGAGCCCTATT
+v	1	T
+v	2	C
+v	3	G
+v	4	C
+v	5	C
+v	6	C
+v	7	T
+v	8	A
+v	9	T
+v	10	A
+v	11	G
+v	12	T
+v	13	G
+v	14	G
+v	15	A
+v	16	A
+v	17	A
+v	18	A
+v	19	G
+v	20	G
+v	21	A
+v	22	A
+v	23	A
+v	24	T
+v	25	A
+v	26	T
+v	27	C
+v	28	T
+v	29	T
+v	30	C
+v	31	A
+v	32	A
+v	33	A
+v	34	T
+v	35	A
+v	36	G
+v	37	A
+v	38	A
+v	39	G
+v	40	C
+v	41	T
+v	42	A
+v	43	C
+v	44	A
+v	45	C
+v	46	A
+v	47	G
+v	48	A
+v	49	A
+v	50	G
+v	51	C
+v	52	A
+v	53	T
+v	54	T
+v	55	C
+v	56	A
+v	57	G
+v	58	A
+v	59	G
+v	60	A
+v	61	A
+v	62	A
+v	63	C
+v	64	T
+v	65	T
+v	66	C
+v	67	T
+v	68	T
+v	69	T
+v	70	C
+v	71	T
+v	72	G
+v	73	A
+v	74	T
+v	75	G
+v	76	A
+v	77	G
+v	78	A
+v	79	G
+v	80	C
+v	81	A
+v	82	T
+v	83	T
+v	84	C
+v	85	A
+v	86	T
+v	87	C
+v	88	A
+v	89	C
+v	90	A
+v	91	G
+v	92	A
+v	93	G
+v	94	T
+v	95	T
+v	96	G
+v	97	A
+v	98	A
+v	99	C
+v	100	C
+v	101	T
+v	102	T
+v	103	T
+v	104	G
+v	105	T
+v	106	T
+v	107	T
+v	108	T
+v	109	G
+v	110	A
+v	111	T
+v	112	T
+v	113	T
+v	114	A
+v	115	G
+v	116	C
+v	117	A
+v	118	G
+v	119	T
+v	120	T
+v	121	T
+v	122	T
+v	123	G
+v	124	A
+v	125	G
+v	126	A
+v	127	C
+v	128	A
+v	129	A
+v	130	T
+v	131	C
+v	132	T
+v	133	T
+v	134	T
+v	135	C
+v	136	C
+v	137	G
+v	138	T
+v	139	A
+v	140	G
+v	141	A
+v	142	A
+v	143	T
+v	144	C
+v	145	T
+v	146	G
+v	147	C
+v	148	A
+v	149	A
+v	150	G
+v	151	T
+v	152	A
+v	153	A
+v	154	A
+v	155	T
+v	156	A
+v	157	T
+v	158	T
+v	159	T
+v	160	G
+v	161	G
+v	162	A
+v	163	G
+v	164	G
+v	165	G
+v	166	C
+v	167	T
+v	168	T
+v	169	T
+v	170	G
+v	171	A
+v	172	G
+v	173	T
+v	174	T
+v	175	C
+v	176	T
+v	177	G
+v	178	T
+v	179	T
+v	180	T
+v	181	T
+v	182	G
+v	183	G
+v	184	A
+v	185	G
+v	186	A
+v	187	A
+v	188	G
+v	189	G
+v	190	A
+v	191	G
+v	192	A
+v	193	T
+v	194	A
+v	195	T
+v	196	C
+v	197	T
+v	198	T
+v	199	C
+v	200	A
+v	201	T
+v	202	A
+v	203	T
+v	204	A
+v	205	A
+v	206	A
+v	207	A
+v	208	A
+v	209	C
+v	210	T
+v	211	A
+v	212	T
+v	213	A
+v	214	C
+v	215	A
+v	216	G
+v	217	A
+v	218	A
+v	219	G
+v	220	C
+v	221	A
+v	222	T
+v	223	T
+v	224	C
+v	225	T
+v	226	G
+v	227	A
+v	228	G
+v	229	A
+v	230	A
+v	231	A
+v	232	C
+v	233	A
+v	234	C
+v	235	C
+v	236	T
+v	237	T
+v	238	T
+v	239	G
+v	240	T
+v	241	G
+v	242	A
+v	243	G
+v	244	T
+v	245	T
+v	246	G
+v	247	T
+v	248	G
+v	249	C
+v	250	A
+v	251	C
+v	252	G
+v	253	G
+v	254	A
+v	255	A
+v	256	G
+v	257	T
+v	258	C
+v	259	A
+v	260	C
+v	261	G
+v	262	T
+v	263	T
+v	264	G
+v	265	T
+v	266	T
+v	267	G
+v	268	A
+v	269	A
+v	270	C
+v	271	G
+v	272	T
+v	273	A
+v	274	T
+v	275	C
+v	276	T
+v	277	T
+v	278	T
+v	279	T
+v	280	G
+v	281	A
+v	282	T
+v	283	T
+v	284	C
+v	285	A
+v	286	G
+v	287	C
+v	288	A
+v	289	G
+v	290	T
+v	291	T
+v	292	T
+v	293	T
+v	294	G
+v	295	A
+v	296	A
+v	297	T
+v	298	C
+v	299	T
+v	300	C
+v	301	T
+v	302	C
+v	303	T
+v	304	T
+v	305	T
+v	306	T
+v	307	T
+v	308	A
+v	309	C
+v	310	A
+v	311	G
+v	312	A
+v	313	A
+v	314	T
+v	315	C
+v	316	T
+v	317	G
+v	318	A
+v	319	G
+v	320	A
+v	321	G
+v	322	T
+v	323	G
+v	324	G
+v	325	A
+v	326	T
+v	327	A
+v	328	T
+v	329	T
+v	330	T
+v	331	G
+v	332	G
+v	333	A
+v	334	G
+v	335	G
+v	336	G
+v	337	C
+v	338	T
+v	339	T
+v	340	T
+v	341	G
+v	342	A
+v	343	G
+v	344	G
+v	345	C
+v	346	G
+v	347	T
+v	348	A
+v	349	C
+v	350	T
+v	351	G
+v	352	T
+v	353	T
+v	354	G
+v	355	A
+v	356	A
+v	357	A
+v	358	A
+v	359	T
+v	360	G
+v	361	A
+v	362	A
+v	363	A
+v	364	T
+v	365	A
+v	366	T
+v	367	C
+v	368	T
+v	369	T
+v	370	C
+v	371	A
+v	372	C
+v	373	A
+v	374	C
+v	375	A
+v	376	A
+v	377	A
+v	378	A
+v	379	A
+v	380	C
+v	381	T
+v	382	A
+v	383	C
+v	384	A
+v	385	C
+v	386	A
+v	387	G
+v	388	A
+v	389	A
+v	390	G
+v	391	C
+v	392	A
+v	393	T
+v	394	G
+v	395	A
+v	396	G
+v	397	T
+v	398	G
+v	399	G
+v	400	A
+v	401	A
+v	402	A
+v	403	A
+v	404	G
+v	405	G
+v	406	A
+v	407	A
+v	408	A
+v	409	T
+v	410	A
+v	411	T
+v	412	C
+v	413	T
+v	414	T
+v	415	C
+v	416	A
+v	417	A
+v	418	A
+v	419	T
+v	420	T
+v	421	C
+v	422	T
+v	423	T
+v	424	T
+v	425	C
+v	426	T
+v	427	G
+v	428	A
+v	429	T
+v	430	G
+v	431	A
+v	432	G
+v	433	T
+v	434	G
+v	435	C
+v	436	A
+v	437	T
+v	438	T
+v	439	C
+v	440	A
+v	441	T
+v	442	A
+v	443	G
+v	444	A
+v	445	A
+v	446	G
+v	447	C
+v	448	T
+v	449	A
+v	450	C
+v	451	C
+v	452	A
+v	453	G
+v	454	C
+v	455	A
+v	456	G
+v	457	T
+v	458	T
+v	459	T
+v	460	T
+v	461	G
+v	462	A
+v	463	G
+v	464	A
+v	465	C
+v	466	T
+v	467	A
+v	468	A
+v	469	A
+v	470	C
+v	471	T
+v	472	A
+v	473	C
+v	474	A
+v	475	C
+v	476	A
+v	477	G
+v	478	A
+v	479	A
+v	480	G
+v	481	C
+v	482	A
+v	483	T
+v	484	T
+v	485	C
+v	486	A
+v	487	G
+v	488	A
+v	489	G
+v	490	A
+v	491	A
+v	492	C
+v	493	C
+v	494	C
+v	495	T
+v	496	C
+v	497	A
+v	498	C
+v	499	A
+v	500	G
+v	501	A
+v	502	G
+v	503	T
+v	504	T
+v	505	G
+v	506	A
+v	507	A
+v	508	C
+v	509	C
+v	510	T
+v	511	C
+v	512	A
+v	513	A
+v	514	A
+v	515	T
+v	516	C
+v	517	A
+v	518	C
+v	519	A
+v	520	G
+v	521	A
+v	522	G
+v	523	T
+v	524	T
+v	525	G
+v	526	A
+v	527	A
+v	528	C
+v	529	C
+v	530	T
+v	531	T
+v	532	C
+v	533	T
+v	534	T
+v	535	T
+v	536	T
+v	537	C
+v	538	T
+v	539	T
+v	540	T
+v	541	C
+v	542	C
+v	543	G
+v	544	T
+v	545	C
+v	546	C
+v	547	G
+v	548	A
+v	549	G
+v	550	A
+v	551	A
+v	552	T
+v	553	C
+v	554	T
+v	555	G
+v	556	A
+v	557	A
+v	558	G
+v	559	T
+v	560	A
+v	561	T
+v	562	A
+v	563	A
+v	564	G
+v	565	G
+v	566	A
+v	567	A
+v	568	G
+v	569	T
+v	570	A
+v	571	A
+v	572	T
+v	573	A
+v	574	T
+v	575	T
+v	576	T
+v	577	G
+v	578	G
+v	579	C
+v	580	T
+v	581	G
+v	582	G
+v	583	A
+v	584	G
+v	585	A
+v	586	G
+v	587	G
+v	588	G
+v	589	C
+v	590	T
+v	591	T
+v	592	T
+v	593	G
+v	594	A
+v	595	G
+v	596	G
+v	597	C
+v	598	T
+v	599	T
+v	600	T
+v	601	G
+v	602	A
+v	603	G
+v	604	T
+v	605	T
+v	606	T
+v	607	G
+v	608	T
+v	609	T
+v	610	T
+v	611	T
+v	612	G
+v	613	T
+v	614	C
+v	615	T
+v	616	T
+v	617	T
+v	618	C
+v	619	C
+v	620	G
+v	621	T
+v	622	A
+v	623	G
+v	624	A
+v	625	A
+v	626	T
+v	627	C
+v	628	T
+v	629	G
+v	630	C
+v	631	A
+v	632	A
+v	633	G
+v	634	T
+v	635	A
+v	636	T
+v	637	C
+v	638	T
+v	639	G
+v	640	T
+v	641	T
+v	642	T
+v	643	T
+v	644	G
+v	645	A
+v	646	T
+v	647	A
+v	648	T
+v	649	T
+v	650	T
+v	651	G
+v	652	G
+v	653	A
+v	654	G
+v	655	G
+v	656	G
+v	657	C
+v	658	T
+v	659	T
+v	660	T
+v	661	G
+v	662	A
+v	663	G
+v	664	T
+v	665	T
+v	666	C
+v	667	T
+v	668	T
+v	669	C
+v	670	T
+v	671	C
+v	672	T
+v	673	T
+v	674	T
+v	675	G
+v	676	T
+v	677	G
+v	678	T
+v	679	T
+v	680	G
+v	681	T
+v	682	G
+v	683	A
+v	684	G
+v	685	T
+v	686	T
+v	687	G
+v	688	T
+v	689	G
+v	690	T
+v	691	A
+v	692	C
+v	693	T
+v	694	T
+v	695	G
+v	696	A
+v	697	A
+v	698	G
+v	699	T
+v	700	C
+v	701	A
+v	702	G
+v	703	T
+v	704	T
+v	705	G
+v	706	T
+v	707	G
+v	708	C
+v	709	A
+v	710	C
+v	711	T
+v	712	G
+v	713	A
+v	714	A
+v	715	G
+v	716	T
+v	717	C
+v	718	A
+v	719	C
+v	720	G
+v	721	T
+v	722	T
+v	723	G
+v	724	C
+v	725	A
+v	726	G
+v	727	A
+v	728	A
+v	729	G
+v	730	C
+v	731	A
+v	732	T
+v	733	T
+v	734	C
+v	735	T
+v	736	G
+v	737	A
+v	738	G
+v	739	A
+v	740	A
+v	741	A
+v	742	C
+v	743	A
+v	744	C
+v	745	C
+v	746	T
+v	747	T
+v	748	G
+v	749	G
+v	750	A
+v	751	A
+v	752	G
+v	753	T
+v	754	C
+v	755	A
+v	756	C
+v	757	G
+v	758	T
+v	759	T
+v	760	G
+v	761	T
+v	762	T
+v	763	T
+v	764	T
+v	765	G
+v	766	A
+v	767	A
+v	768	G
+v	769	A
+v	770	A
+v	771	C
+v	772	G
+v	773	C
+v	774	G
+v	775	T
+v	776	A
+v	777	T
+v	778	C
+v	779	T
+v	780	T
+v	781	A
+v	782	C
+v	783	G
+v	784	C
+v	785	T
+v	786	T
+v	787	T
+v	788	G
+v	789	A
+v	790	T
+v	791	T
+v	792	A
+v	793	C
+v	794	A
+v	795	G
+v	796	A
+v	797	A
+v	798	T
+v	799	G
+v	800	G
+v	801	C
+v	802	G
+v	803	T
+v	804	A
+v	805	C
+v	806	T
+v	807	G
+v	808	T
+v	809	T
+v	810	G
+v	811	A
+v	812	A
+v	813	A
+v	814	A
+v	815	T
+v	816	A
+v	817	A
+v	818	G
+v	819	C
+v	820	G
+v	821	C
+v	822	T
+v	823	T
+v	824	T
+v	825	G
+v	826	A
+v	827	G
+v	828	G
+v	829	C
+v	830	G
+v	831	T
+v	832	A
+v	833	C
+v	834	T
+v	835	G
+v	836	T
+v	837	T
+v	838	G
+v	839	A
+v	840	A
+v	841	C
+v	842	C
+v	843	T
+v	844	T
+v	845	C
+v	846	A
+v	847	C
+v	848	A
+v	849	C
+v	850	A
+v	851	A
+v	852	A
+v	853	A
+v	854	A
+v	855	C
+v	856	T
+v	857	A
+v	858	C
+v	859	A
+v	860	C
+v	861	A
+v	862	G
+v	863	A
+v	864	A
+v	865	G
+v	866	T
+v	867	A
+v	868	A
+v	869	A
+v	870	C
+v	871	T
+v	872	T
+v	873	C
+v	874	T
+v	875	A
+v	876	T
+v	877	A
+v	878	A
+v	879	A
+v	880	G
+v	881	T
+v	882	T
+v	883	T
+v	884	T
+v	885	C
+v	886	T
+v	887	C
+v	888	T
+v	889	C
+v	890	T
+v	891	A
+v	892	A
+v	893	G
+v	894	T
+v	895	T
+v	896	T
+v	897	A
+e	0	1	60	true
+e	1	2	60	true
+e	2	3	59	true
+e	3	4	59	true
+e	4	5	59	true
+e	5	6	59	true
+e	6	7	58	true
+e	7	8	58	true
+e	8	9	52	true
+e	9	10	52	true
+e	10	11	52	true
+e	11	12	52	true
+e	12	13	52	true
+e	13	14	52	true
+e	14	15	61	true
+e	15	16	61	true
+e	16	17	61	true
+e	17	18	61	true
+e	18	19	61	true
+e	19	20	61	true
+e	20	21	61	true
+e	21	22	61	true
+e	22	23	61	true
+e	23	24	61	true
+e	24	25	61	true
+e	25	26	61	true
+e	26	27	59	true
+e	27	28	59	true
+e	28	29	59	true
+e	29	30	59	true
+e	30	31	59	true
+e	31	32	59	true
+e	32	33	59	true
+e	33	34	59	true
+e	34	35	77	true
+e	35	36	76	true
+e	36	37	76	true
+e	37	38	75	true
+e	38	39	71	true
+e	39	40	71	true
+e	40	41	71	true
+e	41	42	70	true
+e	42	43	69	true
+e	43	44	66	true
+e	44	45	81	true
+e	45	46	81	true
+e	46	47	81	true
+e	47	48	81	true
+e	48	49	81	true
+e	49	50	81	true
+e	50	51	81	true
+e	51	52	81	true
+e	52	53	81	true
+e	53	54	80	true
+e	54	55	80	true
+e	55	56	80	true
+e	56	57	80	true
+e	57	58	80	true
+e	58	59	80	true
+e	59	60	80	true
+e	60	61	80	true
+e	61	62	79	true
+e	62	63	79	true
+e	63	64	80	true
+e	64	65	80	true
+e	65	66	80	true
+e	66	67	79	true
+e	67	68	76	true
+e	68	69	76	true
+e	69	70	76	true
+e	70	71	75	true
+e	71	72	74	true
+e	72	73	74	true
+e	73	74	77	true
+e	74	75	76	true
+e	75	76	76	true
+e	76	77	76	true
+e	77	78	75	true
+e	78	79	74	true
+e	79	80	74	true
+e	80	81	74	true
+e	81	82	74	true
+e	82	83	74	true
+e	83	84	74	true
+e	84	85	74	true
+e	85	86	74	true
+e	86	87	74	true
+e	87	88	73	true
+e	88	89	72	true
+e	89	90	71	true
+e	90	91	70	true
+e	91	92	69	true
+e	92	93	69	true
+e	93	94	73	true
+e	94	95	72	true
+e	95	96	71	true
+e	96	97	71	true
+e	97	98	69	true
+e	98	99	68	true
+e	99	100	68	true
+e	100	101	67	true
+e	101	102	67	true
+e	102	103	65	true
+e	103	104	70	true
+e	104	105	70	true
+e	105	106	69	true
+e	106	107	68	true
+e	107	108	68	true
+e	108	109	66	true
+e	109	110	66	true
+e	110	111	72	true
+e	111	112	71	true
+e	112	113	61	true
+e	113	114	71	true
+e	114	115	71	true
+e	115	116	71	true
+e	116	117	71	true
+e	117	118	73	true
+e	118	119	72	true
+e	119	120	71	true
+e	120	121	71	true
+e	121	122	69	true
+e	122	123	68	true
+e	123	124	68	true
+e	124	125	67	true
+e	125	126	67	true
+e	126	127	55	true
+e	127	128	58	true
+e	128	129	58	true
+e	129	130	56	true
+e	130	131	55	true
+e	131	132	53	true
+e	132	133	53	true
+e	133	134	51	true
+e	134	135	50	true
+e	135	136	50	true
+e	136	137	50	true
+e	137	138	50	true
+e	138	139	69	true
+e	139	140	69	true
+e	140	141	69	true
+e	141	142	69	true
+e	142	143	69	true
+e	143	144	69	true
+e	144	145	68	true
+e	145	146	68	true
+e	146	147	27	true
+e	147	148	27	true
+e	148	149	27	true
+e	149	150	27	true
+e	150	151	27	true
+e	151	152	14	true
+e	152	153	13	true
+e	153	154	19	true
+e	154	155	19	true
+e	155	156	19	true
+e	156	157	19	true
+e	157	158	19	true
+e	158	159	19	true
+e	159	160	19	true
+e	160	161	18	true
+e	161	162	18	true
+e	162	163	23	true
+e	163	164	23	true
+e	164	165	23	true
+e	165	166	23	true
+e	166	167	23	true
+e	167	168	23	true
+e	168	169	23	true
+e	169	170	23	true
+e	170	171	23	true
+e	171	172	23	true
+e	172	173	60	true
+e	173	174	59	true
+e	174	175	59	true
+e	175	176	58	true
+e	176	177	58	true
+e	177	178	66	true
+e	178	179	70	true
+e	179	180	70	true
+e	180	181	70	true
+e	181	182	70	true
+e	182	183	70	true
+e	183	184	104	true
+e	184	185	102	true
+e	185	186	102	true
+e	186	187	103	true
+e	187	188	102	true
+e	188	189	102	true
+e	189	190	102	true
+e	190	191	101	true
+e	191	192	101	true
+e	192	193	100	true
+e	193	194	100	true
+e	194	195	99	true
+e	195	196	99	true
+e	196	197	99	true
+e	197	198	99	true
+e	198	199	98	true
+e	199	200	97	true
+e	200	201	97	true
+e	201	202	97	true
+e	202	203	97	true
+e	203	204	97	true
+e	204	205	97	true
+e	205	206	97	true
+e	206	207	97	true
+e	207	208	96	true
+e	208	209	96	true
+e	209	210	96	true
+e	210	211	96	true
+e	211	212	96	true
+e	212	213	89	true
+e	213	214	96	true
+e	214	215	96	true
+e	215	216	96	true
+e	216	217	95	true
+e	217	218	95	true
+e	218	219	95	true
+e	219	220	95	true
+e	220	221	96	true
+e	221	222	96	true
+e	222	223	95	true
+e	223	224	94	true
+e	224	225	98	true
+e	225	226	98	true
+e	226	227	98	true
+e	227	228	98	true
+e	228	229	98	true
+e	229	230	97	true
+e	230	231	97	true
+e	231	232	97	true
+e	232	233	96	true
+e	233	234	68	true
+e	234	235	67	true
+e	235	236	66	true
+e	236	237	66	true
+e	237	238	65	true
+e	238	239	68	true
+e	239	240	68	true
+e	240	241	68	true
+e	241	242	68	true
+e	242	243	67	true
+e	243	244	70	true
+e	244	245	70	true
+e	245	246	69	true
+e	246	247	69	true
+e	247	248	69	true
+e	248	249	69	true
+e	249	250	69	true
+e	250	251	68	true
+e	251	252	17	true
+e	252	253	17	true
+e	253	254	17	true
+e	254	255	17	true
+e	255	256	17	true
+e	256	257	17	true
+e	257	258	16	true
+e	258	259	14	true
+e	259	260	14	true
+e	260	261	14	true
+e	261	262	14	true
+e	262	263	13	true
+e	263	264	14	true
+e	264	265	14	true
+e	265	266	14	true
+e	266	267	14	true
+e	267	268	14	true
+e	268	269	14	true
+e	269	270	14	true
+e	270	271	14	true
+e	271	272	14	true
+e	272	273	14	true
+e	273	274	14	true
+e	274	275	14	true
+e	275	276	13	true
+e	276	277	13	true
+e	277	278	74	true
+e	278	279	70	true
+e	279	280	68	true
+e	280	281	68	true
+e	281	282	68	true
+e	282	283	68	true
+e	283	284	68	true
+e	284	285	67	true
+e	285	286	72	true
+e	286	287	71	true
+e	287	288	71	true
+e	288	289	71	true
+e	289	290	69	true
+e	290	291	67	true
+e	291	292	66	true
+e	292	293	65	true
+e	293	294	63	true
+e	294	295	63	true
+e	295	296	62	true
+e	296	297	61	true
+e	297	298	58	true
+e	298	299	58	true
+e	299	300	57	true
+e	300	301	57	true
+e	301	302	55	true
+e	302	303	55	true
+e	303	304	55	true
+e	304	305	54	true
+e	305	306	53	true
+e	306	307	52	true
+e	307	308	51	true
+e	308	309	51	true
+e	309	310	51	true
+e	310	311	51	true
+e	311	312	51	true
+e	312	313	49	true
+e	313	314	47	true
+e	314	315	46	true
+e	315	316	53	true
+e	316	317	52	true
+e	317	318	51	true
+e	318	319	51	true
+e	319	320	50	true
+e	320	321	48	true
+e	321	322	47	true
+e	322	323	47	true
+e	323	324	46	true
+e	324	325	45	true
+e	325	326	44	true
+e	326	327	44	true
+e	327	328	41	true
+e	328	329	41	true
+e	329	330	41	true
+e	330	331	40	true
+e	331	332	33	true
+e	332	333	34	true
+e	333	334	34	true
+e	334	335	9	true
+e	335	336	9	true
+e	336	337	9	true
+e	337	338	9	true
+e	338	339	9	true
+e	339	340	9	true
+e	340	341	8	true
+e	341	342	11	true
+e	342	343	11	true
+e	343	344	11	true
+e	344	345	11	true
+e	345	346	11	true
+e	346	347	11	true
+e	347	348	11	true
+e	348	349	11	true
+e	349	350	11	true
+e	350	351	11	true
+e	351	352	11	true
+e	352	353	11	true
+e	353	354	12	true
+e	354	355	12	true
+e	355	356	15	true
+e	356	357	15	true
+e	357	358	15	true
+e	358	359	14	true
+e	359	360	14	true
+e	360	361	43	true
+e	361	362	42	true
+e	362	363	42	true
+e	363	364	42	true
+e	364	365	41	true
+e	365	366	39	true
+e	366	367	39	true
+e	367	368	42	true
+e	368	369	42	true
+e	369	370	42	true
+e	370	371	41	true
+e	371	372	41	true
+e	372	373	40	true
+e	373	374	39	true
+e	374	375	39	true
+e	375	376	41	true
+e	376	377	41	true
+e	377	378	41	true
+e	378	379	41	true
+e	379	380	41	true
+e	380	381	41	true
+e	381	382	41	true
+e	382	383	41	true
+e	383	384	41	true
+e	384	385	41	true
+e	385	386	41	true
+e	386	387	41	true
+e	387	388	41	true
+e	388	389	40	true
+e	389	390	40	true
+e	390	391	40	true
+e	391	392	42	true
+e	392	393	42	true
+e	8	394	6	false
+e	394	395	6	false
+e	395	396	6	false
+e	396	397	6	false
+e	397	398	6	false
+e	398	399	6	false
+e	399	400	6	false
+e	400	401	7	false
+e	401	402	7	false
+e	402	403	7	false
+e	403	404	8	false
+e	404	405	8	false
+e	405	406	8	false
+e	406	407	8	false
+e	407	408	8	false
+e	408	409	8	false
+e	409	410	8	false
+e	410	411	8	false
+e	411	412	8	false
+e	412	413	8	false
+e	413	414	8	false
+e	414	415	8	false
+e	415	416	8	false
+e	416	417	8	false
+e	417	418	8	false
+e	418	34	8	false
+e	419	420	5	false
+e	420	421	5	false
+e	421	422	6	false
+e	422	423	6	false
+e	423	424	6	false
+e	424	425	6	false
+e	425	426	6	false
+e	426	427	6	false
+e	427	428	6	false
+e	428	429	6	false
+e	429	430	6	false
+e	430	431	6	false
+e	431	432	6	false
+e	432	433	6	false
+e	433	434	6	false
+e	434	435	6	false
+e	435	436	6	false
+e	436	437	6	false
+e	437	438	6	false
+e	438	439	6	false
+e	439	440	3	false
+e	440	441	3	false
+e	442	443	2	false
+e	443	444	2	false
+e	444	445	2	false
+e	445	446	2	false
+e	446	447	2	false
+e	447	448	2	false
+e	448	449	2	false
+e	449	450	2	false
+e	450	44	2	false
+e	112	451	10	false
+e	451	452	10	false
+e	452	453	10	false
+e	453	454	10	false
+e	454	455	10	false
+e	455	456	10	false
+e	456	457	10	false
+e	457	458	10	false
+e	458	459	10	false
+e	459	460	10	false
+e	460	461	10	false
+e	461	462	10	false
+e	462	463	10	false
+e	463	464	10	false
+e	464	465	10	false
+e	126	466	12	false
+e	466	467	12	false
+e	467	468	12	false
+e	38	469	4	false
+e	469	470	4	false
+e	470	471	4	false
+e	471	472	4	false
+e	472	473	4	false
+e	473	474	4	false
+e	474	475	4	false
+e	475	476	4	false
+e	476	477	4	false
+e	477	478	4	false
+e	478	479	4	false
+e	479	480	4	false
+e	480	481	4	false
+e	481	482	4	false
+e	482	483	4	false
+e	483	484	4	false
+e	484	485	4	false
+e	485	486	4	false
+e	486	487	4	false
+e	487	488	4	false
+e	488	489	4	false
+e	489	490	4	false
+e	490	491	4	false
+e	491	492	4	false
+e	492	493	4	false
+e	493	419	4	false
+e	439	494	3	false
+e	494	495	3	false
+e	495	496	3	false
+e	496	497	3	false
+e	497	498	3	false
+e	498	499	3	false
+e	499	500	3	false
+e	500	501	3	false
+e	501	502	3	false
+e	502	503	3	false
+e	503	504	3	false
+e	504	505	3	false
+e	505	506	3	false
+e	506	507	3	false
+e	507	508	3	false
+e	508	509	3	false
+e	509	510	3	false
+e	127	511	6	false
+e	511	512	6	false
+e	465	513	9	false
+e	513	514	9	false
+e	514	515	9	false
+e	441	516	2	false
+e	516	517	2	false
+e	517	518	2	false
+e	518	519	2	false
+e	519	520	2	false
+e	520	521	2	false
+e	521	522	2	false
+e	522	523	2	false
+e	523	524	2	false
+e	524	525	2	false
+e	525	526	2	false
+e	526	527	2	false
+e	527	528	2	false
+e	528	529	2	false
+e	529	530	2	false
+e	530	531	2	false
+e	531	103	2	false
+e	515	532	8	false
+e	532	533	8	false
+e	533	534	8	false
+e	534	535	8	false
+e	468	536	11	false
+e	536	537	11	false
+e	537	538	11	false
+e	538	539	11	false
+e	539	540	9	false
+e	540	541	9	false
+e	541	542	9	false
+e	542	543	9	false
+e	543	544	9	false
+e	535	545	7	false
+e	545	546	7	false
+e	546	547	7	false
+e	547	138	7	false
+e	544	548	8	false
+e	548	549	8	false
+e	549	550	8	false
+e	550	551	8	false
+e	551	552	8	false
+e	552	553	8	false
+e	553	554	8	false
+e	146	555	41	false
+e	555	556	41	false
+e	556	557	41	false
+e	557	558	41	false
+e	558	559	41	false
+e	559	560	41	false
+e	151	561	13	false
+e	561	562	13	false
+e	562	563	13	false
+e	554	564	7	false
+e	564	565	7	false
+e	565	566	7	false
+e	566	567	7	false
+e	567	568	7	false
+e	568	569	7	false
+e	569	560	7	false
+e	560	570	57	false
+e	570	571	57	false
+e	571	572	57	false
+e	572	573	57	false
+e	573	574	55	false
+e	574	575	35	false
+e	575	576	42	false
+e	576	577	42	false
+e	577	578	42	false
+e	574	579	21	false
+e	579	580	21	false
+e	580	581	21	false
+e	581	582	21	false
+e	582	583	21	false
+e	583	584	19	false
+e	578	585	40	false
+e	585	586	40	false
+e	586	587	40	false
+e	587	588	39	false
+e	588	589	38	false
+e	589	590	37	false
+e	590	591	37	false
+e	591	592	37	false
+e	592	593	36	false
+e	593	594	34	false
+e	594	172	34	false
+e	584	595	18	false
+e	595	596	18	false
+e	596	597	18	false
+e	597	598	18	false
+e	598	599	18	false
+e	599	600	18	false
+e	600	601	18	false
+e	601	602	18	false
+e	602	603	18	false
+e	603	604	18	false
+e	510	605	2	false
+e	605	606	2	false
+e	606	607	2	false
+e	607	608	2	false
+e	608	609	2	false
+e	609	610	2	false
+e	610	611	2	false
+e	611	612	2	false
+e	612	110	2	false
+e	512	613	5	false
+e	613	614	5	false
+e	614	615	5	false
+e	615	616	5	false
+e	616	617	5	false
+e	617	618	5	false
+e	618	619	5	false
+e	619	620	5	false
+e	620	621	5	false
+e	621	622	5	false
+e	622	623	5	false
+e	623	624	5	false
+e	624	625	5	false
+e	625	626	5	false
+e	626	627	5	false
+e	627	628	5	false
+e	628	629	5	false
+e	629	630	5	false
+e	630	631	5	false
+e	631	632	5	false
+e	632	633	5	false
+e	633	634	5	false
+e	634	635	5	false
+e	635	153	5	false
+e	604	636	17	false
+e	636	637	17	false
+e	637	638	17	false
+e	638	639	17	false
+e	639	640	17	false
+e	640	641	17	false
+e	641	642	17	false
+e	642	643	17	false
+e	643	644	17	false
+e	644	183	17	false
+e	233	645	10	false
+e	563	646	12	false
+e	646	647	12	false
+e	647	648	12	false
+e	648	649	12	false
+e	649	650	12	false
+e	650	651	12	false
+e	651	652	12	false
+e	652	653	12	false
+e	653	654	12	false
+e	654	655	12	false
+e	655	656	12	false
+e	656	657	12	false
+e	657	658	12	false
+e	658	659	12	false
+e	659	660	12	false
+e	660	661	12	false
+e	661	662	11	false
+e	662	663	11	false
+e	663	664	11	false
+e	664	665	11	false
+e	665	666	11	false
+e	666	667	11	false
+e	667	177	11	false
+e	233	668	18	false
+e	668	669	18	false
+e	669	670	17	false
+e	645	671	9	false
+e	671	672	9	false
+e	672	673	9	false
+e	673	674	9	false
+e	674	675	9	false
+e	675	676	8	false
+e	676	677	8	false
+e	670	678	16	false
+e	678	679	16	false
+e	679	680	15	false
+e	680	681	15	false
+e	681	682	15	false
+e	682	683	15	false
+e	683	684	15	false
+e	684	685	15	false
+e	685	686	15	false
+e	686	687	15	false
+e	687	688	15	false
+e	688	689	15	false
+e	689	690	15	false
+e	690	691	15	false
+e	691	692	15	false
+e	692	693	15	false
+e	251	694	50	false
+e	694	695	50	false
+e	695	696	49	false
+e	696	697	48	false
+e	697	698	46	false
+e	698	699	46	false
+e	699	700	46	false
+e	677	701	7	false
+e	701	702	7	false
+e	702	703	7	false
+e	703	704	7	false
+e	704	705	7	false
+e	705	706	7	false
+e	706	707	7	false
+e	707	708	7	false
+e	708	709	7	false
+e	709	710	8	false
+e	710	711	8	false
+e	711	712	8	false
+e	712	713	8	false
+e	713	714	8	false
+e	714	715	8	false
+e	715	716	8	false
+e	716	717	8	false
+e	717	718	8	false
+e	718	719	59	false
+e	719	720	59	false
+e	720	721	59	false
+e	721	722	59	false
+e	212	723	6	false
+e	723	724	6	false
+e	724	725	6	false
+e	725	726	6	false
+e	726	727	6	false
+e	727	728	5	false
+e	728	729	5	false
+e	729	730	5	false
+e	730	731	5	false
+e	731	732	5	false
+e	732	733	5	false
+e	733	734	5	false
+e	734	735	5	false
+e	735	736	5	false
+e	736	737	5	false
+e	737	738	5	false
+e	738	739	5	false
+e	739	740	5	false
+e	740	741	5	false
+e	741	742	5	false
+e	742	743	5	false
+e	743	744	5	false
+e	744	745	5	false
+e	745	746	5	false
+e	746	747	5	false
+e	747	238	5	false
+e	700	718	45	false
+e	722	748	58	false
+e	693	749	14	false
+e	749	750	14	false
+e	750	751	14	false
+e	751	752	14	false
+e	752	753	14	false
+e	753	754	14	false
+e	754	755	14	false
+e	755	756	14	false
+e	756	757	14	false
+e	757	758	14	false
+e	758	759	14	false
+e	759	760	14	false
+e	760	761	17	false
+e	761	762	17	false
+e	748	763	57	false
+e	763	764	57	false
+e	764	765	56	false
+e	765	766	54	false
+e	766	767	54	false
+e	762	768	16	false
+e	768	769	16	false
+e	769	770	16	false
+e	770	771	16	false
+e	771	772	16	false
+e	767	773	53	false
+e	773	774	53	false
+e	774	775	53	false
+e	775	776	52	false
+e	776	777	50	false
+e	777	778	60	false
+e	778	779	60	false
+e	779	277	59	false
+e	772	780	14	false
+e	780	781	14	false
+e	781	777	14	false
+e	334	782	25	false
+e	782	783	25	false
+e	783	784	23	false
+e	784	785	23	false
+e	785	786	23	false
+e	786	787	23	false
+e	787	788	22	false
+e	788	789	20	false
+e	790	791	2	false
+e	791	792	2	false
+e	792	793	2	false
+e	793	794	2	false
+e	794	795	2	false
+e	795	796	2	false
+e	796	797	2	false
+e	797	798	2	false
+e	798	315	2	false
+e	799	800	23	false
+e	800	801	23	false
+e	801	802	23	false
+e	802	803	23	false
+e	803	804	23	false
+e	804	805	23	false
+e	805	806	20	false
+e	789	799	19	false
+e	806	807	19	false
+e	807	808	19	false
+e	808	809	18	false
+e	809	810	18	false
+e	810	811	18	false
+e	811	812	18	false
+e	812	813	16	false
+e	813	814	21	false
+e	814	815	21	false
+e	815	360	22	false
+e	331	816	5	false
+e	816	817	5	false
+e	817	818	5	false
+e	818	819	5	false
+e	819	820	5	false
+e	820	821	5	false
+e	821	822	5	false
+e	822	823	5	false
+e	823	824	5	false
+e	824	825	5	false
+e	825	826	5	false
+e	826	827	5	false
+e	827	828	5	false
+e	828	829	5	false
+e	829	830	5	false
+e	830	831	5	false
+e	831	832	5	false
+e	832	833	5	false
+e	833	834	5	false
+e	834	835	5	false
+e	835	836	5	false
+e	836	837	5	false
+e	837	838	5	false
+e	838	839	5	false
+e	839	840	5	false
+e	840	813	5	false
+e	365	841	2	false
+e	841	842	2	false
+e	842	843	2	false
+e	843	844	2	false
+e	844	845	2	false
+e	845	846	2	false
+e	846	847	2	false
+e	847	848	2	false
+e	848	849	2	false
+e	849	850	2	false
+e	850	851	2	false
+e	851	852	2	false
+e	852	853	2	false
+e	853	854	2	false
+e	854	855	2	false
+e	855	856	2	false
+e	856	857	2	false
+e	857	858	2	false
+e	858	859	2	false
+e	859	860	2	false
+e	860	861	2	false
+e	861	862	2	false
+e	862	863	2	false
+e	863	864	2	false
+e	864	865	2	false
+e	865	391	2	false
+e	866	442	2	false
+e	867	866	2	false
+e	868	867	2	false
+e	869	868	2	false
+e	870	869	2	false
+e	871	870	2	false
+e	872	871	2	false
+e	873	872	2	false
+e	874	873	2	false
+e	875	874	2	false
+e	876	875	2	false
+e	877	876	2	false
+e	878	877	2	false
+e	879	878	2	false
+e	880	879	2	false
+e	881	880	2	false
+e	18	881	1	false
+e	251	711	1	false
+e	882	790	2	false
+e	883	882	2	false
+e	884	883	2	false
+e	885	884	2	false
+e	886	885	2	false
+e	887	886	2	false
+e	888	887	2	false
+e	889	888	2	false
+e	890	889	2	false
+e	891	890	2	false
+e	892	891	2	false
+e	893	892	2	false
+e	894	893	2	false
+e	895	894	2	false
+e	896	895	2	false
+e	897	896	2	false
+e	289	897	1	false

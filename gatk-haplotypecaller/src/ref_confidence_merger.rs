@@ -232,64 +232,87 @@ fn determine_reference_allele(
     }))
 }
 
+/// htsjdk `Allele.wouldBeSymbolicAllele`.
+fn is_symbolic_bases(bases: &str) -> bool {
+    let b = bases.as_bytes();
+    b.len() > 1
+        && (b[0] == b'<' || b[b.len() - 1] == b'>' || bases.contains('[') || bases.contains(']'))
+}
+
+/// htsjdk `VariantContext.determinePolymorphicType` over the ALT alleles: one type per ALT
+/// (symbolic, SNP, MNP or indel); two or more distinct types make the context MIXED.
+fn vc_types(vc: &MergeVcInput) -> (bool, bool) {
+    let ref_len = vc.alleles[0].bases.len();
+    let mut types: Vec<u8> = Vec::new();
+    for a in vc.alleles.iter().skip(1) {
+        let t = if is_symbolic_bases(&a.bases) {
+            0
+        } else if a.bases.len() == ref_len {
+            if ref_len == 1 {
+                1
+            } else {
+                2
+            }
+        } else {
+            3
+        };
+        if !types.contains(&t) {
+            types.push(t);
+        }
+    }
+    let mixed = types.len() > 1;
+    let symbolic = types == [0];
+    (mixed, symbolic)
+}
+
+/// GATK `ReferenceConfidenceVariantContextMerger.collectTargetAlleles`: REF, then the ALT
+/// alleles in the order the contexts bring them (`*` included), then `*` if a spanning
+/// deletion was seen and not yet added, then `<NON_REF>`.
 fn collect_target_alleles(
     pairs: &[RemappedVc],
     ref_allele: &MergeAllele,
     remove_non_ref: bool,
 ) -> Vec<MergeAllele> {
-    let mut ordered: Vec<String> = vec![allele_key(ref_allele)];
+    let mut alleles: Vec<MergeAllele> = vec![ref_allele.clone()];
+    let contains = |v: &Vec<MergeAllele>, a: &MergeAllele| {
+        v.iter()
+            .any(|x| x.bases == a.bases && x.is_reference == a.is_reference)
+    };
     let mut saw_span_del = false;
     let mut saw_non_spanning = false;
-
     for p in pairs {
+        let (mixed, symbolic) = vc_types(&p.vc);
         for a in &p.remapped {
-            let key = allele_key(a);
-            if a.is_reference || is_non_ref(a) || a.bases == "." {
+            // VCWithNewAlleles.filterAllelesForFinalSet
+            if is_non_ref(a) || a.is_reference || a.bases == "." {
                 continue;
             }
-            if is_span_del(a) {
-                saw_span_del = true;
+            if is_symbolic_bases(&a.bases) && symbolic {
                 continue;
             }
-            saw_non_spanning = true;
-            if !ordered.contains(&key) {
-                ordered.push(key);
+            if !contains(&alleles, a) {
+                alleles.push(a.clone());
             }
         }
-        if p.is_spanning
-            && p.vc
+        // isSpanningDeletion / isNonSpanningEvent
+        if (p.is_spanning && mixed)
+            || p.vc
                 .alleles
                 .iter()
-                .any(|a| !is_non_ref(a) && !a.is_reference)
+                .any(|a| a.bases == SPAN_DEL_ALLELE || a.bases == "<*:DEL>")
         {
             saw_span_del = true;
         }
+        if !p.is_spanning && mixed {
+            saw_non_spanning = true;
+        }
     }
-
-    let mut alleles: Vec<MergeAllele> = ordered
-        .iter()
-        .map(|k| {
-            if k == &allele_key(ref_allele) {
-                ref_allele.clone()
-            } else if k == SPAN_DEL_ALLELE {
-                MergeAllele {
-                    bases: SPAN_DEL_ALLELE.to_string(),
-                    is_reference: false,
-                }
-            } else {
-                MergeAllele {
-                    bases: k.clone(),
-                    is_reference: false,
-                }
-            }
-        })
-        .collect();
-
-    if saw_span_del && (saw_non_spanning || !remove_non_ref) {
-        alleles.push(MergeAllele {
-            bases: SPAN_DEL_ALLELE.to_string(),
-            is_reference: false,
-        });
+    let span_del = MergeAllele {
+        bases: SPAN_DEL_ALLELE.to_string(),
+        is_reference: false,
+    };
+    if saw_span_del && (saw_non_spanning || !remove_non_ref) && !contains(&alleles, &span_del) {
+        alleles.push(span_del);
     }
     if !remove_non_ref {
         alleles.push(MergeAllele {
@@ -300,10 +323,14 @@ fn collect_target_alleles(
     alleles
 }
 
-/// GATK `AlleleSubsettingUtils.getIndexesOfRelevantAllelesForGVCF` (diploid, non-somatic).
+/// GATK `AlleleSubsettingUtils.getIndexesOfRelevantAllelesForGVCF` (diploid, non-somatic):
+/// each target allele maps to the same remapped allele, else to `<NON_REF>`; when the
+/// remapped alleles hold more than one `*` and the genotype has PLs, `*` maps to the one
+/// whose homozygous genotype has the lowest PL (`indexOfBestDel`).
 fn indexes_of_relevant_alleles_for_gvcf(
     remapped: &[MergeAllele],
     target: &[MergeAllele],
+    pl: Option<&[i32]>,
 ) -> GatkResult<Vec<usize>> {
     let non_ref_idx = remapped
         .iter()
@@ -311,12 +338,29 @@ fn indexes_of_relevant_alleles_for_gvcf(
         .ok_or_else(|| GatkError::argument("remapped alleles must contain <NON_REF>"))?;
     let mut map = vec![0usize; target.len()];
     for (i, t) in target.iter().enumerate().skip(1) {
+        if is_span_del(t) {
+            if let Some(pl) = pl {
+                if remapped.iter().filter(|a| is_span_del(a)).count() > 1 {
+                    let mut best: Option<(usize, i32)> = None;
+                    for (j, a) in remapped.iter().enumerate() {
+                        if is_span_del(a) {
+                            // GenotypeLikelihoods.calculatePLindex(j, j)
+                            let v = pl.get(j * (j + 1) / 2 + j).copied().unwrap_or(i32::MAX);
+                            if best.is_none_or(|(_, b)| v < b) {
+                                best = Some((j, v));
+                            }
+                        }
+                    }
+                    map[i] = best.map(|(j, _)| j).unwrap_or(non_ref_idx);
+                    continue;
+                }
+            }
+        }
         let key = allele_key(t);
-        let idx = remapped
+        map[i] = remapped
             .iter()
             .position(|a| allele_key(a) == key)
             .unwrap_or(non_ref_idx);
-        map[i] = idx;
     }
     Ok(map)
 }
@@ -366,8 +410,9 @@ fn merge_genotypes(
     samples_are_uniquified: bool,
 ) -> GatkResult<Vec<MergeGenotypeOut>> {
     let mut out = Vec::new();
-    let per_sample = indexes_of_relevant_alleles_for_gvcf(&vc.remapped, target)?;
     for g in &vc.vc.genotypes {
+        let per_sample =
+            indexes_of_relevant_alleles_for_gvcf(&vc.remapped, target, g.pl.as_deref())?;
         let name = if samples_are_uniquified {
             format!("{}.{}", g.sample, vc.vc.source)
         } else {

@@ -6,11 +6,8 @@
 //! about 1.8 % of the integers. Path scores that tie up to that bit then order differently,
 //! and at the 128-haplotype cap a different set of paths is kept.
 //!
-//! Here: fdlibm's `__ieee754_log10` (what `StrictMath.log10` computes) in software, plus the
-//! integers up to [`EXCEPTIONS_UPTO`] where HotSpot's `Math.log10` differs from it, read out
-//! of the GATK 4.4 container's JVM (`MathLog10Exceptions.java`).
-
-use crate::java_math_log10_exceptions::{EXCEPTIONS, EXCEPTIONS_UPTO};
+//! Here: the HotSpot stub itself ([`crate::hotspot_log10`]), and fdlibm's `__ieee754_log10`
+//! (what `StrictMath.log10` computes) in software.
 
 /// Java `Math.round(double)` (JDK 17): the exact `floor(x + 1/2)`, ties toward positive
 /// infinity, NaN to 0, saturating at the `long` range.
@@ -155,14 +152,23 @@ pub fn strict_log10(mut x: f64) -> f64 {
     z + y * log10_2hi
 }
 
+/// Java `Math.log10` as a method, for code ported from GATK: `x.java_log10()` is what
+/// `Math.log10(x)` returns on x86-64 HotSpot. `f64::log10` goes to the host libm, which
+/// differs from HotSpot in the last bit for a few percent of inputs.
+pub trait JavaLog10 {
+    fn java_log10(self) -> f64;
+}
+
+impl JavaLog10 for f64 {
+    #[inline]
+    fn java_log10(self) -> f64 {
+        crate::hotspot_log10::hotspot_log10(self)
+    }
+}
+
 /// Java `Math.log10(n)` on x86-64 HotSpot for a non-negative integer `n`.
 pub fn log10_int(n: u64) -> f64 {
-    if n <= EXCEPTIONS_UPTO {
-        if let Ok(k) = EXCEPTIONS.binary_search_by_key(&n, |&(i, _)| i) {
-            return f64::from_bits(EXCEPTIONS[k].1);
-        }
-    }
-    strict_log10(n as f64)
+    crate::hotspot_log10::hotspot_log10(n as f64)
 }
 
 #[cfg(test)]
@@ -202,7 +208,7 @@ mod tests {
     fn matches_hotspot_math_log10_on_every_integer_up_to_131072() {
         // `MathLog10Exceptions`: h = h * 1000003 + doubleToRawLongBits(Math.log10(i)), i = 1..n.
         let mut h: i64 = 0;
-        for i in 1..=EXCEPTIONS_UPTO {
+        for i in 1..=131_072u64 {
             h = h
                 .wrapping_mul(1_000_003)
                 .wrapping_add(log10_int(i).to_bits() as i64);

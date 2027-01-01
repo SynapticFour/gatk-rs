@@ -1,0 +1,103 @@
+# GATK 4.4.0.0 SeqGraph (--debug-graph-transformations), HG002 GRCh38 chr20:28835231-28835648, k=25.
+# v <index> <sequence> in vertexSet() order; e <from> <to> <multiplicity> <isRef> in edgeSet() order.
+v	0	C
+v	1	GCAAGTGAATATTTGGAGCCCTATTTCGCCCTA
+v	2	TAGTGGAAAA
+v	3	TAGCAGTTTTGAGA
+v	4	CAAGT
+v	5	ACAGAAGCATTCTGAGAAACA
+v	6	GAG
+v	7	ACTACACAGAAGCATTCAGAGAACCTTCTTTCTGATGAGTGCATTC
+v	8	ACTTTGTGAGTTGTGCAC
+v	9	T
+v	10	A
+v	11	T
+v	12	C
+v	13	GAGTGGAAAA
+v	14	CAGCAGTTTTGAGAC
+v	15	GCAGAAGCATTCTGAGAAACA
+v	16	TAATCTTTCCGTAGAATCTG
+v	17	GGAAATATCTTCAAATAGAA
+v	18	AATCTTTCCGTAGAATCTG
+v	19	CCTTTGTGAGTTGTGCAC
+v	20	TTTGAATCTCTCTTTTTACAGAATCTGAGAGTGGATATTTG
+v	21	CTTCACACAAAAACTACACAGAAGCAT
+v	22	GAAGTAAATAT
+v	23	A
+v	24	C
+v	25	G
+v	26	TCTTTGTGAGTTGTGTACT
+v	27	T
+v	28	G
+v	29	C
+v	30	AAGC
+v	31	TGAAATATCTTCAAATAGAA
+v	32	TCACAGAGTTGAACCTTTGTTTTGATT
+v	33	GAAGTCACGTTGTTGAACGTATCTTTTGATTCAGCAG
+v	34	GCTTTGAGGCGTACTGTTGAAAATGAAATA
+v	35	GCTACACAGAAGCATTCAGAGAAACTTCTTTCTGATGAGAGCATTCA
+v	36	T
+v	37	C
+v	38	TAATATT
+v	39	CATCTTTCCGTAGAATCTGCAAGT
+v	40	TGGAGGGCTTTGAGTTCTGTTTTGGAGAAGGAGATATCTTCATATAAAAACTAT
+v	41	AAATATT
+e	1	2	52	true
+e	3	0	55	true
+e	5	8	10	false
+e	1	13	6	false
+e	3	16	12	false
+e	2	17	61	true
+e	13	17	1	false
+e	17	7	4	false
+e	0	18	58	true
+e	14	18	1	false
+e	18	4	27	true
+e	5	19	68	true
+e	15	19	1	false
+e	9	20	46	true
+e	10	20	2	false
+e	20	6	33	true
+e	11	21	40	true
+e	12	21	2	false
+e	16	22	1	false
+e	18	22	41	false
+e	7	23	3	false
+e	7	24	3	false
+e	19	25	17	true
+e	5	26	18	false
+e	19	27	50	false
+e	8	27	8	false
+e	6	28	9	true
+e	6	29	25	false
+e	20	30	5	false
+e	2	31	1	false
+e	23	32	1	false
+e	24	32	1	false
+e	32	3	61	true
+e	32	14	10	false
+e	25	33	1	true
+e	26	33	1	false
+e	27	33	1	false
+e	33	9	69	true
+e	33	10	1	false
+e	28	34	1	true
+e	29	34	1	false
+e	30	34	1	false
+e	34	11	39	true
+e	34	12	2	false
+e	17	35	71	true
+e	31	35	1	false
+e	35	32	1	true
+e	22	36	35	false
+e	22	37	21	false
+e	4	38	13	false
+e	0	39	6	false
+e	36	40	1	false
+e	37	40	1	false
+e	38	40	1	false
+e	40	5	89	true
+e	40	15	6	false
+e	4	41	14	true
+e	39	41	1	false
+e	41	40	1	true
