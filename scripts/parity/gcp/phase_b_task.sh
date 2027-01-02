@@ -15,7 +15,7 @@
 set -euo pipefail
 : "${RUN_ID:?}" "${SAMPLE:?}" "${EMIT:?}" "${MAX_USD:?}" "${USD_PER_VCPU_HOUR:?}" "${VCPUS:?}"
 : "${TASK_MAX_HOURS:?}" "${BAM_URL:?}"
-MNT=/mnt/disks/phaseb
+MNT="${PHASEB_MNT:-/mnt/disks/phaseb}"
 RUN="${MNT}/runs/${RUN_ID}"
 idx="${BATCH_TASK_INDEX:?}"
 tag="$(printf 'task_%04d' "${idx}")"
@@ -23,6 +23,9 @@ out="${RUN}/out/${tag}"
 ledger="${RUN}/ledger"
 attempt="$(date +%s)"
 mkdir -p "${out}" "${ledger}"
+# The task's output also goes to the bucket (Batch's own log view does not show it).
+exec > >(tee -a "${out}/task.log") 2>&1
+echo "[phase-b] ${tag} attempt ${attempt} on $(hostname)"
 
 if [[ -f "${out}/DONE" ]]; then
   echo "[phase-b] ${tag} already done"
@@ -34,7 +37,7 @@ if [[ -f "${RUN}/STOP" ]]; then
 fi
 
 # Cost so far, from the ledger (seconds of every task attempt that has started).
-spent_sec="$(cat "${ledger}"/*.sec 2>/dev/null | awk '{s += $1} END {print s + 0}')"
+spent_sec="$( { cat "${ledger}"/*.sec 2>/dev/null || true; } | awk '{s += $1} END {print s + 0}')"
 worst_usd="$(awk -v s="${spent_sec}" -v h="${TASK_MAX_HOURS}" -v v="${VCPUS}" -v p="${USD_PER_VCPU_HOUR}" \
   'BEGIN {printf "%.2f", (s / 3600 + h) * v * p}')"
 if awk -v w="${worst_usd}" -v m="${MAX_USD}" 'BEGIN {exit !(w > m)}'; then
