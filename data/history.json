@@ -4,7 +4,7 @@
     "java_gatk_version": "4.4.0.0",
     "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
     "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
-    "updated_utc": "2027-01-02T10:23:24Z",
+    "updated_utc": "2027-01-02T10:52:25Z",
     "notes": "Updated by nightly-equivalence / genomewide-validation / joint-cohort-scale gates."
   },
   "runs": [
@@ -5263,6 +5263,106 @@
         "honesty": "GIAB_MODE=grch38-wes. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
       },
       "metrics": []
+    },
+    {
+      "id": "genomewide-6a41fdf65da7646c38988ef36447027b9e4da611-grch38-chr20",
+      "workflow": "giab-genomewide",
+      "generated_utc": "2027-01-02T10:52:25Z",
+      "commit_sha": "6a41fdf65da7646c38988ef36447027b9e4da611",
+      "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53278064791",
+      "scope": {
+        "kind": "hc_genomewide",
+        "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
+        "samples": [
+          "HG003",
+          "HG004"
+        ],
+        "regions": [
+          "chr20:1-64444167"
+        ],
+        "mode_description": "GRCH38-CHR20: GRCh38 chr20 in full, NovaSeq PCR-free 35x (precisionFDA Truth Challenge V2 reads).",
+        "assembly": "hs37d5 (GRCh37)",
+        "truth": "GIAB NISTv4.2.1 per sample (confident BED)",
+        "eval_engine": "gatk-rs-equiv (hap.py preferred, RTG fallback)",
+        "java_gatk_version": "4.4.0.0",
+        "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
+        "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
+        "honesty": "GIAB_MODE=grch38-chr20. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
+      },
+      "metrics": [
+        {
+          "region": "grch38-chr20:HG003",
+          "sample": "HG003",
+          "engine": "rust",
+          "variant_type": "SNP",
+          "precision": 0.98886,
+          "recall": 0.995411,
+          "f1": 0.992125
+        },
+        {
+          "region": "grch38-chr20:HG003",
+          "sample": "HG003",
+          "engine": "rust",
+          "variant_type": "INDEL",
+          "precision": 0.993862,
+          "recall": 0.993602,
+          "f1": 0.993732
+        },
+        {
+          "region": "grch38-chr20:HG003",
+          "sample": "HG003",
+          "engine": "java",
+          "variant_type": "SNP",
+          "precision": 0.98886,
+          "recall": 0.995411,
+          "f1": 0.992125
+        },
+        {
+          "region": "grch38-chr20:HG003",
+          "sample": "HG003",
+          "engine": "java",
+          "variant_type": "INDEL",
+          "precision": 0.993862,
+          "recall": 0.993602,
+          "f1": 0.993732
+        },
+        {
+          "region": "grch38-chr20:HG004",
+          "sample": "HG004",
+          "engine": "rust",
+          "variant_type": "SNP",
+          "precision": 0.988485,
+          "recall": 0.995144,
+          "f1": 0.991803
+        },
+        {
+          "region": "grch38-chr20:HG004",
+          "sample": "HG004",
+          "engine": "rust",
+          "variant_type": "INDEL",
+          "precision": 0.991805,
+          "recall": 0.990727,
+          "f1": 0.991266
+        },
+        {
+          "region": "grch38-chr20:HG004",
+          "sample": "HG004",
+          "engine": "java",
+          "variant_type": "SNP",
+          "precision": 0.988485,
+          "recall": 0.995144,
+          "f1": 0.991803
+        },
+        {
+          "region": "grch38-chr20:HG004",
+          "sample": "HG004",
+          "engine": "java",
+          "variant_type": "INDEL",
+          "precision": 0.991805,
+          "recall": 0.990727,
+          "f1": 0.991266
+        }
+      ]
     }
   ]
 }
