@@ -298,6 +298,13 @@ impl VcfReader {
         self.reader.read_next_record()
     }
 
+    /// The record line [`Self::read_next_record`] last parsed, as it is in the file (no line
+    /// ending). Tools that only change one column write it back through
+    /// [`VcfWriter::write_raw_line`], as htsjdk writes back the values it never decoded.
+    pub fn last_record_line(&self) -> &str {
+        self.reader.last_record_line()
+    }
+
     /// Read all records
     pub fn read_all_records(&mut self) -> gatk_common::GatkResult<Vec<VcfRecord>> {
         let mut records = Vec::new();
@@ -484,6 +491,14 @@ impl VcfWriter {
     }
 
     /// Write record
+    /// Write one record line as given (a line ending is added).
+    pub fn write_raw_line(&mut self, line: &str) -> gatk_common::GatkResult<()> {
+        self.writer
+            .write_all(line.as_bytes())
+            .and_then(|()| self.writer.write_all(b"\n"))
+            .map_err(|e| gatk_common::GatkError::io("Failed to write VCF record", e))
+    }
+
     pub fn write_record(&mut self, record: &VcfRecord) -> gatk_common::GatkResult<()> {
         let line = self.format_record(record);
         self.writer.write_all(line.as_bytes())?;
@@ -658,6 +673,8 @@ impl VcfWriter {
 pub struct BufferedVcfReader {
     reader: std::io::BufReader<Box<dyn Read>>,
     line_buffer: String,
+    /// The text of the record last returned, without its line ending.
+    last_line: String,
 }
 
 impl BufferedVcfReader {
@@ -665,6 +682,7 @@ impl BufferedVcfReader {
         Self {
             reader: std::io::BufReader::new(data),
             line_buffer: String::new(),
+            last_line: String::new(),
         }
     }
 
@@ -855,6 +873,9 @@ impl BufferedVcfReader {
         // Check if we have a line from header parsing
         if !self.line_buffer.is_empty() && !self.line_buffer.starts_with('#') {
             let record = Self::parse_record(&self.line_buffer)?;
+            self.last_line.clear();
+            self.last_line
+                .push_str(self.line_buffer.trim_end_matches(['\n', '\r']));
             self.line_buffer.clear();
             return Ok(Some(record));
         }
@@ -880,6 +901,9 @@ impl BufferedVcfReader {
         }
 
         let record = Self::parse_record(line)?;
+        self.last_line.clear();
+        self.last_line
+            .push_str(self.line_buffer.trim_end_matches(['\n', '\r']));
         self.line_buffer.clear();
         Ok(Some(record))
     }
@@ -1089,6 +1113,7 @@ trait VcfReaderBackend {
     #[allow(dead_code)]
     fn read_header(&mut self) -> gatk_common::GatkResult<VcfHeader>;
     fn read_next_record(&mut self) -> gatk_common::GatkResult<Option<VcfRecord>>;
+    fn last_record_line(&self) -> &str;
 }
 
 impl VcfReaderBackend for BufferedVcfReader {
@@ -1098,6 +1123,9 @@ impl VcfReaderBackend for BufferedVcfReader {
 
     fn read_next_record(&mut self) -> gatk_common::GatkResult<Option<VcfRecord>> {
         self.read_next_record()
+    }
+    fn last_record_line(&self) -> &str {
+        &self.last_line
     }
 }
 
