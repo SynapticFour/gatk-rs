@@ -93,10 +93,8 @@ pub mod runtime_config;
 /// Optional observe-only semantic checkpoints (`GATK_RS_SEMANTIC_TRACE`).
 pub mod semantic_trace;
 pub mod seq_graph;
-/// Forensic-only compact/lazy k-best (6R.136). Not used by production search.
+/// GATK `GraphBasedKBestHaplotypeFinder` on the SeqGraph (`find_best_haplotypes_seq_graph`).
 pub mod seq_kbest_haplotype;
-/// SeqGraph k-best resource policy. Unset env defaults to `unbounded_diagnostic`.
-/// `legacy_1024` remains selectable.
 /// Arc-backed BAM records shared between the shard read cache and assembly regions.
 pub mod shared_bam;
 pub mod smith_waterman;
@@ -320,8 +318,8 @@ pub use bio_ids::{
 };
 pub use combine_gvcfs::{run_combine_gvcfs, CombineGvcfsArgs};
 pub use engine::engine_observe::{
-    observe_poorly_modeled_haplotypes, Forensic6r307Read, HapListColumn, HapListSnap,
-    HapListTrimSpan, LikelihoodPipelineCell, LikelihoodPipelineSnap, PoorlyModeledHapColumn,
+    observe_poorly_modeled_haplotypes, HapListColumn, HapListSnap, HapListTrimSpan,
+    LikelihoodPipelineCell, LikelihoodPipelineSnap, PoorlyModeledHapColumn,
     PoorlyModeledObserveCell, PoorlyModeledObserveRow, RealignObserveRow, TrimCalcSnap,
     TrimCalcVar,
 };
