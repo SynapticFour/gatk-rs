@@ -8,23 +8,24 @@
 //! instruction is used here. Integer and shuffle steps are emulated on 128-bit values; the
 //! floating-point steps are the same IEEE scalar/packed operations.
 
+/// One XMM register as two 64-bit lanes (shared by the HotSpot libm ports).
 #[derive(Clone, Copy, Default)]
-struct X([u64; 2]);
+pub(crate) struct X(pub(crate) [u64; 2]);
 
 impl X {
-    fn zero() -> Self {
+    pub(crate) fn zero() -> Self {
         X([0, 0])
     }
-    fn lo(self) -> f64 {
+    pub(crate) fn lo(self) -> f64 {
         f64::from_bits(self.0[0])
     }
-    fn hi(self) -> f64 {
+    pub(crate) fn hi(self) -> f64 {
         f64::from_bits(self.0[1])
     }
-    fn from_f64s(lo: f64, hi: f64) -> Self {
+    pub(crate) fn from_f64s(lo: f64, hi: f64) -> Self {
         X([lo.to_bits(), hi.to_bits()])
     }
-    fn dwords(self) -> [u32; 4] {
+    pub(crate) fn dwords(self) -> [u32; 4] {
         [
             self.0[0] as u32,
             (self.0[0] >> 32) as u32,
@@ -32,13 +33,13 @@ impl X {
             (self.0[1] >> 32) as u32,
         ]
     }
-    fn from_dwords(d: [u32; 4]) -> Self {
+    pub(crate) fn from_dwords(d: [u32; 4]) -> Self {
         X([
             u64::from(d[0]) | (u64::from(d[1]) << 32),
             u64::from(d[2]) | (u64::from(d[3]) << 32),
         ])
     }
-    fn mem(t: &[u32], dword_index: usize) -> Self {
+    pub(crate) fn mem(t: &[u32], dword_index: usize) -> Self {
         X::from_dwords([
             t[dword_index],
             t[dword_index + 1],
@@ -46,37 +47,37 @@ impl X {
             t[dword_index + 3],
         ])
     }
-    fn mem64(t: &[u32], dword_index: usize) -> f64 {
+    pub(crate) fn mem64(t: &[u32], dword_index: usize) -> f64 {
         f64::from_bits(u64::from(t[dword_index]) | (u64::from(t[dword_index + 1]) << 32))
     }
     /// `pinsrw x, r, 3`.
-    fn pinsrw3(self, r: u32) -> Self {
+    pub(crate) fn pinsrw3(self, r: u32) -> Self {
         X([
             (self.0[0] & !(0xffffu64 << 48)) | (u64::from(r & 0xffff) << 48),
             self.0[1],
         ])
     }
     /// `movd x, r`.
-    fn movd(r: u32) -> Self {
+    pub(crate) fn movd(r: u32) -> Self {
         X([u64::from(r), 0])
     }
-    fn or(self, o: Self) -> Self {
+    pub(crate) fn or(self, o: Self) -> Self {
         X([self.0[0] | o.0[0], self.0[1] | o.0[1]])
     }
-    fn and(self, o: Self) -> Self {
+    pub(crate) fn and(self, o: Self) -> Self {
         X([self.0[0] & o.0[0], self.0[1] & o.0[1]])
     }
-    fn psrlq(self, n: u32) -> Self {
+    pub(crate) fn psrlq(self, n: u32) -> Self {
         X([self.0[0] >> n, self.0[1] >> n])
     }
-    fn psllq(self, n: u32) -> Self {
+    pub(crate) fn psllq(self, n: u32) -> Self {
         X([self.0[0] << n, self.0[1] << n])
     }
-    fn psrld(self, n: u32) -> Self {
+    pub(crate) fn psrld(self, n: u32) -> Self {
         let d = self.dwords();
         X::from_dwords([d[0] >> n, d[1] >> n, d[2] >> n, d[3] >> n])
     }
-    fn paddd(self, o: Self) -> Self {
+    pub(crate) fn paddd(self, o: Self) -> Self {
         let (a, b) = (self.dwords(), o.dwords());
         X::from_dwords([
             a[0].wrapping_add(b[0]),
@@ -85,7 +86,7 @@ impl X {
             a[3].wrapping_add(b[3]),
         ])
     }
-    fn pshufd(self, imm: u32) -> Self {
+    pub(crate) fn pshufd(self, imm: u32) -> Self {
         let d = self.dwords();
         X::from_dwords([
             d[(imm & 3) as usize],
@@ -94,41 +95,41 @@ impl X {
             d[((imm >> 6) & 3) as usize],
         ])
     }
-    fn mulss(self, o: Self) -> Self {
+    pub(crate) fn mulss(self, o: Self) -> Self {
         let r = f32::from_bits(self.dwords()[0]) * f32::from_bits(o.dwords()[0]);
         let mut d = self.dwords();
         d[0] = r.to_bits();
         X::from_dwords(d)
     }
-    fn rcpps(self) -> Self {
+    pub(crate) fn rcpps(self) -> Self {
         X::from_dwords(rcpps(self.dwords()))
     }
-    fn addsd(self, o: Self) -> Self {
+    pub(crate) fn addsd(self, o: Self) -> Self {
         X([(self.lo() + o.lo()).to_bits(), self.0[1]])
     }
-    fn subsd(self, o: Self) -> Self {
+    pub(crate) fn subsd(self, o: Self) -> Self {
         X([(self.lo() - o.lo()).to_bits(), self.0[1]])
     }
-    fn mulsd(self, o: Self) -> Self {
+    pub(crate) fn mulsd(self, o: Self) -> Self {
         X([(self.lo() * o.lo()).to_bits(), self.0[1]])
     }
-    fn mulsd_m(self, v: f64) -> Self {
+    pub(crate) fn mulsd_m(self, v: f64) -> Self {
         X([(self.lo() * v).to_bits(), self.0[1]])
     }
-    fn mulpd(self, o: Self) -> Self {
+    pub(crate) fn mulpd(self, o: Self) -> Self {
         X::from_f64s(self.lo() * o.lo(), self.hi() * o.hi())
     }
-    fn addpd(self, o: Self) -> Self {
+    pub(crate) fn addpd(self, o: Self) -> Self {
         X::from_f64s(self.lo() + o.lo(), self.hi() + o.hi())
     }
     /// `cvtsi2sdl x, r`.
-    fn cvtsi2sd(self, r: u32) -> Self {
+    pub(crate) fn cvtsi2sd(self, r: u32) -> Self {
         X([f64::from(r as i32).to_bits(), self.0[1]])
     }
 }
 
 #[cfg(target_arch = "x86_64")]
-fn rcpps(d: [u32; 4]) -> [u32; 4] {
+pub(crate) fn rcpps(d: [u32; 4]) -> [u32; 4] {
     use std::arch::x86_64::{_mm_rcp_ps, _mm_set_ps, _mm_storeu_ps};
     // SAFETY: SSE is part of the x86-64 baseline.
     unsafe {
@@ -151,7 +152,7 @@ fn rcpps(d: [u32; 4]) -> [u32; 4] {
 }
 
 #[cfg(not(target_arch = "x86_64"))]
-fn rcpps(d: [u32; 4]) -> [u32; 4] {
+pub(crate) fn rcpps(d: [u32; 4]) -> [u32; 4] {
     // No x86 hardware approximation to match; 1/x is the closest stand-in.
     d.map(|v| (1.0f32 / f32::from_bits(v)).to_bits())
 }

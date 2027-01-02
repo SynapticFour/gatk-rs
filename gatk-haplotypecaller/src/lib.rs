@@ -33,8 +33,10 @@ pub mod cigar;
 pub(crate) mod cigar_builder;
 /// Multi-sample gVCF merge (GATK CombineGVCFs algorithm slice).
 pub mod combine_gvcfs;
+pub mod commons_math;
 pub mod engine;
 pub mod event_map;
+mod fastmath_tables;
 pub mod feature_context;
 pub mod genome_loc;
 /// Joint genotyping of combined gVCFs (GATK GenotypeGVCFs algorithm slice).
@@ -50,6 +52,8 @@ pub mod haplotype_cigar;
 pub mod hc_genotyping_engine;
 /// Observe-only production HC profiler (`GATK_RS_HC_PROFILE`).
 pub(crate) mod hc_profile;
+pub mod hotspot_exp;
+pub mod hotspot_log;
 pub mod hotspot_log10;
 pub(crate) mod hq_soft_clip;
 pub mod java_math;
