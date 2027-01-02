@@ -3,6 +3,9 @@
 use crate::assembly_region_iterator::AssemblyRegion;
 use crate::engine::{CallRegionArgs, HaplotypeCallerEngine};
 use crate::genotyping::{emit_mode_from_output_mode, EmitMode};
+use crate::hc_genotyping_engine::gatk_genotyping::{
+    replay_upstream, with_upstream_deletions, UpstreamDeletions, UpstreamOp,
+};
 use crate::read_binding::total_read_tile_overlaps;
 use crate::read_header_semantics::ReadHeaderSemantics;
 use crate::read_model::ReadFilterParams;
@@ -90,6 +93,8 @@ fn with_tls_ref_cache<T>(
 #[derive(Clone)]
 struct RegionEmitBatch {
     region_index: usize,
+    /// What the region's genotyping did with the upstream-deletion state.
+    upstream_ops: Vec<UpstreamOp>,
     contig: String,
     start: u64,
     records: Vec<VcfRecord>,
@@ -497,11 +502,13 @@ fn assembly_region_variant_records(
             let ref_path = reference_fasta.to_path_buf();
             let dict_ref = &dict;
             let args_ref = &args;
-            let process =
-                |chunk: Vec<(usize, AssemblyRegion)>| -> GatkResult<Vec<GvcfRegionBatch>> {
-                    let mut out = chunk
-                        .into_par_iter()
-                        .map(|(region_index, mut region)| {
+            let process = |chunk: Vec<(usize, AssemblyRegion)>,
+                           base: &UpstreamDeletions|
+             -> GatkResult<Vec<GvcfRegionBatch>> {
+                let mut out = chunk
+                    .into_par_iter()
+                    .map(|(region_index, mut region)| {
+                        let (batch, ops) = with_upstream_deletions(base.clone(), || {
                             with_tls_ref_cache(&ref_path, |local_cache| {
                                 let items = crate::gvcf_pipeline::gvcf_region_items(
                                     &mut region,
@@ -515,16 +522,22 @@ fn assembly_region_variant_records(
                                     region_index,
                                     contig: region.contig.clone(),
                                     items,
+                                    upstream_ops: Vec::new(),
                                 })
                             })
-                        })
-                        .collect::<GatkResult<Vec<_>>>()?;
-                    release_region_tls_scratch_all_threads();
-                    out.sort_by_key(|b| b.region_index);
-                    Ok(out)
-                };
+                        });
+                        let mut batch = batch?;
+                        batch.upstream_ops = ops;
+                        Ok(batch)
+                    })
+                    .collect::<GatkResult<Vec<_>>>()?;
+                release_region_tls_scratch_all_threads();
+                out.sort_by_key(|b| b.region_index);
+                Ok(out)
+            };
             let mut sink = GvcfShardSink {
                 process,
+                upstream: UpstreamDeletions::new(),
                 pending: Vec::with_capacity(batch_limit),
                 batch_limit,
                 large_region_reads,
@@ -569,49 +582,47 @@ fn assembly_region_variant_records(
             let ref_path = reference_fasta.to_path_buf();
             let sample = sample_name.to_string();
             let sequential = batch_limit == 1;
-            let process =
-                |chunk: Vec<(usize, AssemblyRegion)>| -> GatkResult<Vec<RegionEmitBatch>> {
-                    if sequential {
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for (region_index, mut region) in chunk {
-                            let batch = process_one_region_vcf(
-                                region_index,
-                                &mut region,
-                                &dict,
-                                &ref_path,
-                                &args,
-                                &sample,
-                            )?;
-                            release_region_tls_scratch();
-                            out.push(batch);
-                        }
-                        return Ok(out);
-                    }
-                    let out = chunk
-                        .into_par_iter()
-                        .map(|(region_index, mut region)| {
-                            let batch = process_one_region_vcf(
-                                region_index,
-                                &mut region,
-                                &dict,
-                                &ref_path,
-                                &args,
-                                &sample,
-                            )?;
-                            release_region_tls_scratch();
-                            Ok(batch)
-                        })
-                        .collect::<GatkResult<Vec<_>>>()?;
-                    // Post-wave barrier / TLS release (observe-only sync cost).
-                    {
-                        let _sync =
-                            crate::hc_profile::begin(crate::hc_profile::Stage::Synchronization);
-                        release_region_tls_scratch_all_threads();
-                    }
-                    Ok(out)
+            let process = |chunk: Vec<(usize, AssemblyRegion)>,
+                           base: &UpstreamDeletions|
+             -> GatkResult<Vec<RegionEmitBatch>> {
+                let one = |region_index: usize, mut region: AssemblyRegion| {
+                    let (batch, ops) = with_upstream_deletions(base.clone(), || {
+                        process_one_region_vcf(
+                            region_index,
+                            &mut region,
+                            &dict,
+                            &ref_path,
+                            &args,
+                            &sample,
+                        )
+                    });
+                    release_region_tls_scratch();
+                    let mut batch = batch?;
+                    batch.upstream_ops = ops;
+                    Ok(batch)
                 };
+                if sequential {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for (region_index, region) in chunk {
+                        out.push(one(region_index, region)?);
+                    }
+                    return Ok(out);
+                }
+                let out = chunk
+                    .into_par_iter()
+                    .map(|(region_index, region)| one(region_index, region))
+                    .collect::<GatkResult<Vec<_>>>()?;
+                // Post-wave barrier / TLS release (observe-only sync cost).
+                {
+                    let _sync = crate::hc_profile::begin(crate::hc_profile::Stage::Synchronization);
+                    release_region_tls_scratch_all_threads();
+                }
+                Ok(out)
+            };
             let mut sink = VcfShardSink {
                 process,
+                upstream: UpstreamDeletions::new(),
+                upstream_at_shard_start: UpstreamDeletions::new(),
                 pending: Vec::with_capacity(batch_limit),
                 batch_limit,
                 large_region_reads,
@@ -661,19 +672,69 @@ fn assembly_region_variant_records(
     Ok(())
 }
 
+/// Call a batch of regions in parallel and hand the results on in region order with Java's
+/// upstream-deletion state (`GenotypingEngine.upstreamDeletionsLoc`, one per engine, regions in
+/// order). Every region starts from `upstream` as it is before the batch, so the first region is
+/// exact; a later one is checked by replaying its log on the real state and called again from
+/// that state when one of its `*` queries would have been answered differently.
+fn run_batch_in_region_order<B, P>(
+    process: &mut P,
+    chunk: Vec<(usize, AssemblyRegion)>,
+    upstream: &mut UpstreamDeletions,
+    key: impl Fn(&B) -> (usize, &Vec<UpstreamOp>),
+) -> GatkResult<Vec<B>>
+where
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<B>>,
+{
+    // Regions are changed while they are called; keep copies for a second call (shared reads).
+    let copies: Vec<(usize, AssemblyRegion)> = if chunk.len() > 1 {
+        chunk.clone()
+    } else {
+        Vec::new()
+    };
+    let mut batches = process(chunk, upstream)?;
+    batches.sort_by_key(|b| key(b).0);
+    for slot in batches.iter_mut() {
+        if replay_upstream(upstream, key(slot).1) {
+            continue;
+        }
+        let idx = key(slot).0;
+        let region = copies
+            .iter()
+            .find(|(i, _)| *i == idx)
+            .map(|(_, r)| r.clone())
+            .ok_or_else(|| GatkError::generic("upstream deletions: region copy missing"))?;
+        let mut again = process(vec![(idx, region)], upstream)?;
+        let b = again
+            .pop()
+            .ok_or_else(|| GatkError::generic("upstream deletions: region call missing"))?;
+        if !replay_upstream(upstream, key(&b).1) {
+            return Err(GatkError::generic(
+                "upstream deletions: a region called from the real state disagrees with it",
+            ));
+        }
+        *slot = b;
+    }
+    Ok(batches)
+}
+
 /// One region's GVCF items.
 struct GvcfRegionBatch {
     region_index: usize,
     contig: String,
     items: Vec<crate::gvcf_pipeline::GvcfItem>,
+    /// What the region's genotyping did with the upstream-deletion state.
+    upstream_ops: Vec<UpstreamOp>,
 }
 
 /// Streams regions of a shard walk through the GVCF block combiner.
 struct GvcfShardSink<'a, P>
 where
-    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<GvcfRegionBatch>>,
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<GvcfRegionBatch>>,
 {
     process: P,
+    /// `GenotypingEngine.upstreamDeletionsLoc` after the last region handed on, in region order.
+    upstream: UpstreamDeletions,
     pending: Vec<(usize, AssemblyRegion)>,
     batch_limit: usize,
     large_region_reads: usize,
@@ -684,15 +745,21 @@ where
 
 impl<P> GvcfShardSink<'_, P>
 where
-    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<GvcfRegionBatch>>,
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<GvcfRegionBatch>>,
 {
     fn flush(&mut self) -> GatkResult<()> {
         if self.pending.is_empty() {
             return Ok(());
         }
         let chunk = std::mem::take(&mut self.pending);
+        let batches = run_batch_in_region_order(
+            &mut self.process,
+            chunk,
+            &mut self.upstream,
+            |b: &GvcfRegionBatch| (b.region_index, &b.upstream_ops),
+        )?;
         let emit = &mut *self.emit;
-        for batch in (self.process)(chunk)? {
+        for batch in batches {
             self.stream
                 .submit(&batch.contig, batch.items, &mut |mut rec| {
                     crate::region_vcf_emit::format_info_like_gatk(&mut rec);
@@ -705,7 +772,7 @@ where
 
 impl<P> crate::walker_traversal::InterleavedRegionSink for GvcfShardSink<'_, P>
 where
-    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<GvcfRegionBatch>>,
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<GvcfRegionBatch>>,
 {
     fn region(&mut self, region_index: usize, region: &mut AssemblyRegion) -> GatkResult<()> {
         if region.reads.len() >= self.large_region_reads {
@@ -794,6 +861,7 @@ fn process_one_region_vcf(
 
     Ok(RegionEmitBatch {
         region_index,
+        upstream_ops: Vec::new(),
         contig,
         start,
         records: local_records,
@@ -806,9 +874,13 @@ fn process_one_region_vcf(
 /// replayed Java's shared-RNG order and hands over the `fixTooHighQD` values.
 struct VcfShardSink<'a, P>
 where
-    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<RegionEmitBatch>>,
 {
     process: P,
+    /// `GenotypingEngine.upstreamDeletionsLoc` after the last region handed on, in region order.
+    upstream: UpstreamDeletions,
+    /// [`Self::upstream`] when the current shard attempt started (restored when it is discarded).
+    upstream_at_shard_start: UpstreamDeletions,
     pending: Vec<(usize, AssemblyRegion)>,
     batch_limit: usize,
     large_region_reads: usize,
@@ -860,14 +932,19 @@ impl RegionCacheKey {
 
 impl<P> VcfShardSink<'_, P>
 where
-    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<RegionEmitBatch>>,
 {
     fn flush(&mut self) -> GatkResult<()> {
         if self.pending.is_empty() {
             return Ok(());
         }
         let chunk = std::mem::take(&mut self.pending);
-        let out = (self.process)(chunk)?;
+        let out = run_batch_in_region_order(
+            &mut self.process,
+            chunk,
+            &mut self.upstream,
+            |b: &RegionEmitBatch| (b.region_index, &b.upstream_ops),
+        )?;
         self.shard_batches.extend(out);
         Ok(())
     }
@@ -891,15 +968,20 @@ fn raw_qd(rec: &VcfRecord) -> Option<f64> {
 
 impl<P> crate::walker_traversal::InterleavedRegionSink for VcfShardSink<'_, P>
 where
-    P: FnMut(Vec<(usize, AssemblyRegion)>) -> GatkResult<Vec<RegionEmitBatch>>,
+    P: FnMut(Vec<(usize, AssemblyRegion)>, &UpstreamDeletions) -> GatkResult<Vec<RegionEmitBatch>>,
 {
     fn region(&mut self, region_index: usize, region: &mut AssemblyRegion) -> GatkResult<()> {
         let key = RegionCacheKey::of(region);
         if let Some(mut batch) = self.cache.remove(&key) {
-            batch.region_index = region_index;
-            self.keys.insert(region_index, key);
-            self.shard_batches.push(batch);
-            return Ok(());
+            // A previous attempt's result holds only if the upstream-deletion state gives its
+            // `*` queries the same answers now; the regions before it are handed on first.
+            self.flush()?;
+            if replay_upstream(&mut self.upstream, &batch.upstream_ops) {
+                batch.region_index = region_index;
+                self.keys.insert(region_index, key);
+                self.shard_batches.push(batch);
+                return Ok(());
+            }
         }
         self.keys.insert(region_index, key);
         // Deep regions run alone so Peak-RSS stays near one region + shard.
@@ -974,11 +1056,14 @@ where
         self.keys.clear();
         self.attempt.clear();
         self.cache.clear();
+        self.upstream_at_shard_start = self.upstream.clone();
         Ok(())
     }
 
     fn discard_shard(&mut self) {
         self.pending.clear();
+        // The shard is walked again from its start state.
+        self.upstream = self.upstream_at_shard_start.clone();
         self.shard_batches.clear();
         self.staged.clear();
         self.cache.clear();
@@ -1013,6 +1098,114 @@ fn push_deduped_vcf(
 mod tests {
     use super::*;
     use gatk_common::HaplotypeCallerConfig;
+
+    fn test_region(start: u64) -> AssemblyRegion {
+        use crate::genome_loc::GenomePosition;
+        AssemblyRegion {
+            contig: "chr1".into(),
+            start: GenomePosition::new_1based(start),
+            end: GenomePosition::new_1based(start + 99),
+            is_active: true,
+            extended_start: GenomePosition::new_1based(start),
+            extended_end: GenomePosition::new_1based(start + 99),
+            extension: 0,
+            reads: Vec::new(),
+            read_qnames: Vec::new(),
+            reference: crate::reference_context::ReferenceContext::empty(),
+            features: crate::feature_context::FeatureContext::empty(),
+            pileup_loci: Vec::new(),
+        }
+    }
+
+    /// Stand-in for a region's genotyping: region 100 calls a deletion 150..=260 (reaching into
+    /// the next region); region 200 has a `*` allele at 210 and calls it only when covered.
+    fn genotype_stub(region: &AssemblyRegion) -> Vec<u64> {
+        use crate::hc_genotyping_engine::gatk_genotyping::{upstream_covered, upstream_record};
+        match region.start.get() {
+            100 => {
+                upstream_record("chr1", 150, [260]);
+                vec![150]
+            }
+            200 => {
+                if upstream_covered("chr1", 210, true) {
+                    upstream_record("chr1", 210, []);
+                    vec![210]
+                } else {
+                    vec![]
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    struct StubBatch {
+        region_index: usize,
+        calls: Vec<u64>,
+        ops: Vec<UpstreamOp>,
+    }
+
+    /// A batch whose second region depends on the first one's deletion comes out as if the
+    /// regions had been called one after the other (Java's engine-lifetime state), in parallel
+    /// or not, and the state carries over to the next batch.
+    #[test]
+    fn upstream_deletions_follow_region_order_across_a_parallel_batch() {
+        let calls_made = std::cell::Cell::new(0usize);
+        let mut process = |chunk: Vec<(usize, AssemblyRegion)>, base: &UpstreamDeletions| {
+            calls_made.set(calls_made.get() + chunk.len());
+            let out: Vec<StubBatch> = chunk
+                .into_par_iter()
+                .map(|(region_index, region)| {
+                    let (calls, ops) =
+                        with_upstream_deletions(base.clone(), || genotype_stub(&region));
+                    StubBatch {
+                        region_index,
+                        calls,
+                        ops,
+                    }
+                })
+                .collect();
+            Ok(out)
+        };
+        let mut upstream = UpstreamDeletions::new();
+        let batches = run_batch_in_region_order(
+            &mut process,
+            vec![(0, test_region(100)), (1, test_region(200))],
+            &mut upstream,
+            |b: &StubBatch| (b.region_index, &b.ops),
+        )
+        .unwrap();
+        let calls: Vec<Vec<u64>> = batches.iter().map(|b| b.calls.clone()).collect();
+        assert_eq!(calls, vec![vec![150], vec![210]]);
+        // Region 200 was called again from the real state: three calls in all.
+        assert_eq!(calls_made.get(), 3);
+        // `recordDeletions` at 210 kept the deletion (it ends at 260).
+        assert_eq!(upstream, vec![("chr1".to_string(), 150, 260)]);
+
+        // The next batch starts from that state: no second call needed.
+        let batches = run_batch_in_region_order(
+            &mut process,
+            vec![(2, test_region(200))],
+            &mut upstream,
+            |b: &StubBatch| (b.region_index, &b.ops),
+        )
+        .unwrap();
+        assert_eq!(batches[0].calls, vec![210]);
+        assert_eq!(calls_made.get(), 4);
+    }
+
+    #[test]
+    fn replay_rejects_a_query_the_real_state_answers_differently() {
+        let ops = vec![UpstreamOp::Covered {
+            contig: "chr1".into(),
+            loc: 210,
+            answer: false,
+        }];
+        let mut empty = UpstreamDeletions::new();
+        assert!(replay_upstream(&mut empty, &ops));
+        let mut covering = vec![("chr1".to_string(), 150, 260)];
+        assert!(!replay_upstream(&mut covering, &ops));
+        assert_eq!(covering, vec![("chr1".to_string(), 150, 260)]);
+    }
 
     #[test]
     fn omitted_pair_hmm_selects_fastest_available() {
