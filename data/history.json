@@ -4,7 +4,7 @@
     "java_gatk_version": "4.4.0.0",
     "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
     "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
-    "updated_utc": "2027-01-01T19:47:00Z",
+    "updated_utc": "2027-01-02T01:36:01Z",
     "notes": "Updated by nightly-equivalence / genomewide-validation / joint-cohort-scale gates."
   },
   "runs": [
@@ -5120,6 +5120,34 @@
       "generated_utc": "2027-01-01T19:47:00Z",
       "commit_sha": "8395108f8d64e647cb18a2ae2d4bf493dac95c7e",
       "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53173244086",
+      "scope": {
+        "kind": "hc_genomewide",
+        "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
+        "samples": [
+          "HG002",
+          "HG003",
+          "HG004"
+        ],
+        "regions": [
+          "chr20:1-64444167"
+        ],
+        "mode_description": "GRCH38-CHR20: GRCh38 chr20 in full, NovaSeq PCR-free 35x (precisionFDA Truth Challenge V2 reads).",
+        "assembly": "hs37d5 (GRCh37)",
+        "truth": "GIAB NISTv4.2.1 per sample (confident BED)",
+        "eval_engine": "gatk-rs-equiv (hap.py preferred, RTG fallback)",
+        "java_gatk_version": "4.4.0.0",
+        "java_gatk_sha": "2dbc025821bc5f686c423ff332a41e6cef892a77",
+        "java_gatk_docker": "us.gcr.io/broad-gatk/gatk:4.4.0.0",
+        "honesty": "GIAB_MODE=grch38-chr20. Metrics are per-sample truth F1 from hap.py/RTG. Full `autosomes` is WGS-scale and runs on the paid self-hosted runner; `ci-subset` / window modes are not whole-genome claims."
+      },
+      "metrics": []
+    },
+    {
+      "id": "genomewide-4a83756f7b8400eb1807c49e6fe83b2dc2a80ac3-grch38-chr20",
+      "workflow": "giab-genomewide",
+      "generated_utc": "2027-01-02T01:36:01Z",
+      "commit_sha": "4a83756f7b8400eb1807c49e6fe83b2dc2a80ac3",
+      "workflow_run_url": "https://github.com/SynapticFour/gatk-rs/actions/runs/53216303932",
       "scope": {
         "kind": "hc_genomewide",
         "pipeline": "HaplotypeCaller (Java GATK 4.4 vs gatk-rs) \u2192 hap.py/RTG via gatk-rs-equiv",
