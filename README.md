@@ -1,6 +1,6 @@
 # gatk-rs
 
-gatk-rs is a Rust caller for germline short variants on an interval you already sequence: HaplotypeCaller, then CombineGVCFs, GenotypeGVCFs, and hard filters.
+gatk-rs is a Rust implementation of the GATK steps of the germline short-variant pipeline: BaseRecalibrator and ApplyBQSR, HaplotypeCaller (VCF and gVCF), CombineGVCFs, GenotypeGVCFs, and hard filters.
 
 For someone who already runs GATK HaplotypeCaller on a defined interval and wants a Rust build they can diff against Java GATK 4.4.
 
@@ -17,18 +17,18 @@ Maintained by [Synaptic Four](https://synapticfour.com) ([contact@synapticfour.c
 
 The comparison baseline is pinned GATK 4.4.0.0 ([docs/GATK_PINNED.env](docs/GATK_PINNED.env)). The goal is algorithm parity on agreed gates, not a second copy of the GATK source tree and not a clinical drop-in.
 
-It is not a replacement for BQSR, VQSR, Mutect2, or a whole-genome joint-calling service. Scope: [docs/adr/0001-scope-boundary.md](docs/adr/0001-scope-boundary.md).
+It is not a replacement for VQSR, Mutect2, or a whole-genome joint-calling service. Scope: [docs/adr/0003-germline-pipeline-scope.md](docs/adr/0003-germline-pipeline-scope.md).
 
 ## What it does
 
 - The default HaplotypeCaller command runs the `assembly-region-v1` path (`CallRegionArgs::strict_java()`).
-- `CombineGVCFs`, `GenotypeGVCFs`, and `VariantFiltration` are real subcommands.
+- `BaseRecalibrator`, `ApplyBQSR`, `CombineGVCFs`, `GenotypeGVCFs`, and `VariantFiltration` are real subcommands.
 - Product claims are only the **Yes** rows in [docs/CLAIM_MATRIX.md](docs/CLAIM_MATRIX.md).
 
 ## Limits
 
 - The source names that default path a production default (`gatk-haplotypecaller/src/run.rs`). The name is the code path. This repository is not clinically validated and it is not a drop-in replacement for Broad Institute GATK.
-- Whole-codebase HaplotypeCaller parity is not established. BQSR, VQSR, Mutect2, gCNV, SV, and Funcotator are not in this tree.
+- Whole-codebase HaplotypeCaller parity is not established. VQSR, Mutect2, gCNV, SV, and Funcotator are not in this tree.
 - HG001 GIAB ci-subset F1 at `f70abf86` is a historical record pending revalidation. It is not a current-main **Yes** row. Full-autosome GIAB is not complete.
 - A CI badge is a workflow link, not those claims.
 - Performance numbers are not published here. Do not quote a laptop Criterion run or the 32 bp smoke memory profile. The dedicated-host contract is [docs/perf/FAIR_HC_COMPARISON.md](docs/perf/FAIR_HC_COMPARISON.md).

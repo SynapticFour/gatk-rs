@@ -22,11 +22,12 @@ gatk-rs covers the GATK steps of the germline short-variant pipeline. Mutect2 fo
 
 | Order | Stage | Tool | Status |
 |---|---|---|---|
-| 1 | Call | `HaplotypeCaller` (VCF and `-ERC GVCF`) | VCF identical; gVCF 99.9999 % (2026-12-31) |
-| 2 | Validation | GRCh38, HG002–HG004 trio, WGS and WES, whole genome | [validation plan](../VALIDATION_PLAN.md) |
-| 3 | Cohort | `CombineGVCFs`, `GenotypeGVCFs` on real trio gVCFs | synthetic gates only so far |
-| 4 | Recalibrate | `BaseRecalibrator`, `ApplyBQSR` | new |
-| 5 | Somatic | `Mutect2`, `FilterMutectCalls`, `GetPileupSummaries`, `CalculateContamination`, `LearnReadOrientationModel` | new, own crate, reuses the HaplotypeCaller engine |
+| 1 | Call | `HaplotypeCaller` (VCF and `-ERC GVCF`) | VCF and gVCF byte-identical: HG001 ci-subset (VCF 200,890, gVCF 16,492,049 records), GRCh38 chr20 HG002 VCF (134,060), HG002/HG003/HG004 gVCF (9,226,515 / 9,663,255 / 9,246,818), HG003 WES VCF (31,496). Ratchet on all of them (2027-01-02) |
+| 2 | Validation | GRCh38, HG002–HG004 trio, WGS and WES | chr20 WGS trio and WES done on GitHub runners; whole genome ([validation plan](../VALIDATION_PLAN.md) Phase B) still open |
+| 3 | Cohort | `CombineGVCFs`, `GenotypeGVCFs` (incl. `--include-non-variant-sites`) on real trio gVCFs | byte-identical on chr20: 21,989,189 combined, 182,923 joint, 2,000,000 all-sites records; gated in `giab-joint` (2027-01-02) |
+| 3b | Filter | `VariantFiltration` hard filters | byte-identical on the trio's 182,923 joint records (gated in `giab-joint`, #252) |
+| 4 | Recalibrate | `BaseRecalibrator`, `ApplyBQSR` | HG001 chr20 (13.6 M reads): table byte-identical, ApplyBQSR 13,614,787/13,614,787 records, static quantization too; gated in `bqsr-equivalence` (2027-01-02) |
+| 5 | Somatic | `Mutect2`, `FilterMutectCalls`, `GetPileupSummaries`, `CalculateContamination`, `LearnReadOrientationModel` | not started; own crate, reuses the HaplotypeCaller engine |
 
 **Still out of scope:**
 
