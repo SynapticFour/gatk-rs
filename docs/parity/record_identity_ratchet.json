@@ -19,10 +19,20 @@
   "min_identical_records": 9226515,
   "union_records": 9226515
  },
+ "grch38-chr20-HG003": {
+  "min_byte_identical_records": 132184,
+  "min_identical_records": 132184,
+  "union_records": 132184
+ },
  "grch38-chr20-HG003-gvcf": {
   "min_byte_identical_records": 9663255,
   "min_identical_records": 9663255,
   "union_records": 9663255
+ },
+ "grch38-chr20-HG004": {
+  "min_byte_identical_records": 134212,
+  "min_identical_records": 134212,
+  "union_records": 134212
  },
  "grch38-chr20-HG004-gvcf": {
   "min_byte_identical_records": 9246818,
@@ -33,6 +43,11 @@
   "min_byte_identical_records": 31496,
   "min_identical_records": 31496,
   "union_records": 31496
+ },
+ "grch38-wes-HG003-gvcf": {
+  "min_byte_identical_records": 548708,
+  "min_identical_records": 548708,
+  "union_records": 548708
  },
  "holdout-HG001": {
   "min_identical_records": 128875,
