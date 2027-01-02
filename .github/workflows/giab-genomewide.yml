@@ -2,7 +2,7 @@
 # Default mode is ci-subset (full chr20+chr21 + autosomal probes) — see scripts/parity/giab/README.md.
 #
 # GitHub-hosted runners hard-cap each job at 6h. HC is therefore split into a
-# prepare → matrix(shard × engine) → finalize pipeline. Full chr20/21 are further
+# prepare → matrix(shard; both engines per job) → finalize pipeline. Full chr20/21 are further
 # split into windows (GIAB_HC_WINDOW_BP). Hosted default is ~1 Mb: 10 Mb and 2 Mb
 # windows still OOMed some Rust HC jobs on HG001 30× (runner shutdown).
 #
@@ -195,7 +195,7 @@ jobs:
           retention-days: 14
 
   hc-shard:
-    name: HC ${{ matrix.shard }} / ${{ matrix.engine }}
+    name: HC ${{ matrix.shard }}
     needs: prepare
     runs-on: ubuntu-latest
     # GitHub-hosted hard cap is 6h; do not set higher — it is silently clamped.
@@ -204,7 +204,11 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJson(needs.prepare.outputs.shards) }}
-        engine: [java, rust]
+    # Java and gatk-rs of one shard run in the same job, on the same machine and the same BAM
+    # slice. Both PairHMMs pick their kernel by CPU (GKL: AVX-512 cells compiled with FMA,
+    # otherwise AVX), so on two different runners a likelihood right at a rounding boundary
+    # can come out differently and show up as a PL off by one that is not a parity gap
+    # (run 53173244086: HG004 chr20:25857833, Rust on Azure, Java on EC2).
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -281,7 +285,7 @@ jobs:
         env:
           GIAB_PHASE: hc
           GIAB_HC_SHARDS: ${{ matrix.shard }}
-          GIAB_HC_ENGINES: ${{ matrix.engine }}
+          GIAB_HC_ENGINES: java,rust
           GIAB_FETCH_TRUTH: "0"
           # Reference is in the prepare artifact; do not re-download from EBI FTP.
           GIAB_STAGE_REF: "0"
@@ -295,12 +299,16 @@ jobs:
           # Soft-land dense-shard Peak before hard OOM (~16 GiB runners).
           # 12288 was too close: w20 still climbed to ~15 GiB + swap thrash.
           GATK_RS_HC_RSS_ABORT_MIB: "8192"
-          GIAB_MEM_PROBE_LOG: ${{ github.workspace }}/parity/giab/runs/ci/hc-mem-probe-${{ matrix.shard }}-${{ matrix.engine }}.log
+          GIAB_MEM_PROBE_LOG: ${{ github.workspace }}/parity/giab/runs/ci/hc-mem-probe-${{ matrix.shard }}.log
           GIAB_MEM_PROBE_SEC: "5"
         run: |
           set -euo pipefail
           source scripts/parity/lib_pinned_gatk.sh
           mkdir -p parity/giab/runs/ci
+          # The machine both engines ran on (PairHMM kernel choice depends on it).
+          echo "[giab] cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs);" \
+            "avx512f=$(grep -qw avx512f /proc/cpuinfo && echo yes || echo no)" \
+            "fma=$(grep -qw fma /proc/cpuinfo && echo yes || echo no)"
           # Live RSS/cgroup samples → job log + file (survives hard runner kills).
           bash scripts/parity/giab/hc_mem_probe.sh &
           probe_pid=$!
@@ -335,12 +343,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: giab-hc-${{ matrix.shard }}-${{ matrix.engine }}-${{ github.run_id }}
+          name: giab-hc-${{ matrix.shard }}-${{ github.run_id }}
           path: |
             giab-hc-artifact-anchor
-            parity/giab/runs/ci/*/hc/shards/${{ matrix.engine }}.${{ matrix.shard }}.vcf
-            parity/giab/runs/ci/*/time/${{ matrix.engine }}.${{ matrix.shard }}.time.txt
-            parity/giab/runs/ci/hc-mem-probe-${{ matrix.shard }}-${{ matrix.engine }}.log
+            parity/giab/runs/ci/*/hc/shards/*.${{ matrix.shard }}.vcf
+            parity/giab/runs/ci/*/time/*.${{ matrix.shard }}.time.txt
+            parity/giab/runs/ci/hc-mem-probe-${{ matrix.shard }}.log
           if-no-files-found: warn
           retention-days: 14
 
