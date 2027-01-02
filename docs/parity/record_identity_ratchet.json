@@ -25,9 +25,9 @@
   "union_records": 9663255
  },
  "grch38-chr20-HG004-gvcf": {
-  "min_byte_identical_records": 9246732,
-  "min_identical_records": 9246732,
-  "union_records": 9246827
+  "min_byte_identical_records": 9246818,
+  "min_identical_records": 9246818,
+  "union_records": 9246818
  },
  "grch38-wes-HG003": {
   "min_byte_identical_records": 31496,
