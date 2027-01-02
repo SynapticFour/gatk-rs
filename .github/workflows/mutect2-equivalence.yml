@@ -1,0 +1,126 @@
+# Mutect2: Java GATK 4.4.0.0 vs gatk-rs on GIAB-derived tumor/normal slices (docs/MUTECT2_PLAN.md).
+#
+# Tumor  = HG002 + 10 % of HG003's reads (read group and sample renamed to `tumor`)
+# Normal = HG004 (`normal`)
+# GRCh38 chr20, 35x NovaSeq BAMs from the DeepVariant case-study bucket.
+#
+# Runs Java Mutect2 in tumor-normal and tumor-only mode and, once gatk-rs has the subcommand,
+# gatk-rs with the same arguments; the VCFs are compared record by record. Until then the job
+# records Java's outputs (log and artifact) for development.
+name: Mutect2 equivalence
+
+on:
+  push:
+    branches: ["exp/mutect2*"]
+  pull_request:
+    paths:
+      - "gatk-mutect/**"
+      - ".github/workflows/mutect2-equivalence.yml"
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "GRCh38 interval"
+        default: "chr20:10000001-12000000"
+
+permissions:
+  contents: read
+
+env:
+  GATK_DOCKER_IMAGE: us.gcr.io/broad-gatk/gatk:4.4.0.0
+  REGION: ${{ inputs.region || 'chr20:10000001-12000000' }}
+  BAM_BASE: https://storage.googleapis.com/deepvariant/case-study-testdata
+
+jobs:
+  m2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends samtools curl >/dev/null
+          docker pull -q "${GATK_DOCKER_IMAGE}"
+
+      - name: Reference
+        run: bash scripts/parity/giab/fetch_grch38_reference.sh
+
+      - name: Tumor and normal slices
+        run: |
+          set -euo pipefail
+          mkdir -p m2
+          slice() {
+            local sample="$1" out="$2" url="${BAM_BASE}/${1}.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam"
+            for try in 1 2 3 4; do
+              [[ "${try}" -ge 3 ]] && url="http://${url#https://}"
+              samtools view -b -X "${url}" "${url}.bai" "${REGION}" -o "${out}" && samtools quickcheck "${out}" && return 0
+              sleep $(( try * 20 ))
+            done
+            return 1
+          }
+          slice HG002 m2/hg002.bam
+          slice HG003 m2/hg003.bam
+          slice HG004 m2/hg004.bam
+          # 10 % of HG003 (by read name, so mates stay together), merged into HG002.
+          samtools view -b -s 7.1 m2/hg003.bam -o m2/hg003.sub.bam
+          samtools merge -f m2/tumor.merged.bam m2/hg002.bam m2/hg003.sub.bam
+          # One read group per BAM: drop the source @RG lines, then set every read's RG.
+          one_rg() {
+            local in="$1" out="$2" name="$3"
+            samtools view -H "${in}" | grep -v '^@RG' > "${in}.hdr"
+            samtools reheader "${in}.hdr" "${in}" > "${in}.norg.bam"
+            samtools addreplacerg -r "ID:${name}" -r "SM:${name}" -r 'PL:ILLUMINA' -r "LB:${name}" \
+              -m overwrite_all -o "${out}" "${in}.norg.bam"
+          }
+          one_rg m2/tumor.merged.bam m2/tumor.bam tumor
+          one_rg m2/hg004.bam m2/normal.bam normal
+          samtools index m2/tumor.bam
+          samtools index m2/normal.bam
+          for b in tumor normal; do echo "${b}: $(samtools view -c m2/${b}.bam) reads"; done
+
+      - name: Java Mutect2 (tumor-normal, tumor-only)
+        run: |
+          set -euo pipefail
+          ref="${PWD}/parity/realworld/assets/GRCh38_no_alt.fa"
+          dj=(docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" "${GATK_DOCKER_IMAGE}" gatk)
+          /usr/bin/time -f "java tumor-normal: %e s, %M KB" "${dj[@]}" Mutect2 -R "${ref}" \
+            -I m2/tumor.bam -I m2/normal.bam -normal normal -L "${REGION}" \
+            -O m2/java.tn.vcf --f1r2-tar-gz m2/java.tn.f1r2.tar.gz --verbosity ERROR
+          /usr/bin/time -f "java tumor-only: %e s, %M KB" "${dj[@]}" Mutect2 -R "${ref}" \
+            -I m2/tumor.bam -L "${REGION}" -O m2/java.to.vcf --verbosity ERROR
+          for m in tn to; do
+            echo "=== ${m}: $(grep -vc '^#' m2/java.${m}.vcf) records"
+            grep -v '^##' "m2/java.${m}.vcf" | awk 'NR<=6' | cut -c1-300
+            cat "m2/java.${m}.vcf.stats"
+          done
+
+      - name: gatk-rs Mutect2 and record diff
+        run: |
+          set -uo pipefail
+          cargo build --release -q -p gatk-cli --bin gatk-rs
+          bin=target/release/gatk-rs
+          if ! "${bin}" Mutect2 --help >/dev/null 2>&1; then
+            echo "gatk-rs has no Mutect2 subcommand yet; Java outputs recorded only."
+            exit 0
+          fi
+          ref="${PWD}/parity/realworld/assets/GRCh38_no_alt.fa"
+          rc=0
+          "${bin}" Mutect2 -R "${ref}" -I m2/tumor.bam -I m2/normal.bam -normal normal -L "${REGION}" -O m2/rust.tn.vcf || rc=1
+          "${bin}" Mutect2 -R "${ref}" -I m2/tumor.bam -L "${REGION}" -O m2/rust.to.vcf || rc=1
+          for m in tn to; do
+            [[ -f "m2/rust.${m}.vcf" ]] || continue
+            echo "=== ${m}"
+            python3 scripts/parity/vcf_record_diff.py "m2/java.${m}.vcf" "m2/rust.${m}.vcf" --examples 6 || rc=1
+          done
+          exit "${rc}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutect2-equivalence-${{ github.run_id }}
+          path: |
+            m2/*.vcf
+            m2/*.stats
+            m2/*.tar.gz
+          retention-days: 30
