@@ -418,56 +418,6 @@ pub struct TrimCalcSnap {
 thread_local! {
     static TRIM_CALC_ON: std::cell::Cell<bool> = std::cell::Cell::new(false);
     static TRIM_CALC_SNAP: std::cell::RefCell<Option<TrimCalcSnap>> = std::cell::RefCell::new(None);
-    static FORENSIC_6R294_PADDED: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
-}
-
-/// One read in native container order. Diagnostic capture only.
-#[derive(Clone, Debug)]
-pub struct Forensic6r307Read {
-    pub qname: String,
-    pub flags: u16,
-    pub start_1based: i64,
-    pub cigar: String,
-    pub reverse: bool,
-    pub mapq: u8,
-    pub mate_tid: i32,
-    pub mate_start_1based: i64,
-    pub tlen: i64,
-}
-
-thread_local! {
-    static FORENSIC_6R307_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static FORENSIC_6R307_STAGES: std::cell::RefCell<Vec<(String, Vec<Forensic6r307Read>)>> =
-        std::cell::RefCell::new(Vec::new());
-}
-
-pub(super) fn note_forensic_6r307_records<R: std::borrow::Borrow<rust_htslib::bam::Record>>(
-    stage: &str,
-    reads: &[R],
-) {
-    if !FORENSIC_6R307_ON.with(|c| c.get()) {
-        return;
-    }
-    let rows = reads
-        .iter()
-        .map(|r| {
-            let r = r.borrow();
-            let cigar = r.cigar().to_string();
-            let mate_start_1based = if r.mpos() < 0 { -1 } else { r.mpos() + 1 };
-            Forensic6r307Read {
-                qname: String::from_utf8_lossy(r.qname()).into_owned(),
-                flags: r.flags(),
-                start_1based: r.pos() + 1,
-                cigar,
-                reverse: r.is_reverse(),
-                mapq: r.mapq(),
-                mate_tid: r.mtid(),
-                mate_start_1based,
-                tlen: r.insert_size(),
-            }
-        })
-        .collect();
-    FORENSIC_6R307_STAGES.with(|s| s.borrow_mut().push((stage.to_string(), rows)));
 }
 
 /// One read at `realignReadsToTheirBestHaplotype` (6R.147/6R.148 TEST-ONLY).

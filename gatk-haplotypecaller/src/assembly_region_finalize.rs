@@ -153,12 +153,6 @@ pub(crate) fn finalize_owned_bam_records(
     out
 }
 
-thread_local! {
-    /// Production default is Java `ReadCoordinateComparator`.
-    /// `false` restores the pre-6R.312 `(tid, pos, qname)` sort.
-    static FORENSIC_6R308_JAVA_ORDER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
 fn java_int_cmp(a: i32, b: i32) -> i32 {
     match a.cmp(&b) {
         std::cmp::Ordering::Less => -1,
@@ -275,17 +269,7 @@ pub fn clip_finalized_reads_in_place(reads: &mut Vec<bam::Record>, region: &Asse
         normalize_record_cigar(original);
         true
     });
-    if FORENSIC_6R308_JAVA_ORDER.with(|c| c.get()) {
-        reads.sort_by(|a, b| java_read_coordinate_compare(a, b).cmp(&0));
-    } else {
-        // Pre-6R.312 counterfactual. Not the production order.
-        reads.sort_by(|a, b| {
-            a.tid()
-                .cmp(&b.tid())
-                .then_with(|| a.pos().cmp(&b.pos()))
-                .then_with(|| a.qname().cmp(b.qname()))
-        });
-    }
+    reads.sort_by(|a, b| java_read_coordinate_compare(a, b).cmp(&0));
     // Java `HaplotypeCallerEngine.callRegion`: remove read stubs after trim
     // (`unclippedReadLength < MINIMUM_READ_LENGTH_AFTER_TRIMMING`) before PairHMM.
     reads.retain(|r| {
