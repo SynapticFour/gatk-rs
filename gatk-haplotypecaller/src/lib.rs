@@ -50,6 +50,8 @@ pub mod haplotype_cigar;
 pub mod hc_genotyping_engine;
 /// Observe-only production HC profiler (`GATK_RS_HC_PROFILE`).
 pub(crate) mod hc_profile;
+pub mod hotspot_exp;
+pub mod hotspot_log;
 pub mod hotspot_log10;
 pub(crate) mod hq_soft_clip;
 pub mod java_math;
