@@ -1,0 +1,119 @@
+# A/B timing of two gatk-rs commits on the same machine and the same BAM slice.
+#
+# Both builds run HaplotypeCaller on one GRCh38 chr20 slice of a GIAB sample, one after the
+# other, and the job reports wall time, peak RSS, the CPU, and whether the two outputs are
+# byte-identical. The reference comes from a finished `giab-genomewide` run.
+name: Perf A/B (HaplotypeCaller)
+
+on:
+  # Also on a push to exp/perf-ab, with the defaults below (AB_* overrides in the env block).
+  push:
+    branches: [exp/perf-ab]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "A finished giab-genomewide run (GRCh38) whose prepare artifact holds the reference"
+        required: true
+      ref_a:
+        description: "Commit or branch A"
+        required: true
+      ref_b:
+        description: "Commit or branch B"
+        required: true
+      sample:
+        description: "HG002 | HG003 | HG004"
+        default: "HG004"
+      region:
+        description: "Interval (GRCh38)"
+        default: "chr20:31000001-32000000"
+      emit:
+        description: "vcf | gvcf"
+        default: "gvcf"
+      threads:
+        description: "RAYON_NUM_THREADS"
+        default: "2"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RUN_ID: ${{ inputs.run_id || '53243729354' }}
+  REF_A: ${{ inputs.ref_a || '6ff63b4' }}
+  REF_B: ${{ inputs.ref_b || '4a07d97' }}
+  SAMPLE: ${{ inputs.sample || 'HG004' }}
+  REGION: ${{ inputs.region || 'chr20:31000001-32000000' }}
+  EMIT: ${{ inputs.emit || 'gvcf' }}
+  THREADS: ${{ inputs.threads || '2' }}
+
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends samtools curl time >/dev/null
+          echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs);" \
+            "avx512f=$(grep -qw avx512f /proc/cpuinfo && echo yes || echo no)" \
+            "fma=$(grep -qw fma /proc/cpuinfo && echo yes || echo no) nproc=$(nproc)"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Reference of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/parity/giab/download_run_artifacts.sh "${RUN_ID}" "giab-prepare-${RUN_ID}"
+
+      - name: Build A and B
+        run: |
+          set -euo pipefail
+          for side in a b; do
+            ref_var="REF_${side^^}"
+            git worktree add "wt_${side}" "${!ref_var}"
+            (cd "wt_${side}" && cargo build --release -q -p gatk-cli --bin gatk-rs)
+            cp "wt_${side}/target/release/gatk-rs" "gatk-rs-${side}"
+            echo "${side}: $(git -C "wt_${side}" log --oneline -1)"
+          done
+
+      - name: Slice the BAM
+        run: |
+          set -euo pipefail
+          url="https://storage.googleapis.com/deepvariant/case-study-testdata/${SAMPLE}.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam"
+          for attempt in 1 2 3 4; do
+            [[ "${attempt}" -ge 3 ]] && url="http://${url#https://}"
+            curl -fsSL --retry 3 -o source.bai "${url}.bai" \
+              && samtools view -b -X "${url}" source.bai "${REGION}" > reads.bam \
+              && samtools quickcheck reads.bam && break
+            [[ "${attempt}" -eq 4 ]] && { echo "::error::could not slice ${REGION}"; exit 1; }
+            sleep $((attempt * 30))
+          done
+          samtools index reads.bam
+          echo "reads: $(samtools view -c reads.bam)"
+
+      - name: Run A and B
+        run: |
+          set -euo pipefail
+          ref="$(ls parity/realworld/assets/GRCh38_no_alt.fa)"
+          mode=()
+          [[ "${EMIT}" == gvcf ]] && mode=(--output-mode GVCF)
+          for side in a b a b; do
+            /usr/bin/time -o time.txt -f "${side}: %e s wall, %M KB peak" env RAYON_NUM_THREADS="${THREADS}" \
+              "./gatk-rs-${side}" HaplotypeCaller -R "${ref}" -I reads.bam -O "out_${side}.vcf" \
+              -L "${REGION}" "${mode[@]}" > "log_${side}.txt" 2>&1
+            cat time.txt
+          done
+          for side in a b; do
+            echo "${side} records: $(grep -vc '^#' "out_${side}.vcf")"
+          done
+          if cmp -s <(grep -v '^##' out_a.vcf) <(grep -v '^##' out_b.vcf); then
+            echo "outputs byte-identical"
+          else
+            echo "outputs differ:"
+            diff <(grep -v '^##' out_a.vcf) <(grep -v '^##' out_b.vcf) | head -n 20 || true
+          fi
