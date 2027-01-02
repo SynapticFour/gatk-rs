@@ -17,7 +17,8 @@ use crate::feature_context::{FeatureContext, FeatureDataSources};
 use crate::genome_loc::GenomePosition;
 use crate::locus_iterator::LocusPileupState;
 use crate::read_binding::{
-    locus_is_strictly_after_closed_interval_1based, record_overlaps_closed_interval_1based,
+    locus_is_strictly_after_closed_interval_1based,
+    record_overlaps_any_sorted_closed_interval_1based,
 };
 #[cfg(any(feature = "dev-dumps", test))]
 use crate::read_binding::{record_alignment_end_1based, record_alignment_start_1based};
@@ -529,9 +530,13 @@ impl AssemblyRegionIterator {
         let finished = locus_spans.is_empty();
         let mut filtered_records = all_records;
         filtered_records.retain(|r| {
-            read_spans.iter().any(|&(rs, re)| {
-                record_overlaps_closed_interval_1based(r, &header, &contig, rs, re, &read_filters)
-            })
+            record_overlaps_any_sorted_closed_interval_1based(
+                r,
+                &header,
+                &contig,
+                &read_spans,
+                &read_filters,
+            )
         });
         let sorted_record_indices = sort_record_indices(&filtered_records);
         // Spans for already-filtered records (geometry only; filter already applied above).
