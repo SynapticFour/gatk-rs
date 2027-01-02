@@ -1,0 +1,211 @@
+# Phase B of docs/VALIDATION_PLAN.md: whole-genome Java vs gatk-rs on Google Cloud Batch.
+#
+# Paid. Nothing is created unless ACTION=submit. Configuration: scripts/parity/gcp/phase_b.conf
+# (a push to phase-b/run runs it; workflow_dispatch inputs override it once this is on main).
+#
+# Cost control:
+# - the job's tasks keep a ledger of their runtime and stop the job before the next task could
+#   pass MAX_USD (scripts/parity/gcp/phase_b_task.sh);
+# - spot VMs, at most PARALLELISM tasks at once; Batch deletes the VMs when the tasks end;
+# - a budget on the project alerts at 50/90/100 % (scripts/parity/gcp/setup_phase_b.sh);
+# - ACTION=cancel deletes the job at any time.
+name: Phase B (Cloud Batch)
+
+on:
+  push:
+    branches: [phase-b/run]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "dry-run | submit | status | finalize | cancel"
+        default: "dry-run"
+      run_name:
+        description: "Run name (empty: from phase_b.conf)"
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: phase-b
+  cancel-in-progress: false
+
+jobs:
+  phase-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      GCP_BUCKET: ${{ vars.GCP_BUCKET }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      REGION: us-central1
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configuration
+        env:
+          IN_ACTION: ${{ inputs.action }}
+          IN_RUN: ${{ inputs.run_name }}
+        run: |
+          set -euo pipefail
+          grep -E '^[A-Z_]+=' scripts/parity/gcp/phase_b.conf >> "${GITHUB_ENV}"
+          [[ -n "${IN_ACTION:-}" ]] && echo "ACTION=${IN_ACTION}" >> "${GITHUB_ENV}"
+          [[ -n "${IN_RUN:-}" ]] && echo "RUN_NAME=${IN_RUN}" >> "${GITHUB_ENV}"
+          grep -E '^[A-Z_]+=' scripts/parity/gcp/phase_b.conf
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Plan tasks and cost
+        if: env.ACTION == 'dry-run' || env.ACTION == 'submit'
+        run: |
+          set -euo pipefail
+          RUN="gs://${GCP_BUCKET}/runs/${RUN_NAME}"
+          if [[ "${ACTION}" == submit ]] && gcloud storage ls "${RUN}/tasks.tsv" >/dev/null 2>&1; then
+            echo "::error::run ${RUN_NAME} exists already; choose a new RUN_NAME"; exit 1
+          fi
+          mkdir -p phaseb
+          if ! gcloud storage ls "gs://${GCP_BUCKET}/ref/GRCh38_no_alt.dict" >/dev/null 2>&1; then
+            bash scripts/parity/giab/fetch_grch38_reference.sh
+            gcloud storage cp parity/realworld/assets/GRCh38_no_alt.fa parity/realworld/assets/GRCh38_no_alt.fa.fai \
+              parity/realworld/assets/GRCh38_no_alt.dict "gs://${GCP_BUCKET}/ref/"
+          fi
+          gcloud storage cp "gs://${GCP_BUCKET}/ref/GRCh38_no_alt.fa.fai" phaseb/ref.fai
+          python3 - <<'PY'
+          import os
+          contigs = os.environ["CONTIGS"]
+          want = [f"chr{i}" for i in range(1, 23)] + ["chrX", "chrY"] if contigs == "all" else contigs.split(",")
+          lengths = dict(l.split("\t")[:2] for l in open("phaseb/ref.fai"))
+          per_task = int(os.environ["WINDOWS_PER_TASK"])
+          max_tasks = int(os.environ["MAX_TASKS"])
+          tasks = []
+          for c in want:
+              n = int(lengths[c])
+              wins = [f"{c}:{s}-{min(s + 999_999, n)}" for s in range(1, n + 1, 1_000_000)]
+              for i in range(0, len(wins), per_task):
+                  tasks.append(wins[i:i + per_task])
+          if max_tasks:
+              tasks = tasks[:max_tasks]
+          with open("phaseb/tasks.tsv", "w") as f:
+              for i, w in enumerate(tasks):
+                  f.write(f"{i}\t{','.join(w)}\n")
+          windows = sum(len(w) for w in tasks)
+          v = int(os.environ["VCPUS"]); p = float(os.environ["USD_PER_VCPU_HOUR"])
+          par = int(os.environ["PARALLELISM"])
+          # chr20 on 4 vCPUs: about 5 min per 1 Mb window per engine.
+          est_h = windows * 10 / 60
+          print(f"tasks={len(tasks)} windows={windows}")
+          print(f"expected: {est_h * v * p:.2f} USD, {est_h / par / 24:.1f} days wall at parallelism {par}")
+          print(f"hard stop inside the job: {os.environ['MAX_USD']} USD")
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"TASK_COUNT={len(tasks)}\n")
+          PY
+
+      - name: Build gatk-rs image and submit the Batch job
+        if: env.ACTION == 'submit'
+        run: |
+          set -euo pipefail
+          RUN="gs://${GCP_BUCKET}/runs/${RUN_NAME}"
+          docker build -q -f Dockerfile -t "gatk-rs:phaseb" .
+          docker save "gatk-rs:phaseb" | gzip > phaseb/gatk-rs-image.tar.gz
+          gcloud storage cp phaseb/gatk-rs-image.tar.gz phaseb/tasks.tsv scripts/parity/gcp/phase_b_task.sh "${RUN}/"
+          git rev-parse HEAD | gcloud storage cp - "${RUN}/commit.txt"
+          bam="https://storage.googleapis.com/deepvariant/case-study-testdata/${SAMPLE}.novaseq.pcr-free.35x.dedup.grch38_no_alt.bam"
+          job="phaseb-$(echo "${RUN_NAME}" | tr -c 'a-z0-9\n' '-' | cut -c1-40)"
+          python3 - "${bam}" > phaseb/job.json <<'PY'
+          import json, os, sys
+          e = os.environ
+          env = {k: e[k] for k in ("SAMPLE", "EMIT", "MAX_USD", "USD_PER_VCPU_HOUR", "VCPUS", "TASK_MAX_HOURS")}
+          env.update(RUN_ID=e["RUN_NAME"], BAM_URL=sys.argv[1])
+          print(json.dumps({
+              "taskGroups": [{
+                  "taskCount": int(e["TASK_COUNT"]),
+                  "parallelism": int(e["PARALLELISM"]),
+                  "taskSpec": {
+                      "runnables": [{"script": {"text": f"bash /mnt/disks/phaseb/runs/{e['RUN_NAME']}/phase_b_task.sh"}}],
+                      "computeResource": {"cpuMilli": int(e["VCPUS"]) * 1000, "memoryMib": 14000},
+                      "maxRetryCount": 3,
+                      "maxRunDuration": f"{int(e['TASK_MAX_HOURS']) * 3600}s",
+                      "volumes": [{"gcs": {"remotePath": e["GCP_BUCKET"]}, "mountPath": "/mnt/disks/phaseb"}],
+                      "environment": {"variables": env},
+                  },
+              }],
+              "allocationPolicy": {
+                  "instances": [{"policy": {
+                      "machineType": e["MACHINE"],
+                      "provisioningModel": "SPOT",
+                      "bootDisk": {"sizeGb": 100, "type": "pd-balanced"},
+                  }}],
+                  "serviceAccount": {"email": e["GCP_SERVICE_ACCOUNT"]},
+                  "location": {"allowedLocations": [f"regions/{e['REGION']}"]},
+              },
+              "logsPolicy": {"destination": "CLOUD_LOGGING"},
+              "labels": {"purpose": "gatk-rs-phase-b"},
+          }, indent=1))
+          PY
+          gcloud batch jobs submit "${job}" --location "${REGION}" --project "${GCP_PROJECT}" --config phaseb/job.json
+          echo "submitted ${job}"
+
+      - name: Status
+        if: env.ACTION == 'status' || env.ACTION == 'submit'
+        run: |
+          set -uo pipefail
+          RUN="gs://${GCP_BUCKET}/runs/${RUN_NAME}"
+          job="phaseb-$(echo "${RUN_NAME}" | tr -c 'a-z0-9\n' '-' | cut -c1-40)"
+          gcloud batch jobs describe "${job}" --location "${REGION}" --project "${GCP_PROJECT}" \
+            --format='yaml(status.state,status.taskGroups,status.runDuration)' || true
+          total=$(gcloud storage cat "${RUN}/tasks.tsv" 2>/dev/null | wc -l)
+          done_n=$(gcloud storage ls "${RUN}/out/*/DONE" 2>/dev/null | wc -l)
+          sec=$(gcloud storage cat "${RUN}/ledger/*.sec" 2>/dev/null | awk '{s += $1} END {print s + 0}')
+          echo "tasks done: ${done_n}/${total}"
+          awk -v s="${sec}" -v v="${VCPUS}" -v p="${USD_PER_VCPU_HOUR}" \
+            'BEGIN {printf "task time so far: %.1f h, cost at the conservative rate: %.2f USD\n", s / 3600, s / 3600 * v * p}'
+          gcloud storage cat "${RUN}/STOP" 2>/dev/null && echo "(run stopped by the cost cap)" || true
+
+      - name: Finalize (compare Java and gatk-rs)
+        if: env.ACTION == 'finalize'
+        run: |
+          set -euo pipefail
+          RUN="gs://${GCP_BUCKET}/runs/${RUN_NAME}"
+          mkdir -p phaseb
+          gcloud storage cp "${RUN}/tasks.tsv" phaseb/
+          gcloud storage cp -r "${RUN}/out" phaseb/
+          python3 - <<'PY'
+          import glob, gzip, os
+          ext = "g.vcf" if os.environ["EMIT"] == "gvcf" else "vcf"
+          tasks = [l.rstrip("\n").split("\t") for l in open("phaseb/tasks.tsv")]
+          missing = 0
+          for eng in ("java", "rust"):
+              with open(f"phaseb/{eng}.{ext}", "w") as out:
+                  header = False
+                  for i, wins in tasks:
+                      for w in wins.split(","):
+                          name = w.replace(":", "_").replace("-", "_")
+                          f = f"phaseb/out/task_{int(i):04d}/{eng}.{name}.{ext}.gz"
+                          if not os.path.exists(f):
+                              missing += 1
+                              continue
+                          for line in gzip.open(f, "rt"):
+                              if line.startswith("#"):
+                                  if not header:
+                                      out.write(line)
+                              else:
+                                  out.write(line)
+                          header = True
+          print(f"missing window files: {missing}")
+          PY
+          python3 scripts/parity/vcf_record_diff.py "phaseb/java.${EMIT/gvcf/g.vcf}" "phaseb/rust.${EMIT/gvcf/g.vcf}" \
+            --examples 8 --json phaseb/record_diff.json | tee phaseb/record_diff.txt
+          cat phaseb/out/task_*/cpu.txt | sort | uniq -c
+          gcloud storage cp phaseb/record_diff.json phaseb/record_diff.txt "${RUN}/"
+
+      - name: Cancel
+        if: env.ACTION == 'cancel'
+        run: |
+          job="phaseb-$(echo "${RUN_NAME}" | tr -c 'a-z0-9\n' '-' | cut -c1-40)"
+          gcloud batch jobs delete "${job}" --location "${REGION}" --project "${GCP_PROJECT}" --quiet
