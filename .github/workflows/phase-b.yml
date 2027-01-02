@@ -155,7 +155,7 @@ jobs:
       - name: Status
         if: env.ACTION == 'status' || env.ACTION == 'submit'
         run: |
-          set -uo pipefail
+          set +e -u
           RUN="gs://${GCP_BUCKET}/runs/${RUN_NAME}"
           job="phaseb-$(echo "${RUN_NAME}" | tr -c 'a-z0-9\n' '-' | cut -c1-40)"
           gcloud batch jobs describe "${job}" --location "${REGION}" --project "${GCP_PROJECT}" \
