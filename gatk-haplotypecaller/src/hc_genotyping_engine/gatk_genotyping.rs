@@ -124,9 +124,118 @@ fn non_ref_likelihood_considering(row: &[f64], non_ref: usize, consider: &[bool]
     }
 }
 
+/// `GenotypingEngine.upstreamDeletionsLoc`: (contig, start, end) of deletions already called.
+pub(crate) type UpstreamDeletions = Vec<(String, u64, u64)>;
+
+/// One access of a region's genotyping to [`UpstreamDeletions`], in call order.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum UpstreamOp {
+    /// `isVcCoveredByDeletion` at `loc` and the answer this run got.
+    Covered {
+        contig: String,
+        loc: u64,
+        answer: bool,
+    },
+    /// `recordDeletions`: drop entries of other contigs or ending before `loc`.
+    Retain { contig: String, loc: u64 },
+    /// `recordDeletions`: add a deletion.
+    Push((String, u64, u64)),
+}
+
 thread_local! {
-    /// `GenotypingEngine.upstreamDeletionsLoc`: engine-lifetime state (contig, start, end).
-    static UPSTREAM_DELETIONS: RefCell<Vec<(String, u64, u64)>> = const { RefCell::new(Vec::new()) };
+    /// The state this thread's current genotyping sees. Java keeps one per engine and visits the
+    /// regions in order; gatk-rs genotypes regions in parallel, so each region runs in
+    /// [`with_upstream_deletions`] with an explicit start state and logs what it did.
+    static UPSTREAM_DELETIONS: RefCell<UpstreamDeletions> = const { RefCell::new(Vec::new()) };
+    static UPSTREAM_LOG: RefCell<Option<Vec<UpstreamOp>>> = const { RefCell::new(None) };
+}
+
+fn upstream_log(op: impl FnOnce() -> UpstreamOp) {
+    UPSTREAM_LOG.with(|l| {
+        if let Some(log) = l.borrow_mut().as_mut() {
+            log.push(op());
+        }
+    });
+}
+
+/// Run `f` (one region's calling) with `start` as the upstream-deletion state. Returns `f`'s
+/// result and the region's [`UpstreamOp`] log. The thread's previous state is restored, so a
+/// region that rayon runs on this thread while `f` waits keeps its own state.
+pub(crate) fn with_upstream_deletions<T>(
+    start: UpstreamDeletions,
+    f: impl FnOnce() -> T,
+) -> (T, Vec<UpstreamOp>) {
+    let prev_state = UPSTREAM_DELETIONS.with(|u| std::mem::replace(&mut *u.borrow_mut(), start));
+    let prev_log = UPSTREAM_LOG.with(|l| l.borrow_mut().replace(Vec::new()));
+    let out = f();
+    let log = UPSTREAM_LOG.with(|l| std::mem::replace(&mut *l.borrow_mut(), prev_log));
+    UPSTREAM_DELETIONS.with(|u| *u.borrow_mut() = prev_state);
+    (out, log.unwrap_or_default())
+}
+
+fn covered_by(state: &UpstreamDeletions, contig: &str, loc: u64) -> bool {
+    state
+        .iter()
+        .any(|(c, s, e)| c == contig && *s < loc && loc <= *e)
+}
+
+fn retain_upstream(state: &mut UpstreamDeletions, contig: &str, loc: u64) {
+    state.retain(|(c, _, e)| c == contig && *e >= loc);
+}
+
+/// `isVcCoveredByDeletion` at `loc` on the current state; logged when `logged` (a `*` allele
+/// will read the answer).
+pub(crate) fn upstream_covered(contig: &str, loc: u64, logged: bool) -> bool {
+    let answer = UPSTREAM_DELETIONS.with(|u| covered_by(&u.borrow(), contig, loc));
+    if logged {
+        upstream_log(|| UpstreamOp::Covered {
+            contig: contig.to_string(),
+            loc,
+            answer,
+        });
+    }
+    answer
+}
+
+/// `recordDeletions` at `loc`: drop stale entries, then add `(contig, loc, end)` per end.
+pub(crate) fn upstream_record(contig: &str, loc: u64, ends: impl IntoIterator<Item = u64>) {
+    UPSTREAM_DELETIONS.with(|u| {
+        let mut u = u.borrow_mut();
+        retain_upstream(&mut u, contig, loc);
+        upstream_log(|| UpstreamOp::Retain {
+            contig: contig.to_string(),
+            loc,
+        });
+        for end in ends {
+            let d = (contig.to_string(), loc, end);
+            upstream_log(|| UpstreamOp::Push(d.clone()));
+            u.push(d);
+        }
+    });
+}
+
+/// Apply a region's log to `state`, the real state before that region. False when a query
+/// would have been answered differently: the region must then be called again from `state`
+/// (which is left as it was before the mismatching query).
+pub(crate) fn replay_upstream(state: &mut UpstreamDeletions, ops: &[UpstreamOp]) -> bool {
+    let mut next = state.clone();
+    for op in ops {
+        match op {
+            UpstreamOp::Covered {
+                contig,
+                loc,
+                answer,
+            } => {
+                if covered_by(&next, contig, *loc) != *answer {
+                    return false;
+                }
+            }
+            UpstreamOp::Retain { contig, loc } => retain_upstream(&mut next, contig, *loc),
+            UpstreamOp::Push(d) => next.push(d.clone()),
+        }
+    }
+    *state = next;
+    true
 }
 
 // ---------------------------------------------------------------- MathUtils
@@ -868,11 +977,12 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
             af.mle_counts[a] = af_reduced.mle_counts[k];
             af.log10_p_absent[a] = af_reduced.log10_p_absent[k];
         }
-        let covered_by_del = UPSTREAM_DELETIONS.with(|u| {
-            u.borrow()
-                .iter()
-                .any(|(c, s, e)| c == input.contig && *s < loc && loc <= *e)
-        });
+        // Only a `*` allele reads the answer.
+        let covered_by_del = upstream_covered(
+            input.contig,
+            loc,
+            merged_alleles.iter().any(|a| a == SPAN_DEL),
+        );
         // GVCF: `standardConfidenceForCalling = -0.0`.
         let stand_call_conf = if erc { -0.0 } else { stand_call_conf };
         let threshold = -stand_call_conf / 10.0; // QualityUtils.qualToErrorProbLog10
@@ -910,21 +1020,18 @@ pub fn assign_genotype_likelihoods_gatk(input: &GatkGenotypingInput<'_>) -> Vec<
         let out_alleles: Vec<String> = out_idx.iter().map(|&i| merged_alleles[i].clone()).collect();
 
         // recordDeletions
-        UPSTREAM_DELETIONS.with(|u| {
-            let mut u = u.borrow_mut();
-            u.retain(|(c, _, e)| c == input.contig && *e >= loc);
+        {
             let ref_len = merged.ref_allele().len();
             // Symbolic `<NON_REF>` has length 0, so Java records it as a deletion too.
-            for a in &out_alleles {
-                if ref_len > allele_length(a) {
-                    u.push((
-                        input.contig.to_string(),
-                        loc,
-                        loc + (ref_len - allele_length(a)) as u64,
-                    ));
-                }
-            }
-        });
+            upstream_record(
+                input.contig,
+                loc,
+                out_alleles
+                    .iter()
+                    .filter(|a| ref_len > allele_length(a))
+                    .map(|a| loc + (ref_len - allele_length(a)) as u64),
+            );
+        }
 
         // subsetAlleles + makeGenotypeCall (USE_PLS_TO_ASSIGN)
         let out_gts = diploid_genotypes(out_idx.len());
