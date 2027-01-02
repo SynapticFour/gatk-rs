@@ -71,6 +71,7 @@ jobs:
           fi
           mkdir -p phaseb
           if ! gcloud storage ls "gs://${GCP_BUCKET}/ref/GRCh38_no_alt.dict" >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends samtools >/dev/null
             bash scripts/parity/giab/fetch_grch38_reference.sh
             gcloud storage cp parity/realworld/assets/GRCh38_no_alt.fa parity/realworld/assets/GRCh38_no_alt.fa.fai \
               parity/realworld/assets/GRCh38_no_alt.dict "gs://${GCP_BUCKET}/ref/"
