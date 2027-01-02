@@ -54,6 +54,7 @@ trait Num:
 }
 
 impl Num for f32 {
+    #[inline(always)]
     fn mul_add(self, a: Self, b: Self) -> Self {
         f32::mul_add(self, a, b)
     }
@@ -81,6 +82,7 @@ impl Num for f32 {
 }
 
 impl Num for f64 {
+    #[inline(always)]
     fn mul_add(self, a: Self, b: Self) -> Self {
         f64::mul_add(self, a, b)
     }
@@ -206,6 +208,7 @@ fn base_code(b: u8) -> u8 {
 }
 
 /// `compute_full_prob_*` for one read/haplotype pair: the linear (scaled) sum.
+#[inline(always)]
 fn compute_full_prob<T: Num, const FUSED: bool>(
     ctx: &Context<T>,
     read: &[u8],
@@ -276,6 +279,47 @@ fn compute_full_prob<T: Num, const FUSED: bool>(
         sum_x = sum_x + x_prev[col];
     }
     sum_m + sum_x
+}
+
+/// [`compute_full_prob`] in double with fused cells, compiled with FMA: each `mul_add` is one
+/// `vfmadd` instead of a call to libm's `fma`. Both round once, so the results are the same
+/// bits; only the speed differs (the double retry of reads whose float result underflows).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "fma")]
+unsafe fn compute_full_prob_f64_fused_fma(
+    ctx: &Context<f64>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    hap: &[u8],
+) -> f64 {
+    compute_full_prob::<f64, true>(ctx, read, quals, ins, del, gcp, hap)
+}
+
+/// The double retry with GKL's cell arithmetic for this CPU (fused on AVX-512).
+fn compute_full_prob_f64(
+    ctx: &Context<f64>,
+    read: &[u8],
+    quals: &[u8],
+    ins: &[u8],
+    del: &[u8],
+    gcp: &[u8],
+    hap: &[u8],
+) -> f64 {
+    if gkl_avx512() {
+        #[cfg(target_arch = "x86_64")]
+        {
+            // SAFETY: `gkl_avx512` checked FMA.
+            return unsafe {
+                compute_full_prob_f64_fused_fma(ctx, read, quals, ins, del, gcp, hap)
+            };
+        }
+        #[allow(unreachable_code)]
+        return compute_full_prob::<f64, true>(ctx, read, quals, ins, del, gcp, hap);
+    }
+    compute_full_prob::<f64, false>(ctx, read, quals, ins, del, gcp, hap)
 }
 
 const LANES: usize = 8;
@@ -629,12 +673,7 @@ pub fn score_haps_gkl(
             let rf = float_results[h];
             if rf < MIN_ACCEPTED {
                 let dctx = double_context();
-                let full = if gkl_avx512() {
-                    compute_full_prob::<f64, true>
-                } else {
-                    compute_full_prob::<f64, false>
-                };
-                let rd = full(
+                let rd = compute_full_prob_f64(
                     dctx,
                     read_bases,
                     read_quals,
@@ -654,6 +693,54 @@ pub fn score_haps_gkl(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The FMA-compiled double kernel returns the same bits as the portable `mul_add` one.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn fused_double_kernel_with_fma_matches_portable_bits() {
+        if !is_x86_feature_detected!("fma") {
+            return;
+        }
+        let ctx = double_context();
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let bases = b"ACGTN";
+        let mut fast_total = std::time::Duration::ZERO;
+        let mut slow_total = std::time::Duration::ZERO;
+        for _ in 0..200 {
+            let rl = 20 + (next() % 130) as usize;
+            let hl = 20 + (next() % 300) as usize;
+            let read: Vec<u8> = (0..rl).map(|_| bases[(next() % 4) as usize]).collect();
+            let mut hap: Vec<u8> = (0..hl).map(|_| bases[(next() % 5) as usize]).collect();
+            // Reuse part of the read so some alignments are good.
+            let off = (next() as usize) % hl.saturating_sub(rl).max(1);
+            for (k, &b) in read.iter().enumerate() {
+                if off + k < hl && next() % 5 != 0 {
+                    hap[off + k] = b;
+                }
+            }
+            let quals: Vec<u8> = (0..rl).map(|_| 2 + (next() % 40) as u8).collect();
+            let ins: Vec<u8> = (0..rl).map(|_| 30 + (next() % 20) as u8).collect();
+            let del: Vec<u8> = (0..rl).map(|_| 30 + (next() % 20) as u8).collect();
+            let gcp = vec![10u8; rl];
+            let t0 = std::time::Instant::now();
+            let slow = compute_full_prob::<f64, true>(ctx, &read, &quals, &ins, &del, &gcp, &hap);
+            slow_total += t0.elapsed();
+            let t1 = std::time::Instant::now();
+            // SAFETY: FMA checked above.
+            let fast = unsafe {
+                compute_full_prob_f64_fused_fma(ctx, &read, &quals, &ins, &del, &gcp, &hap)
+            };
+            fast_total += t1.elapsed();
+            assert_eq!(slow.to_bits(), fast.to_bits(), "read {rl} hap {hl}");
+        }
+        eprintln!("fused double: portable {slow_total:?}, fma {fast_total:?}");
+    }
 
     #[test]
     fn identical_alignments_tie_exactly_in_float() {
