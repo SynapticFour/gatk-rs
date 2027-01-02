@@ -39,8 +39,8 @@ permissions:
 
 env:
   RUN_ID: ${{ inputs.run_id || '53243729354' }}
-  REF_A: ${{ inputs.ref_a || '6ff63b4' }}
-  REF_B: ${{ inputs.ref_b || '4a07d97' }}
+  REF_A: ${{ inputs.ref_a || '4a07d97' }}
+  REF_B: ${{ inputs.ref_b || '0a17172' }}
   SAMPLE: ${{ inputs.sample || 'HG004' }}
   REGION: ${{ inputs.region || 'chr20:31000001-32000000' }}
   EMIT: ${{ inputs.emit || 'gvcf' }}
