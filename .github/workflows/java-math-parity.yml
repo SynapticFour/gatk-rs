@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - "gatk-haplotypecaller/src/hotspot_*.rs"
+      - "gatk-haplotypecaller/src/commons_math.rs"
       - "scripts/parity/java/JavaMathFixture.java"
       - ".github/workflows/java-math-parity.yml"
   workflow_dispatch:
@@ -26,10 +27,10 @@ jobs:
       - name: Java fixture (GATK 4.4.0.0 JVM)
         run: |
           docker run --rm -v "$PWD:/w" -w /w broadinstitute/gatk:4.4.0.0 \
-            bash -c 'java -version 2>&1; java scripts/parity/java/JavaMathFixture.java /w/java-math.txt 1000000'
+            bash -c 'java -version 2>&1; java -cp /gatk/gatk-package-4.4.0.0-local.jar scripts/parity/java/JavaMathFixture.java /w/java-math.txt 1000000'
           wc -l java-math.txt
       - uses: dtolnay/rust-toolchain@stable
       - name: Compare
         env:
           GATK_RS_JAVA_MATH_FIXTURE: ${{ github.workspace }}/java-math.txt
-        run: cargo test --release -p gatk-haplotypecaller --lib -- --ignored hotspot_log::tests::matches_hotspot_fixture hotspot_exp::tests::matches_hotspot_fixture
+        run: cargo test --release -p gatk-haplotypecaller --lib -- --ignored hotspot_log::tests::matches_hotspot_fixture hotspot_exp::tests::matches_hotspot_fixture commons_math::tests::matches_commons_math_fixture

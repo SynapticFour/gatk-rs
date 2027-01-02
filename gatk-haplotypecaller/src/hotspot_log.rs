@@ -23,7 +23,9 @@ pub fn hotspot_log(x: f64) -> f64 {
 }
 
 /// `0 * inf` (`L_2TAG_PACKET_6_0_2`) on x86: the default quiet NaN has the sign bit set.
-const X86_DEFAULT_NAN: f64 = f64::from_bits(0xfff8_0000_0000_0000);
+fn x86_default_nan() -> f64 {
+    f64::from_bits(0xfff8_0000_0000_0000)
+}
 
 /// `L_2TAG_PACKET_0_0_2` onward for the inputs the main path does not take.
 fn special(x: f64, bits: u64, hw: u32) -> f64 {
@@ -39,12 +41,12 @@ fn special(x: f64, bits: u64, hw: u32) -> f64 {
             if ecx > 0xffe0_0000 || lo > 0 {
                 return x + x;
             }
-            return X86_DEFAULT_NAN; // -inf
+            return x86_default_nan(); // -inf
         }
         if (lo | ecx) == 0 {
             return f64::NEG_INFINITY; // -0
         }
-        return X86_DEFAULT_NAN;
+        return x86_default_nan();
     }
     if hw >= 16 {
         // Exponent field all ones (hw in [32752, 32768)): +inf, or NaN: `addsd(xmm0, xmm0)`.

@@ -1,11 +1,15 @@
 import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.util.SplittableRandom;
+import org.apache.commons.math3.special.Gamma;
+import org.apache.commons.math3.util.FastMath;
 
 /**
  * Writes `log <x> <Math.log(x)>` and `exp <x> <Math.exp(x)>` lines (raw bits, hex) for the
  * gatk-rs HotSpot libm ports (gatk-haplotypecaller/src/hotspot_log.rs, hotspot_exp.rs).
- * Run on the JVM GATK 4.4.0.0 ships with: `java JavaMathFixture.java out.txt [n]`.
+ * Also Commons Math 3.5 (FastMath, Gamma) as GATK bundles it, for commons_math.rs.
+ * Run on the JVM GATK 4.4.0.0 ships with:
+ * `java -cp gatk-package-4.4.0.0-local.jar JavaMathFixture.java out.txt [n]`.
  */
 public class JavaMathFixture {
     public static void main(String[] args) throws Exception {
@@ -26,6 +30,14 @@ public class JavaMathFixture {
             for (double v : edges) {
                 line(w, "log", v, Math.log(v));
                 line(w, "exp", v, Math.exp(v));
+                line(w, "fmlog", v, FastMath.log(v));
+                line(w, "fmexp", v, FastMath.exp(v));
+                line(w, "fmlog1p", v, FastMath.log1p(v));
+                line(w, "lgamma", v, Gamma.logGamma(v));
+                if (v > 0 && v < 1e300) {
+                    line(w, "digamma", v, Gamma.digamma(v));
+                    line(w, "trigamma", v, Gamma.trigamma(v));
+                }
             }
             for (int i = 0; i < n; i++) {
                 // log: uniform bits over positive finite doubles, probabilities, and values near 1.
@@ -42,6 +54,28 @@ public class JavaMathFixture {
                 line(w, "exp", e, Math.exp(e));
                 line(w, "exp", l, Math.exp(l));
                 line(w, "exp", s, Math.exp(s));
+                // Commons Math: the same log/exp inputs, and Gamma over the ranges Mutect2 uses
+                // (Dirichlet pseudocounts, read counts) plus the whole positive range.
+                line(w, "fmlog", a, FastMath.log(a));
+                line(w, "fmlog", p, FastMath.log(p));
+                line(w, "fmlog", c, FastMath.log(c));
+                line(w, "fmexp", e, FastMath.exp(e));
+                line(w, "fmexp", l, FastMath.exp(l));
+                line(w, "fmexp", s, FastMath.exp(s));
+                double m = c - 1.0;
+                line(w, "fmlog1p", m, FastMath.log1p(m));
+                line(w, "fmlog1p", s, FastMath.log1p(s));
+                line(w, "fmlog1p", p - 0.5, FastMath.log1p(p - 0.5));
+                if (i % 4 == 0) {
+                    double g = Math.pow(10, rng.nextDouble() * 12 - 6);
+                    double k = rng.nextInt(0, 2000) + rng.nextInt(0, 4) * 0.5;
+                    double u = Math.abs(a) < 1e300 ? a : 1e300;
+                    for (double v : new double[] {g, k, u}) {
+                        line(w, "lgamma", v, Gamma.logGamma(v));
+                        line(w, "digamma", v, Gamma.digamma(v));
+                        line(w, "trigamma", v, Gamma.trigamma(v));
+                    }
+                }
             }
         }
         System.err.println("sink " + sink + " cpu " + System.getProperty("os.arch"));
