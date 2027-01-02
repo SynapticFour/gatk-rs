@@ -231,15 +231,13 @@ pub fn apply_filters_to_record(rec: &VcfRecord, filters: &[FilterSpec]) -> GatkR
     for spec in filters {
         let parsed = parse_filter_expression(&spec.expression)?;
         if expression_fails(rec, &parsed) {
-            // CLONE: needed because owned element into collection.
-            failed.push(spec.name.clone());
+            failed.push(spec.name.as_str());
         }
     }
-    if failed.is_empty() {
-        Ok(vec!["PASS".to_string()])
-    } else {
-        Ok(failed)
-    }
+    Ok(filter_column(&rec.filter, &failed)
+        .split(';')
+        .map(str::to_string)
+        .collect())
 }
 
 /// Soft-filter all records in memory.
@@ -255,16 +253,14 @@ pub fn filter_records(records: &[VcfRecord], filters: &[FilterSpec]) -> GatkResu
         let mut failed = Vec::new();
         for (name, expr) in &parsed {
             if expression_fails(rec, expr) {
-                // CLONE: needed because owned element into collection.
-                failed.push(name.clone());
+                failed.push(name.as_str());
             }
         }
         let mut cloned = rec.clone();
-        cloned.filter = if failed.is_empty() {
-            vec!["PASS".to_string()]
-        } else {
-            failed
-        };
+        cloned.filter = filter_column(&rec.filter, &failed)
+            .split(';')
+            .map(str::to_string)
+            .collect();
         out.push(cloned);
     }
     Ok(out)
@@ -310,19 +306,52 @@ pub fn run_variant_filtration(args: &VariantFiltrationArgs) -> GatkResult<()> {
         let mut failed = Vec::new();
         for (name, expr) in &parsed {
             if expression_fails(&rec, expr) {
-                failed.push(name.clone());
+                failed.push(name.as_str());
             }
         }
-        let mut cloned = rec;
-        cloned.filter = if failed.is_empty() {
-            vec!["PASS".to_string()]
-        } else {
-            failed
-        };
-        writer.write_record(&cloned)?;
+        // Only FILTER changes; the rest of the record is written back as read.
+        let line = replace_filter_column(reader.last_record_line(), &rec.filter, &failed)?;
+        writer.write_raw_line(&line)?;
     }
     let _ = args.reference.as_ref(); // accepted for CLI familiarity
     Ok(())
+}
+
+/// GATK `VariantFiltration.filter`: the record's own filters plus every failing name
+/// (`new LinkedHashSet<>(vc.getFilters())`), `PASS` when that set is empty
+/// (`passFilters()`). htsjdk's `VCFEncoder` writes the names sorted (`ParsingUtils.sortList`).
+pub fn filter_column(existing: &[String], failed: &[&str]) -> String {
+    let mut names: Vec<&str> = existing
+        .iter()
+        .map(String::as_str)
+        .filter(|f| *f != "PASS" && *f != ".")
+        .chain(failed.iter().copied())
+        .collect();
+    // Java `String.compareTo` order equals byte order for these ASCII names.
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() {
+        "PASS".to_string()
+    } else {
+        names.join(";")
+    }
+}
+
+/// `line` with its FILTER column (the 7th) set by [`filter_column`]. The other columns stay as
+/// read: htsjdk writes INFO values back as the strings it parsed and genotypes it never decoded
+/// as they were, so a hard filter changes nothing else.
+pub fn replace_filter_column(
+    line: &str,
+    existing: &[String],
+    failed: &[&str],
+) -> GatkResult<String> {
+    let mut cols: Vec<&str> = line.splitn(8, '\t').collect();
+    if cols.len() < 8 {
+        return Err(GatkError::generic("VCF record must have at least 8 fields"));
+    }
+    let filter = filter_column(existing, failed);
+    cols[6] = &filter;
+    Ok(cols.join("\t"))
 }
 
 /// Convenience: write filtered VCF using a preset.
@@ -356,6 +385,34 @@ pub fn run_variant_filtration_preset(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// Java keeps a record's own filters, adds the failing names, and htsjdk writes them sorted.
+    #[test]
+    fn filter_column_keeps_existing_filters_and_sorts_like_htsjdk() {
+        let none: Vec<String> = vec![];
+        assert_eq!(filter_column(&none, &[]), "PASS");
+        assert_eq!(filter_column(&["PASS".to_string()], &[]), "PASS");
+        assert_eq!(filter_column(&none, &["SOR3", "MQ40"]), "MQ40;SOR3");
+        assert_eq!(
+            filter_column(&none, &["QD2", "SOR3", "FS60"]),
+            "FS60;QD2;SOR3"
+        );
+        assert_eq!(filter_column(&["LowQual".to_string()], &[]), "LowQual");
+        assert_eq!(
+            filter_column(&["LowQual".to_string()], &["QD2"]),
+            "LowQual;QD2"
+        );
+        assert_eq!(filter_column(&["QD2".to_string()], &["QD2"]), "QD2");
+    }
+
+    /// Only the FILTER column changes: INFO text (`1.70`, `-4.680e-01`) and genotypes (`./.`,
+    /// trimmed trailing fields) stay exactly as read.
+    #[test]
+    fn replace_filter_column_keeps_the_rest_of_the_line() {
+        let line = "chr20\t407964\t.\tCG\tC\t1766.82\t.\tAC=4;BaseQRankSum=1.70;ReadPosRankSum=-4.680e-01\tGT:AD:PL:PS\t./.\t1/1:0,22:949,66,0";
+        let out = replace_filter_column(line, &[], &["SOR3"]).unwrap();
+        assert_eq!(out, line.replacen("\t.\tAC=4", "\tSOR3\tAC=4", 1));
+    }
     use crate::io::vcf::{Genotype, SampleData};
 
     fn rec_with(info: Vec<InfoValue>, qual: Option<f64>) -> VcfRecord {
@@ -514,7 +571,8 @@ mod tests {
             },
         ];
         let names = apply_filters_to_record(&rec, &filters).unwrap();
-        assert_eq!(names, vec!["QD2", "FS60"]);
+        // Sorted as htsjdk writes them, not in expression order.
+        assert_eq!(names, vec!["FS60", "QD2"]);
     }
 
     #[test]
