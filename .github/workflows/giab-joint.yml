@@ -106,6 +106,19 @@ jobs:
             "${dj[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${ALL_SITES_INTERVALS}" --include-non-variant-sites -O joint/allsites.java.vcf --verbosity ERROR
             ( ulimit -v 16777216; "${rs[@]}" GenotypeGVCFs -R "${ref}" -V joint/combined.java.g.vcf -L "${ALL_SITES_INTERVALS}" --include-non-variant-sites -O joint/allsites.rust_on_java.vcf ) || echo "::warning::gatk-rs GenotypeGVCFs --include-non-variant-sites failed (see above)"
           fi
+          # Hard filters (GATK Best Practices SNP and indel thresholds, one set for all records)
+          # on Java's joint calls: real trio sites instead of the synthetic boundary fixture.
+          vf=(--filter-expression "QD < 2.0" --filter-name QD2
+              --filter-expression "QUAL < 30.0" --filter-name QUAL30
+              --filter-expression "SOR > 3.0" --filter-name SOR3
+              --filter-expression "FS > 60.0" --filter-name FS60
+              --filter-expression "FS > 200.0" --filter-name FS200
+              --filter-expression "MQ < 40.0" --filter-name MQ40
+              --filter-expression "MQRankSum < -12.5" --filter-name MQRankSum-12.5
+              --filter-expression "ReadPosRankSum < -8.0" --filter-name ReadPosRankSum-8
+              --filter-expression "ReadPosRankSum < -20.0" --filter-name ReadPosRankSum-20)
+          "${dj[@]}" VariantFiltration -R "${ref}" -V joint/joint.java.vcf -O joint/filtered.java.vcf "${vf[@]}" --verbosity ERROR
+          ( ulimit -v 16777216; "${rs[@]}" VariantFiltration -R "${ref}" -V joint/joint.java.vcf -O joint/filtered.rust_on_java.vcf "${vf[@]}" ) || echo "::warning::gatk-rs VariantFiltration failed (see above)"
 
       - name: Compare
         run: |
@@ -116,6 +129,7 @@ jobs:
           for pair in "combined.java.g.vcf combined.rust_on_java.g.vcf CombineGVCFs-on-Java-gVCFs gate" \
                       "joint.java.vcf joint.rust_on_java.vcf GenotypeGVCFs-on-Java-combined gate" \
                       "allsites.java.vcf allsites.rust_on_java.vcf GenotypeGVCFs-all-sites-on-Java-combined gate" \
+                      "filtered.java.vcf filtered.rust_on_java.vcf VariantFiltration-on-Java-joint gate" \
                       "combined.java.g.vcf combined.rust.g.vcf CombineGVCFs-end-to-end report" \
                       "joint.java.vcf joint.rust.vcf GenotypeGVCFs-end-to-end report"; do
             set -- ${pair}
