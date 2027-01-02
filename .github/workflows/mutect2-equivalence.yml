@@ -91,7 +91,7 @@ jobs:
             -I m2/tumor.bam -L "${REGION}" -O m2/java.to.vcf --verbosity ERROR
           for m in tn to; do
             echo "=== ${m}: $(grep -vc '^#' m2/java.${m}.vcf) records"
-            grep -v '^##' "m2/java.${m}.vcf" | head -n 6 | cut -c1-300
+            grep -v '^##' "m2/java.${m}.vcf" | awk 'NR<=6' | cut -c1-300
             cat "m2/java.${m}.vcf.stats"
           done
 
