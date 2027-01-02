@@ -137,13 +137,12 @@ impl LocusPileupState {
                 rn == contig && reference_span0(rec, header, filters).is_some()
             })
             .collect();
-        sorted_indices.sort_by(|&a, &b| {
-            let ra = records[a].borrow();
-            let rb = records[b].borrow();
-            ra.pos()
-                .cmp(&rb.pos())
-                .then_with(|| ra.qname().cmp(rb.qname()))
-        });
+        // GATK `LocusIteratorByState` takes the coordinate-sorted read stream as it comes:
+        // reads with the same start stay in stream (file) order. The stable sort keeps that
+        // order. The pileup order matters: `MathUtils.RunningAverage` of the HQ soft clips
+        // in `isActive` rounds differently in another order (HG004 chr20:29878060:
+        // 6.000000000000001 in Java, 6.0 with a qname tie-break).
+        sorted_indices.sort_by_key(|&i| records[i].borrow().pos());
         let mut ref_end0 = vec![-1i64; records.len()];
         for &i in &sorted_indices {
             if let Some((_, r1)) = reference_span0(records[i].borrow(), header, filters) {
