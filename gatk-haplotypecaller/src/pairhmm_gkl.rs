@@ -628,8 +628,65 @@ fn float_lanes(
     compute_full_prob_f32_lanes(ctx, read, quals, ins, del, gcp, haps)
 }
 
-/// `computeLikelihoodsNative` for one read: log10 likelihood per haplotype.
+/// GKL's `initNative` runs the PairHMM with flush-to-zero on (`_MM_SET_FLUSH_ZERO_MODE(
+/// _MM_FLUSH_ZERO_ON)`; denormals-are-zero stays off): a subnormal result becomes 0. This guard
+/// sets MXCSR.FTZ for the kernel and restores the previous MXCSR when dropped, so the rest of
+/// gatk-rs keeps IEEE gradual underflow. Besides matching Java, it avoids the microcode assist
+/// Intel CPUs take for every subnormal result (reads whose likelihoods underflow).
+#[cfg(target_arch = "x86_64")]
+struct FlushToZero {
+    saved: u32,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl FlushToZero {
+    const FTZ: u32 = 1 << 15;
+
+    fn on() -> Self {
+        let mut saved: u32 = 0;
+        // SAFETY: `stmxcsr` / `ldmxcsr` read and write this thread's SSE control register; x86-64
+        // always has SSE, and only the FTZ bit is changed.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]", in(reg) &mut saved, options(nostack, preserves_flags));
+            let with_ftz = saved | Self::FTZ;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &with_ftz, options(nostack, readonly, preserves_flags));
+        }
+        Self { saved }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Drop for FlushToZero {
+    fn drop(&mut self) {
+        // SAFETY: restores the value read in `on` on the same thread.
+        unsafe {
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &self.saved, options(nostack, readonly, preserves_flags));
+        }
+    }
+}
+
+/// `computeLikelihoodsNative` for one read: log10 likelihood per haplotype, with GKL's FTZ.
 pub fn score_haps_gkl(
+    read_bases: &[u8],
+    read_quals: &[u8],
+    haplotypes: &[&[u8]],
+    insertion_gop: &[u8],
+    deletion_gop: &[u8],
+    overall_gcp: &[u8],
+) -> Vec<f64> {
+    #[cfg(target_arch = "x86_64")]
+    let _ftz = FlushToZero::on();
+    score_haps_gkl_inner(
+        read_bases,
+        read_quals,
+        haplotypes,
+        insertion_gop,
+        deletion_gop,
+        overall_gcp,
+    )
+}
+
+fn score_haps_gkl_inner(
     read_bases: &[u8],
     read_quals: &[u8],
     haplotypes: &[&[u8]],
@@ -740,6 +797,90 @@ mod tests {
             assert_eq!(slow.to_bits(), fast.to_bits(), "read {rl} hap {hl}");
         }
         eprintln!("fused double: portable {slow_total:?}, fma {fast_total:?}");
+    }
+
+    /// The guard sets FTZ for the kernel only and restores MXCSR afterwards.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn flush_to_zero_is_scoped_to_the_kernel() {
+        fn mxcsr() -> u32 {
+            let mut v: u32 = 0;
+            // SAFETY: reads this thread's MXCSR.
+            unsafe { std::arch::asm!("stmxcsr [{}]", in(reg) &mut v, options(nostack)) };
+            v
+        }
+        let before = mxcsr();
+        {
+            let _g = FlushToZero::on();
+            assert_ne!(mxcsr() & FlushToZero::FTZ, 0);
+            // A subnormal product is flushed.
+            let tiny = std::hint::black_box(1.0e-30f32);
+            assert_eq!(std::hint::black_box(tiny * 1.0e-10f32), 0.0);
+        }
+        assert_eq!(mxcsr(), before);
+        let tiny = std::hint::black_box(1.0e-30f32);
+        assert_ne!(std::hint::black_box(tiny * 1.0e-10f32), 0.0);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore]
+    fn measure_flush_to_zero_on_underflowing_reads() {
+        let mut seed = 0x0bad_5eed_1234_5678u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let bases = b"ACGT";
+        let mut cases = Vec::new();
+        for _ in 0..400 {
+            let rl = 100 + (next() % 51) as usize;
+            let read: Vec<u8> = (0..rl).map(|_| bases[(next() % 4) as usize]).collect();
+            let haps: Vec<Vec<u8>> = (0..8)
+                .map(|_| {
+                    let hl = 200 + (next() % 200) as usize;
+                    let mut h: Vec<u8> = (0..hl).map(|_| bases[(next() % 4) as usize]).collect();
+                    // Partly matching: likelihoods from good to underflowing.
+                    let keep = next() % 100;
+                    let off = (next() as usize) % (hl - rl);
+                    for (k, &b) in read.iter().enumerate() {
+                        if next() % 100 < keep {
+                            h[off + k] = b;
+                        }
+                    }
+                    h
+                })
+                .collect();
+            let quals: Vec<u8> = (0..rl).map(|_| 10 + (next() % 30) as u8).collect();
+            cases.push((read, haps, quals));
+        }
+        let run = |ftz: bool| {
+            let t = std::time::Instant::now();
+            let mut out = Vec::new();
+            for (read, haps, quals) in &cases {
+                let hr: Vec<&[u8]> = haps.iter().map(|h| h.as_slice()).collect();
+                let ins = vec![45u8; read.len()];
+                let gcp = vec![10u8; read.len()];
+                out.push(if ftz {
+                    score_haps_gkl(read, quals, &hr, &ins, &ins, &gcp)
+                } else {
+                    score_haps_gkl_inner(read, quals, &hr, &ins, &ins, &gcp)
+                });
+            }
+            (t.elapsed(), out)
+        };
+        let (t_off, off) = run(false);
+        let (t_on, on) = run(true);
+        let n = off.iter().map(Vec::len).sum::<usize>();
+        let differ = off
+            .iter()
+            .flatten()
+            .zip(on.iter().flatten())
+            .filter(|(a, b)| a.to_bits() != b.to_bits())
+            .count();
+        eprintln!("gradual underflow {t_off:?}, FTZ {t_on:?}; {differ}/{n} results differ");
     }
 
     #[test]
