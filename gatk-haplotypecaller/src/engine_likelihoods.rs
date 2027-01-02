@@ -45,7 +45,6 @@ pub(super) fn compute_region_read_likelihoods(
     };
     // Java `callRegion` drops these stubs on `regionForGenotyping` before PairHMM.
     finalized.retain(|r| unclipped_read_length(r) >= GATK_MINIMUM_READ_LENGTH_AFTER_TRIMMING);
-    super::note_forensic_6r307_records("pairhmm_input", &finalized);
     let active_span = Some((region.start.get(), region.end.get()));
     if crate::genotyper_debug::enabled() {
         for (i, r) in finalized.iter().enumerate() {
@@ -193,8 +192,7 @@ fn score_pairhmm_from_records<R: std::borrow::Borrow<rust_htslib::bam::Record> +
     // Keep dump row-groups contiguous (Java processedReads order) when capturing inputs.
     let parallel = rayon::current_num_threads() > 1
         && reads.len() >= 8
-        && crate::runtime_config::pairhmm_input_dump_path().is_none()
-        && !crate::likelihood_engine::forensic_6r289_active();
+        && crate::runtime_config::pairhmm_input_dump_path().is_none();
     let out = if !parallel {
         let mut out = Vec::with_capacity(reads.len() * eligible.len());
         for (ri, rec) in reads.iter().enumerate() {
@@ -202,15 +200,6 @@ fn score_pairhmm_from_records<R: std::borrow::Borrow<rust_htslib::bam::Record> +
             let bases = rec.seq().as_bytes();
             let ins_tag = bam_bqsr_indel_quals_phred(rec, b"BI");
             let del_tag = bam_bqsr_indel_quals_phred(rec, b"BD");
-            if crate::likelihood_engine::forensic_6r289_matches(rec.qname(), rec.flags()) {
-                let slot = eligible.iter().position(|&hi| hi == 0).unwrap_or(0);
-                crate::likelihood_engine::forensic_6r289_arm(
-                    rec.mapq(),
-                    rec.pos() + 1,
-                    format!("{}", rec.cigar()),
-                    slot,
-                );
-            }
             let scores = score_read_against_haplotypes(
                 config,
                 &bases,
